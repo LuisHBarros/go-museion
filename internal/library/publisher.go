@@ -1,0 +1,33 @@
+package library
+
+import (
+	"errors"
+	"go-museion/internal/slug"
+	"time"
+)
+
+type Publisher struct {
+	ID        int64
+	Name      string
+	Slug      string
+	Logo      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+var ErrEmptyPublisherName = errors.New("publisher: name is required")
+
+func CreatePublisher(name string, logo string) (*Publisher, error) {
+	if name == "" {
+		return nil, ErrEmptyPublisherName
+	}
+	now := time.Now().UTC()
+
+	return &Publisher{
+		Name:      name,
+		Slug:      slug.ToSlug(name),
+		Logo:      logo,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}, nil
+}
