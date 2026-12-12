@@ -1,6 +1,10 @@
 package library
 
-import "time"
+import (
+	"errors"
+	"go-museion/internal/slug"
+	"time"
+)
 
 type Series struct {
 	ID        int64
@@ -10,7 +14,7 @@ type Series struct {
 	UpdatedAt time.Time
 }
 
-var(
+var (
 	ErrEmptySeriesName = errors.New("series: name is required")
 )
 
