@@ -22,7 +22,7 @@ var (
 	ErrEmptyRoleOnUser         = errors.New("user: role is empty")
 )
 
-func CreateUser(username, email, passwordHash string, role Role) (*User, error) {
+func NewUser(username, email, passwordHash string, role Role) (*User, error) {
 	username = strings.TrimSpace(username)
 	email = strings.TrimSpace(email)
 

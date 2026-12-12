@@ -11,7 +11,7 @@ import (
 )
 
 func ToSlug(s string) string {
-	strings.ToLower(removeAccents(s))
+	s = strings.ToLower(removeAccents(s))
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) {
 			return r

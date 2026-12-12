@@ -16,11 +16,11 @@ type Author struct {
 	UpdateAt    time.Time
 }
 
-var ErrEmptyName = errors.New("book: name is required")
+var ErrEmptyNameOnAuthor = errors.New("author: name is required")
 
 func NewAuthor(name string, image string) (*Author, error) {
 	if name == "" {
-		return nil, ErrEmptyName
+		return nil, ErrEmptyNameOnAuthor
 	}
 
 	now := time.Now().UTC()

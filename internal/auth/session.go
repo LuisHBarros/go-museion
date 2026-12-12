@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const tokenLifetimeSec = 60 * 60 * 3 // 3 hours
+const tokenLifetimeSec = 3 * time.Hour
 
 type Session struct {
 	TokenHash string
@@ -18,7 +18,7 @@ var (
 	ErrEmptyTokenHashOnSession = errors.New("session: TokenHash is required")
 )
 
-func CreateSession(userId int64, tokenHash string) (*Session, error) {
+func NewSession(userId int64, tokenHash string) (*Session, error) {
 	if userId <= 0 {
 		return nil, ErrEmptyUserIDOnSession
 	}

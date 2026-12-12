@@ -17,7 +17,7 @@ type Publisher struct {
 
 var ErrEmptyPublisherName = errors.New("publisher: name is required")
 
-func CreatePublisher(name string, logo string) (*Publisher, error) {
+func NewPublisher(name string, logo string) (*Publisher, error) {
 	if name == "" {
 		return nil, ErrEmptyPublisherName
 	}

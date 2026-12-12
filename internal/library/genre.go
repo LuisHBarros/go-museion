@@ -15,7 +15,7 @@ type Genre struct {
 
 var ErrEmptyGenreName = errors.New("genre: name is required")
 
-func createGenre(name string, description string) (*Genre, error) {
+func NewGenre(name string, description string) (*Genre, error) {
 	if name == "" {
 		return nil, ErrEmptyGenreName
 	}
