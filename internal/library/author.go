@@ -26,7 +26,7 @@ func NewAuthor(name string, image string) (*Author, error) {
 	now := time.Now().UTC()
 	return &Author{
 		Name:      name,
-		Slug:      slug.ToSlug(name),
+		Slug:      slug.ToSlug(name, true),
 		Image:     image,
 		CreatedAt: now,
 		UpdateAt:  now,

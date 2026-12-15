@@ -47,7 +47,7 @@ func NewBook(title string, format Format, storageKey string) (*Book, error) {
 	return &Book{
 		Title:      title,
 		SortTitle:  SortTitle(title),
-		Slug:       slug.ToSlug(title),
+		Slug:       slug.ToSlug(title, false),
 		Format:     format,
 		StorageKey: storageKey,
 		CreatedAt:  now,

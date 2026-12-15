@@ -10,7 +10,16 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-func ToSlug(s string) string {
+// ToSlug converts s into a URL-friendly slug.
+//
+// It lowercases letters, removes accents and drops punctuation, symbols and
+// digits. Words are joined by a single hyphen.
+//
+// If ordered is true, the words are sorted alphabetically before joining, so
+// the same slug is produced regardless of word order. This is useful for
+// author names, which may be written as "J.R.R. Tolkien" or "Tolkien, J.R.R.".
+// Both produce "jrr-tolkien".
+func ToSlug(s string, ordered bool) string {
 	s = strings.ToLower(removeAccents(s))
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) {
@@ -19,7 +28,9 @@ func ToSlug(s string) string {
 		return -1
 	}, s)
 	words := strings.Fields(s)
-	slices.Sort(words)
+	if ordered {
+		slices.Sort(words)
+	}
 	return strings.Join(words, "-")
 }
 

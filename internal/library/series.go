@@ -25,7 +25,7 @@ func NewSeries(name string) (*Series, error) {
 	now := time.Now().UTC()
 	return &Series{
 		Name:      name,
-		Slug:      slug.ToSlug(name),
+		Slug:      slug.ToSlug(name, true),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}, nil

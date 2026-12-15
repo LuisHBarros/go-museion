@@ -25,7 +25,7 @@ func NewPublisher(name string, logo string) (*Publisher, error) {
 
 	return &Publisher{
 		Name:      name,
-		Slug:      slug.ToSlug(name),
+		Slug:      slug.ToSlug(name, true),
 		Logo:      logo,
 		CreatedAt: now,
 		UpdatedAt: now,
