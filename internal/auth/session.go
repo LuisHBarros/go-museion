@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const tokenLifetimeSec = 3 * time.Hour
+const tokenLifetime = 3 * time.Hour
 
 type Session struct {
 	TokenHash string
@@ -29,6 +29,6 @@ func NewSession(userId int64, tokenHash string) (*Session, error) {
 	return &Session{
 		TokenHash: tokenHash,
 		UserID:    userId,
-		ExpiresAt: now.Add(tokenLifetimeSec),
+		ExpiresAt: now.Add(tokenLifetime),
 	}, nil
 }

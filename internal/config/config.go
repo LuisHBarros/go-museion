@@ -8,7 +8,13 @@ import (
 )
 
 type Config struct {
-	Port string
+	Port       string
+	DBDriver   string
+	DBPort     string
+	DBHost     string
+	DBName     string
+	DBUser     string
+	DBPassword string
 }
 
 func Load() (Config, error) {
@@ -17,6 +23,12 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		Port: os.Getenv("PORT"),
+		Port:       os.Getenv("PORT"),
+		DBDriver:   os.Getenv("DB_DRIVER"),
+		DBPort:     os.Getenv("DB_PORT"),
+		DBHost:     os.Getenv("DB_HOST"),
+		DBName:     os.Getenv("DB_NAME"),
+		DBUser:     os.Getenv("DB_USER"),
+		DBPassword: os.Getenv("DB_PASSWORD"),
 	}, nil
 }
