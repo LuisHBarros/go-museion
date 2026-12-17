@@ -15,11 +15,11 @@ var (
 )
 
 type Repository struct {
-	db db.Transaction
+	db db.Querier
 	d  db.Dialect
 }
 
-func NewRepository(conn db.Transaction, d db.Dialect) *Repository {
+func NewRepository(conn db.Querier, d db.Dialect) *Repository {
 	return &Repository{db: conn, d: d}
 }
 
