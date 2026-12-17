@@ -1,7 +1,7 @@
 BIN := bin/museion
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint migrate-up migrate-down
+.PHONY: help start build lint tidy-check test loadtest migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -17,6 +17,16 @@ lint: ## gofmt, go vet and golangci-lint, like CI
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
 	else echo "golangci-lint not installed, skipped (see https://golangci-lint.run)"; fi
+
+tidy-check: ## Fail if go.mod/go.sum are not tidy
+	go mod tidy
+	git diff --exit-code go.mod go.sum
+
+test: ## Run tests with the race detector and write coverage.out
+	go test ./... -race -coverprofile=coverage.out
+
+loadtest: ## Run the load tests (build tag loadtest)
+	go test ./... -tags=loadtest -run 'Load' -timeout 20m
 
 migrate-up: ## Apply all pending migrations to the .env database
 	go run ./cmd/migrate up
