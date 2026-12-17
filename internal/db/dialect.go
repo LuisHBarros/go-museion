@@ -36,7 +36,7 @@ func (d Dialect) Rebind(q string) string {
 }
 
 // InsertID runs an INSERT and returns the new id on every dialect.
-func (d Dialect) InsertID(ctx context.Context, conn Transaction, q string, args ...any) (int64, error) {
+func (d Dialect) InsertID(ctx context.Context, conn Querier, q string, args ...any) (int64, error) {
 	if d == Postgres {
 		var id int64
 		err := conn.QueryRowContext(ctx, d.Rebind(q)+" RETURNING id", args...).Scan(&id)

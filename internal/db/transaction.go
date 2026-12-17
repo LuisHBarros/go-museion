@@ -6,19 +6,28 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
-type Transaction interface {
+// Querier is what *sql.DB and *sql.Tx have in common, so code that takes
+// one runs either on the pool or inside a transaction.
+type Querier interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func WithTransaction(ctx context.Context, conn *sql.DB, fn func(tx *sql.Tx) error) (err error) {
-	tx, err := conn.BeginTx(ctx, nil)
+// WithTransaction runs fn in a transaction: it commits if fn returns nil and
+// rolls back if fn returns an error or panics. fn gets a Querier, not the
+// *sql.Tx, so only WithTransaction can end the transaction.
+//
+// opts may be nil for the driver's defaults. With
+// &sql.TxOptions{Isolation: sql.LevelSerializable} the transaction can fail
+// with an error IsSerializationFailure reports; the caller should retry it
+// from the start.
+func WithTransaction(ctx context.Context, conn *sql.DB, opts *sql.TxOptions, fn func(tx Querier) error) (err error) {
+	tx, err := conn.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
@@ -37,12 +46,17 @@ func WithTransaction(ctx context.Context, conn *sql.DB, fn func(tx *sql.Tx) erro
 	return tx.Commit()
 }
 
-func IsUniqueViolation(err error) bool {
+// IsSerializationFailure reports whether err means the database aborted a
+// transaction to keep it serializable, so running it again may succeed:
+// Postgres serialization_failure or deadlock_detected, MySQL deadlock.
+// SQLite needs no case: the pool holds one connection, so its transactions
+// never overlap.
+func IsSerializationFailure(err error) bool {
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return pgErr.Code == "23505" // unique_violation
+		return pgErr.Code == "40001" || pgErr.Code == "40P01"
 	}
-	if sqErr, ok := errors.AsType[*sqlite.Error](err); ok {
-		return sqErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+	if myErr, ok := errors.AsType[*mysql.MySQLError](err); ok {
+		return myErr.Number == 1213 // ER_LOCK_DEADLOCK
 	}
 	return false
 }

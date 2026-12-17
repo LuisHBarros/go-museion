@@ -191,7 +191,7 @@ func run(ctx context.Context, conn *sql.DB, d db.Dialect, file string, version i
 	if err != nil {
 		return err
 	}
-	return db.WithTransaction(ctx, conn, func(tx *sql.Tx) error {
+	return db.WithTransaction(ctx, conn, nil, func(tx db.Querier) error {
 		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 			return err
 		}
