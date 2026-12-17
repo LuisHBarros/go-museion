@@ -1,0 +1,7 @@
+version: "2"
+
+linters:
+  exclusions:
+    # Keep v1's defaults: don't flag unchecked Close() and fmt.Fprint* errors.
+    presets:
+      - std-error-handling
