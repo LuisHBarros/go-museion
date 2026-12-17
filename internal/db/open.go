@@ -22,6 +22,10 @@ type Options struct {
 	Name     string // database name; for SQLite, the file path
 	User     string
 	Password string
+	// MultiStatements lets one Exec run several statements. Only the
+	// migration command sets it; MySQL needs it explicitly, and leaving it
+	// off for the server limits what a SQL injection could do.
+	MultiStatements bool
 }
 
 // Open connects to the configured database, checks it answers, and returns
@@ -59,6 +63,7 @@ func Open(ctx context.Context, o Options) (*sql.DB, Dialect, error) {
 		c.DBName = o.Name
 		c.ParseTime = true // scan DATETIME into time.Time
 		c.Loc = time.UTC
+		c.MultiStatements = o.MultiStatements
 		dsn = c.FormatDSN()
 	default:
 		return nil, "", fmt.Errorf("db: unknown DB_DRIVER %q (want sqlite, postgres or mysql)", o.Driver)

@@ -2,3 +2,4 @@
 file-examples
 .env
 *.db
+bin/
