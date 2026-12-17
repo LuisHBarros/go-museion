@@ -12,8 +12,11 @@ import (
 
 // ToSlug converts s into a URL-friendly slug.
 //
-// It lowercases letters, removes accents and drops punctuation, symbols and
-// digits. Words are joined by a single hyphen.
+// It lowercases letters, removes accents and keeps digits, since numbers are
+// part of many titles ("Fahrenheit 451" gives "fahrenheit-451"). Hyphens and
+// other dashes separate words, so "Jean-Paul Sartre" gives "jean-paul-sartre".
+// Other punctuation and symbols are dropped. Words are joined by a single
+// hyphen.
 //
 // If ordered is true, the words are sorted alphabetically before joining, so
 // the same slug is produced regardless of word order. This is useful for
@@ -25,6 +28,9 @@ func ToSlug(s string, ordered bool) string {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) {
 			return r
 		}
+		if unicode.Is(unicode.Pd, r) { // hyphen, en dash, em dash...
+			return ' '
+		}
 		return -1
 	}, s)
 	words := strings.Fields(s)
@@ -34,9 +40,17 @@ func ToSlug(s string, ordered bool) string {
 	return strings.Join(words, "-")
 }
 
+// newAccentRemover builds the transformer used by removeAccents. A chain keeps
+// state, so each call gets a new one. Tests replace it to reach the fallback,
+// since the x/text normalizers do not fail on any input.
+var newAccentRemover = func() transform.Transformer {
+	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+}
+
+// removeAccents strips combining marks (é becomes e). If the transform fails,
+// it returns s unchanged rather than losing the text.
 func removeAccents(s string) string {
-	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
-	out, _, err := transform.String(t, s)
+	out, _, err := transform.String(newAccentRemover(), s)
 	if err != nil {
 		return s
 	}
