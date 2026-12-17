@@ -7,20 +7,28 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
 
 // Kept low on purpose for small VPS and NAS boxes.
 const (
-	argonMemory  = 19 * 1024 // KiB
-	argonTime    = 2
-	argonThreads = 1
-	argonKeyLen  = 32
-	argonSaltLen = 16
+	argonMemory    = 19 * 1024 // KiB
+	argonTime      = 2
+	argonThreads   = 1
+	argonKeyLen    = 32
+	argonSaltLen   = 16
+	minPasswordLen = 12
+	maxPasswordLen = 256
 )
 
-var ErrInvalidHash = errors.New("password: invalid hash format")
+var (
+	ErrInvalidHash     = errors.New("password: invalid hash format")
+	ErrWeakPassword    = errors.New("password: weak password")
+	ErrPasswordTooLong = errors.New("password: password too long")
+)
 
 // hashPassword returns a self-describing string:
 // $argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>
@@ -62,4 +70,26 @@ func verifyPassword(password, encoded string) (bool, error) {
 	}
 	got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
+}
+
+func verifyPasswordStrength(password string) error {
+	var letter, digit, symbol bool
+	for _, l := range password {
+		switch {
+		case unicode.IsLetter(l):
+			letter = true
+		case unicode.IsDigit(l):
+			digit = true
+		case unicode.IsPunct(l), unicode.IsSymbol(l):
+			symbol = true
+		}
+	}
+	n := utf8.RuneCountInString(password)
+	if n > maxPasswordLen {
+		return ErrPasswordTooLong
+	}
+	if n < minPasswordLen || !letter || !digit || !symbol {
+		return ErrWeakPassword
+	}
+	return nil
 }

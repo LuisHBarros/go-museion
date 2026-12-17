@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"go-museion/internal/db"
+	"net/mail"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ func NewService(conn *sql.DB, dialect db.Dialect) *Service {
 
 var (
 	ErrInvalidCredentials = errors.New("user services: Invalid Credentials")
+	ErrInvalidEmail       = errors.New("user services: Invalid Email")
 )
 
 // dummyHash is computed once, on first use, with the same argon2 parameters
@@ -39,38 +41,66 @@ var dummyHash = sync.OnceValue(func() string {
 
 func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
 	normalizeUsername(&username)
-	normalizeEmail(&email)
+	if err := normalizeEmail(&email); err != nil {
+		return nil, err
+	}
+	if err := verifyPasswordStrength(password); err != nil {
+		return nil, err
+	}
 	hash, err := hashPassword(password) // argon2id
 	if err != nil {
 		return nil, err
 	}
+	// Serializable, so two registrations on an empty database cannot both
+	// see HasUsers == false and both become sudo: the database aborts one of
+	// them, and the retry then sees the first user and gets RoleUser.
+	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
 	var user *User
-	err = db.WithTransaction(ctx, s.conn, func(tx *sql.Tx) error {
-		repo := NewRepository(tx, s.dialect)
-		// Friendly early check. Concurrent registrations can still race past
-		// it; the UNIQUE constraints (mapped to ErrUserExists in CreateUser)
-		// are what actually guarantee uniqueness.
-		exists, err := repo.UserExists(ctx, username, email)
-		if err != nil {
+	for attempt := 1; ; attempt++ {
+		err = db.WithTransaction(ctx, s.conn, opts, func(tx db.Querier) (err error) {
+			user, err = s.createUser(ctx, tx, username, email, hash)
 			return err
+		})
+		if err == nil {
+			return user, nil
 		}
-		if exists {
-			return ErrUserExists
+		if attempt == maxRegisterAttempts || !db.IsSerializationFailure(err) {
+			return nil, err
 		}
-		hasUsers, err := repo.HasUsers(ctx)
-		if err != nil {
-			return err
-		}
-		role := RoleUser
-		if !hasUsers {
-			role = RoleSudo
-		}
-		if user, err = NewUser(username, email, hash, role); err != nil {
-			return err
-		}
-		return repo.CreateUser(ctx, user)
-	})
-	return user, err
+	}
+}
+
+const maxRegisterAttempts = 3
+
+// createUser is Register's transaction body.
+func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email, hash string) (*User, error) {
+	repo := NewRepository(tx, s.dialect)
+	// Friendly early check. Concurrent registrations can still race past
+	// it; the UNIQUE constraints (mapped to ErrUserExists in CreateUser)
+	// are what actually guarantee uniqueness.
+	exists, err := repo.UserExists(ctx, username, email)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, ErrUserExists
+	}
+	hasUsers, err := repo.HasUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	role := RoleUser
+	if !hasUsers {
+		role = RoleSudo
+	}
+	user, err := NewUser(username, email, hash, role)
+	if err != nil {
+		return nil, err
+	}
+	if err := repo.CreateUser(ctx, user); err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // Login checks the credentials and opens a session. It returns the raw
@@ -160,6 +190,11 @@ func normalizeUsername(u *string) {
 	*u = strings.ToLower(strings.TrimSpace(*u))
 }
 
-func normalizeEmail(e *string) {
+func normalizeEmail(e *string) error {
 	*e = strings.ToLower(strings.TrimSpace(*e))
+	addr, err := mail.ParseAddress(strings.TrimSpace(*e))
+	if err != nil || addr.Address != *e {
+		return ErrInvalidEmail
+	}
+	return nil
 }
