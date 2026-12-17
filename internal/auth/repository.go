@@ -55,18 +55,60 @@ func (r *Repository) HasUsers(ctx context.Context) (bool, error) {
 	return exists, nil
 }
 
+// UserExists reports whether a user already has this username or email.
+// Both are expected to be normalized (trimmed, lowercased) by the caller.
+func (r *Repository) UserExists(ctx context.Context, username, email string) (bool, error) {
+	var exists bool
+	q := r.d.Rebind(`SELECT EXISTS (SELECT 1 FROM users WHERE username = ? OR email = ?)`)
+	if err := r.db.QueryRowContext(ctx, q, username, email).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check user exists: %w", err)
+	}
+	return exists, nil
+}
+
 func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
-	err := r.db.QueryRowContext(ctx,
-		`SELECT * FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role)
+	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE username = ?`)
+	err := r.db.QueryRowContext(ctx, q, username).
+		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("query user by username %w", err)
+		return nil, fmt.Errorf("query user by username: %w", err)
 	}
 	return &u, nil
+}
+
+func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
+	var u User
+	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE id = ?`)
+	err := r.db.QueryRowContext(ctx, q, id).
+		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query user by id: %w", err)
+	}
+	return &u, nil
+}
+
+// ---- sessions ----
+
+// GetSession returns the session with this token hash, expired or not:
+// the caller decides what an expired session means.
+func (r *Repository) GetSession(ctx context.Context, tokenHash string) (*Session, error) {
+	var s Session
+	q := r.d.Rebind(`SELECT token_hash, user_id, expires_at FROM sessions WHERE token_hash = ?`)
+	err := r.db.QueryRowContext(ctx, q, tokenHash).Scan(&s.TokenHash, &s.UserID, &s.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrSessionNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query session: %w", err)
+	}
+	return &s, nil
 }
 
 func (r *Repository) CreateSession(ctx context.Context, s *Session) error {
@@ -78,8 +120,8 @@ func (r *Repository) CreateSession(ctx context.Context, s *Session) error {
 	return nil
 }
 
-func (r *Repository) DeleteSession(ctx context.Context, token string) error {
-	q := r.d.Rebind(`DELETE FROM sessions WHERE token = ?`)
-	_, err := r.db.ExecContext(ctx, q, token)
+func (r *Repository) DeleteSession(ctx context.Context, tokenHash string) error {
+	q := r.d.Rebind(`DELETE FROM sessions WHERE token_hash = ?`)
+	_, err := r.db.ExecContext(ctx, q, tokenHash)
 	return err
 }

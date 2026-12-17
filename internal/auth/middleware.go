@@ -1,0 +1,55 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+)
+
+type ctxKey struct{}
+
+// UserFromContext returns the user RequireAuth attached to the request.
+// ok is false on routes that are not wrapped in RequireAuth.
+func UserFromContext(ctx context.Context) (*User, bool) {
+	u, ok := ctx.Value(ctxKey{}).(*User)
+	return u, ok && u != nil
+}
+
+// RequireAuth lets a request through only with a valid, unexpired session
+// token in "Authorization: Bearer <token>", and puts its user in the context.
+func (h *Handler) RequireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := bearerToken(r)
+		if !ok {
+			unauthorized(w, "missing bearer token")
+			return
+		}
+		user, err := h.svc.Authenticate(r.Context(), token)
+		if errors.Is(err, ErrSessionNotFound) {
+			unauthorized(w, "invalid or expired token")
+			return
+		}
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, user)))
+	})
+}
+
+// RequireRole is RequireAuth plus a minimum role, e.g. RequireRole(RoleSudo).
+func (h *Handler) RequireRole(role Role, next http.Handler) http.Handler {
+	return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := UserFromContext(r.Context())
+		if !user.Role.AtLeast(role) {
+			writeError(w, http.StatusForbidden, "insufficient role")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+func unauthorized(w http.ResponseWriter, msg string) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="museion"`)
+	writeError(w, http.StatusUnauthorized, msg)
+}

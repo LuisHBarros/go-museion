@@ -19,7 +19,7 @@ var (
 	ErrEmptyKeyHashOnAPIKey = errors.New("APIKey: KeyHash is required")
 )
 
-func NewAPIKey(userID int64, name string, keyHash string) (*APIKey, error) {
+func NewAPIKey(userID int64, name, keyHash string) (*APIKey, error) {
 	if userID <= 0 {
 		return nil, ErrEmptyUserIDOnAPIKey
 	}
