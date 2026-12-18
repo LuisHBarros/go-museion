@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"go-museion/internal/db"
+	"time"
 )
 
 var (
@@ -118,6 +119,18 @@ func (r *Repository) CreateSession(ctx context.Context, s *Session) error {
 		return fmt.Errorf("insert session: %w", err)
 	}
 	return nil
+}
+
+// DeleteExpiredSessions removes every session that expired at or before now,
+// and returns how many it removed. now must be UTC: SQLite stores times as
+// text, and the comparison is only correct when both sides use the same zone.
+func (r *Repository) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
+	q := r.d.Rebind(`DELETE FROM sessions WHERE expires_at <= ?`)
+	res, err := r.db.ExecContext(ctx, q, now.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("delete expired sessions: %w", err)
+	}
+	return res.RowsAffected()
 }
 
 func (r *Repository) DeleteSession(ctx context.Context, tokenHash string) error {

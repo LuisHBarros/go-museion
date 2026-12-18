@@ -1,0 +1,41 @@
+package auth
+
+import (
+	"context"
+	"log/slog"
+	"time"
+)
+
+// SessionCleanupInterval is how often RunSessionCleanup purges expired sessions.
+const SessionCleanupInterval = 30 * time.Minute
+
+// PurgeExpiredSessions deletes every expired session and returns how many.
+func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
+	repo := NewRepository(s.conn, s.dialect)
+	return repo.DeleteExpiredSessions(ctx, time.Now().UTC())
+}
+
+// RunSessionCleanup purges expired sessions once right away, then every
+// interval, until ctx is cancelled. Run it in its own goroutine:
+//
+//	go svc.RunSessionCleanup(ctx, auth.SessionCleanupInterval, log)
+//
+// A failed purge is logged and retried on the next tick.
+func (s *Service) RunSessionCleanup(ctx context.Context, interval time.Duration, log *slog.Logger) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		n, err := s.PurgeExpiredSessions(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			log.ErrorContext(ctx, "purge expired sessions failed", "err", err)
+		case n > 0:
+			log.InfoContext(ctx, "purged expired sessions", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

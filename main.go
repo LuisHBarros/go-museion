@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"go-museion/internal/auth"
@@ -22,7 +25,12 @@ func main() {
 		log.Fatalf("could not load config: %v", err)
 	}
 
-	conn, dialect, err := db.Open(context.Background(), db.Options{
+	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops the background
+	// jobs and starts a graceful shutdown of the HTTP server.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	conn, dialect, err := db.Open(ctx, db.Options{
 		Driver:   cfg.DBDriver,
 		Host:     cfg.DBHost,
 		Port:     cfg.DBPort,
@@ -43,8 +51,9 @@ func main() {
 	})
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
-	authHandler := auth.NewHandler(auth.NewService(conn, dialect), logger)
-	authHandler.Routes(mux)
+	authService := auth.NewService(conn, dialect)
+	auth.NewHandler(authService, logger).Routes(mux)
+	go authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -55,9 +64,25 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Println("Starting server on " + server.Addr + " (" + string(dialect) + ")")
-	if err := server.ListenAndServe(); err != nil {
-		log.Fatalf("could not start server: %v", err)
+	serveErr := make(chan error, 1)
+	go func() {
+		log.Println("Starting server on " + server.Addr + " (" + string(dialect) + ")")
+		serveErr <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serveErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("could not start server: %v", err)
+		}
+	case <-ctx.Done():
+		log.Println("Shutting down")
+		stop() // a second Ctrl-C now kills the process immediately
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			log.Printf("graceful shutdown failed: %v", err)
+		}
 	}
 }
 
