@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestPurgeExpiredSessions(t *testing.T) {
 		t.Errorf("valid session was removed: %v", err)
 	}
 	for _, hash := range []string{"expired-long-ago", "expired-just-now"} {
-		if _, err := repo.GetSession(ctx, hash); err != ErrSessionNotFound {
+		if _, err := repo.GetSession(ctx, hash); !errors.Is(err, ErrSessionNotFound) {
 			t.Errorf("session %q: got %v, want ErrSessionNotFound", hash, err)
 		}
 	}

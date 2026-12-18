@@ -32,6 +32,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.Handle("GET /auth/me", h.RequireAuth(http.HandlerFunc(h.me)))
+	mux.Handle("POST /auth/password", h.RequireAuth(http.HandlerFunc(h.changePassword)))
 }
 
 type registerRequest struct {
@@ -136,6 +137,24 @@ func (h *Handler) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req changePasswordRequest
+	if !h.decode(w, r, &req) {
+		return
+	}
+	token, _ := bearerToken(r) // RequireAuth already checked it
+	if err := h.svc.ChangePassword(r.Context(), token, req.CurrentPassword, req.NewPassword); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // fail maps service errors to HTTP status codes. Anything unexpected is
 // logged and answered with a generic 500 so internals don't leak.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -148,6 +167,14 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "username is required")
 	case errors.Is(err, ErrEmptyEmailOnUser):
 		writeError(w, http.StatusBadRequest, "email is required")
+	case errors.Is(err, ErrMinUsernameLength):
+		writeError(w, http.StatusBadRequest, "username is too short")
+	case errors.Is(err, ErrMaxUsernameLength):
+		writeError(w, http.StatusBadRequest, "username is too long")
+	case errors.Is(err, ErrMinEmailLength):
+		writeError(w, http.StatusBadRequest, "email is too short")
+	case errors.Is(err, ErrMaxEmailLength):
+		writeError(w, http.StatusBadRequest, "email is too long")
 	case errors.Is(err, ErrInvalidEmail):
 		writeError(w, http.StatusBadRequest, "invalid email address")
 	case errors.Is(err, ErrWeakPassword):

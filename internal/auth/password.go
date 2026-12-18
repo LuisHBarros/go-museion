@@ -20,7 +20,7 @@ const (
 	argonThreads   = 1
 	argonKeyLen    = 32
 	argonSaltLen   = 16
-	minPasswordLen = 12
+	minPasswordLen = 6
 	maxPasswordLen = 256
 )
 
@@ -46,6 +46,10 @@ func hashPassword(password string) (string, error) {
 
 // verifyPassword checks password against a hash made by hashPassword.
 func verifyPassword(password, encoded string) (bool, error) {
+	n := utf8.RuneCountInString(password)
+	if n < minPasswordLen || n > maxPasswordLen {
+		return false, nil // cannot match any stored password
+	}
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[1] != "argon2id" {
 		return false, ErrInvalidHash

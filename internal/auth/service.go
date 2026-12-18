@@ -9,11 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"go-museion/internal/db"
-	"net/mail"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 type Service struct {
@@ -26,10 +24,7 @@ func NewService(conn *sql.DB, dialect db.Dialect) *Service {
 }
 
 var (
-	ErrInvalidCredentials  = errors.New("user services: Invalid Credentials")
-	ErrInvalidEmail        = errors.New("user services: Invalid Email")
-	ErrUsernameHasAccent   = errors.New("user services: Username Has Accent")
-	ErrUsernameSpecialChar = errors.New("user services: Invalid Username")
+	ErrInvalidCredentials = errors.New("user services: Invalid Credentials")
 )
 
 // dummyHash is computed once, on first use, with the same argon2 parameters
@@ -43,10 +38,12 @@ var dummyHash = sync.OnceValue(func() string {
 })
 
 func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
-	if err := normalizeUsername(&username); err != nil {
+	username, err := validateUsername(username)
+	if err != nil {
 		return nil, err
 	}
-	if err := normalizeEmail(&email); err != nil {
+	email, err = validateEmail(email)
+	if err != nil {
 		return nil, err
 	}
 	if err := verifyPasswordStrength(password); err != nil {
@@ -88,7 +85,7 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 		return nil, err
 	}
 	if exists {
-		return nil, ErrUserExists
+		return nil, ErrInvalidCredentials
 	}
 	hasUsers, err := repo.HasUsers(ctx)
 	if err != nil {
@@ -113,9 +110,7 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 // is stored, so it cannot be recovered later. The client sends it back to
 // authenticate and to Logout.
 func (s *Service) Login(ctx context.Context, username, password string) (token string, session *Session, err error) {
-	if err := normalizeUsername(&username); err != nil {
-		return "", nil, ErrInvalidCredentials
-	}
+	username = normalize(username)
 	if username == "" || password == "" {
 		return "", nil, ErrInvalidCredentials
 	}
@@ -188,31 +183,43 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*User, error)
 	return user, nil
 }
 
+// ChangePassword replaces the password of the user in ctx after checking the
+// current one, and ends the user's other sessions. token is the raw token of
+// the current session, which stays valid.
+func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, newPassword string) error {
+	user, ok := UserFromContext(ctx)
+	if !ok {
+		return ErrSessionNotFound
+	}
+	ok, err := verifyPassword(currentPassword, user.PasswordHash)
+	if err != nil {
+		return fmt.Errorf("verify password: %w", err)
+	}
+	if !ok {
+		return ErrInvalidCredentials
+	}
+
+	if err := verifyPasswordStrength(newPassword); err != nil {
+		return err
+	}
+	hash, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	return db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
+		repo := NewRepository(tx, s.dialect)
+		if err := repo.UpdatePasswordHash(ctx, user.ID, hash); err != nil {
+			return fmt.Errorf("change password: %w", err)
+		}
+		return repo.DeleteOtherSessions(ctx, user.ID, hashToken(token))
+	})
+}
+
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
 
-func normalizeUsername(u *string) error {
-	*u = strings.ToLower(strings.TrimSpace(*u))
-	for _, r := range *u {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
-			continue // allowed
-		case unicode.Is(unicode.Mn, r), r > unicode.MaxASCII && unicode.IsLetter(r):
-			return ErrUsernameHasAccent
-		default:
-			return ErrUsernameSpecialChar
-		}
-	}
-	return nil
-}
-
-func normalizeEmail(e *string) error {
-	*e = strings.ToLower(strings.TrimSpace(*e))
-	addr, err := mail.ParseAddress(strings.TrimSpace(*e))
-	if err != nil || addr.Address != *e {
-		return ErrInvalidEmail
-	}
-	return nil
+func normalize(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
 }

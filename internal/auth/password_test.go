@@ -136,8 +136,8 @@ func TestVerifyPasswordStrength(t *testing.T) {
 		want     error
 	}{
 		{"strong", "correct-horse-42", nil},
-		{"exactly min length", "abcdefghij1!", nil},
-		{"one under min length", "abcdefghi1!", ErrWeakPassword},
+		{"exactly min length", strings.Repeat("a", minPasswordLen-2) + "1!", nil},
+		{"one under min length", strings.Repeat("a", minPasswordLen-3) + "1!", ErrWeakPassword},
 		{"empty", "", ErrWeakPassword},
 		{"no digit", "abcdefghijk!", ErrWeakPassword},
 		{"no letter", "12345678901!", ErrWeakPassword},
@@ -146,8 +146,8 @@ func TestVerifyPasswordStrength(t *testing.T) {
 		{"symbol category counts", "abcdefghij1$", nil},
 		{"math symbol counts", "abcdefghij1+", nil},
 		{"non-latin letters", "пароль-надежный7", nil},
-		{"min length counts runes not bytes", "ççççççççç1!x", nil},
-		{"multibyte under min length", "çççççççç1!", ErrWeakPassword},
+		{"min length counts runes not bytes", strings.Repeat("ç", minPasswordLen-2) + "1!", nil},
+		{"multibyte under min length", strings.Repeat("ç", minPasswordLen-3) + "1!", ErrWeakPassword},
 		{"exactly max length", "a1!" + strings.Repeat("x", maxPasswordLen-3), nil},
 		{"one over max length", "a1!" + strings.Repeat("x", maxPasswordLen-2), ErrPasswordTooLong},
 		{"max length counts runes not bytes", "a1!" + strings.Repeat("ç", maxPasswordLen-3), nil},

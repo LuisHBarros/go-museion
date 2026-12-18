@@ -133,8 +133,34 @@ func (r *Repository) DeleteExpiredSessions(ctx context.Context, now time.Time) (
 	return res.RowsAffected()
 }
 
+// UpdatePasswordHash replaces the user's password hash.
+func (r *Repository) UpdatePasswordHash(ctx context.Context, userID int64, newPassword string) error {
+	q := r.d.Rebind(`UPDATE users SET password_hash = ? WHERE id = ?`)
+	_, err := r.db.ExecContext(ctx, q, newPassword, userID)
+	if err != nil {
+		return fmt.Errorf("update password hash: %w", err)
+	}
+	return nil
+}
+
+// DeleteSession removes session of the user.
+// revokesTokenHash
 func (r *Repository) DeleteSession(ctx context.Context, tokenHash string) error {
 	q := r.d.Rebind(`DELETE FROM sessions WHERE token_hash = ?`)
 	_, err := r.db.ExecContext(ctx, q, tokenHash)
-	return err
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
+}
+
+// DeleteOtherSessions removes every session of the user except the one with
+// keepTokenHash.
+func (r *Repository) DeleteOtherSessions(ctx context.Context, userID int64, keepTokenHash string) error {
+	q := r.d.Rebind(`DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?`)
+	_, err := r.db.ExecContext(ctx, q, userID, keepTokenHash)
+	if err != nil {
+		return fmt.Errorf("delete other sessions: %w", err)
+	}
+	return nil
 }
