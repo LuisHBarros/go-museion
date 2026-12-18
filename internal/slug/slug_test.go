@@ -83,7 +83,7 @@ type failingTransformer struct{ transform.NopResetter }
 
 var errTransform = errors.New("transform failed")
 
-func (failingTransformer) Transform(dst, src []byte, atEOF bool) (int, int, error) {
+func (failingTransformer) Transform(_, _ []byte, _ bool) (int, int, error) {
 	return 0, 0, errTransform
 }
 

@@ -22,11 +22,11 @@ func Middleware(origins []string, next http.Handler) http.Handler {
 		return next
 	}
 	allowed := make(map[string]bool, len(origins))
-	any := false
+	a := false
 	for _, o := range origins {
 		o = strings.TrimRight(strings.TrimSpace(o), "/")
 		if o == "*" {
-			any = true
+			a = true
 		} else if o != "" {
 			allowed[o] = true
 		}
@@ -40,7 +40,7 @@ func Middleware(origins []string, next http.Handler) http.Handler {
 		}
 		h := w.Header()
 		h.Add("Vary", "Origin")
-		ok := any || allowed[origin]
+		ok := a || allowed[origin]
 
 		preflight := r.Method == http.MethodOptions &&
 			r.Header.Get("Access-Control-Request-Method") != ""

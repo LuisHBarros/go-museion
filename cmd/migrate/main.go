@@ -32,7 +32,10 @@ type migration struct {
 func main() {
 	dir := flag.String("dir", "migrations", "folder holding one subfolder per dialect")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: migrate [-dir migrations] up | down [N]")
+		_, err := fmt.Fprintln(os.Stderr, "usage: migrate [-dir migrations] up | down [N]")
+		if err != nil {
+			return
+		}
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -58,7 +61,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
-	defer conn.Close()
+	defer func(conn *sql.DB) {
+		err := conn.Close()
+		if err != nil {
+			panic(err)
+		}
+	}(conn)
 
 	migrations, err := load(filepath.Join(*dir, string(dialect)))
 	if err != nil {
@@ -171,7 +179,12 @@ func appliedVersions(ctx context.Context, conn *sql.DB) (map[int64]bool, error) 
 	if err != nil {
 		return nil, fmt.Errorf("read schema_migrations: %w", err)
 	}
-	defer rows.Close()
+	defer func(rows *sql.Rows) {
+		err := rows.Close()
+		if err != nil {
+			panic(err)
+		}
+	}(rows)
 	applied := map[int64]bool{}
 	for rows.Next() {
 		var v int64
