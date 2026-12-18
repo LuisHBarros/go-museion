@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type Service struct {
@@ -25,8 +26,10 @@ func NewService(conn *sql.DB, dialect db.Dialect) *Service {
 }
 
 var (
-	ErrInvalidCredentials = errors.New("user services: Invalid Credentials")
-	ErrInvalidEmail       = errors.New("user services: Invalid Email")
+	ErrInvalidCredentials  = errors.New("user services: Invalid Credentials")
+	ErrInvalidEmail        = errors.New("user services: Invalid Email")
+	ErrUsernameHasAccent   = errors.New("user services: Username Has Accent")
+	ErrUsernameSpecialChar = errors.New("user services: Invalid Username")
 )
 
 // dummyHash is computed once, on first use, with the same argon2 parameters
@@ -40,7 +43,9 @@ var dummyHash = sync.OnceValue(func() string {
 })
 
 func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
-	normalizeUsername(&username)
+	if err := normalizeUsername(&username); err != nil {
+		return nil, err
+	}
 	if err := normalizeEmail(&email); err != nil {
 		return nil, err
 	}
@@ -108,7 +113,9 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 // is stored, so it cannot be recovered later. The client sends it back to
 // authenticate and to Logout.
 func (s *Service) Login(ctx context.Context, username, password string) (token string, session *Session, err error) {
-	normalizeUsername(&username)
+	if err := normalizeUsername(&username); err != nil {
+		return "", nil, ErrInvalidCredentials
+	}
 	if username == "" || password == "" {
 		return "", nil, ErrInvalidCredentials
 	}
@@ -186,8 +193,19 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func normalizeUsername(u *string) {
+func normalizeUsername(u *string) error {
 	*u = strings.ToLower(strings.TrimSpace(*u))
+	for _, r := range *u {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
+			continue // allowed
+		case unicode.Is(unicode.Mn, r), r > unicode.MaxASCII && unicode.IsLetter(r):
+			return ErrUsernameHasAccent
+		default:
+			return ErrUsernameSpecialChar
+		}
+	}
+	return nil
 }
 
 func normalizeEmail(e *string) error {

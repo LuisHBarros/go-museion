@@ -154,6 +154,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "password is too weak")
 	case errors.Is(err, ErrPasswordTooLong):
 		writeError(w, http.StatusBadRequest, "password is too long")
+	case errors.Is(err, ErrUsernameHasAccent):
+		writeError(w, http.StatusBadRequest, "username has accent")
+	case errors.Is(err, ErrUsernameSpecialChar):
+		writeError(w, http.StatusBadRequest, "username has special characters")
 	default:
 		h.log.ErrorContext(r.Context(), "auth request failed",
 			"method", r.Method, "path", r.URL.Path, "err", err)
