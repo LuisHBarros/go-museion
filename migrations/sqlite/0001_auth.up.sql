@@ -1,4 +1,4 @@
--- Auth: users, sessions, API keys.
+-- Auth: users, sessions.
 -- Usernames and emails are normalized (trimmed, lowercased) by the app before
 -- they reach these tables; the UNIQUE constraints are what make duplicates
 -- impossible under concurrent registrations.
@@ -25,13 +25,3 @@ CREATE TABLE sessions (
 
 CREATE INDEX sessions_user_id_idx    ON sessions (user_id);
 CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
-
-CREATE TABLE api_keys (
-    id           INTEGER  PRIMARY KEY,
-    user_id      INTEGER  NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    name         TEXT     NOT NULL,
-    key_hash     TEXT     NOT NULL UNIQUE,
-    last_used_at DATETIME NOT NULL
-);
-
-CREATE INDEX api_keys_user_id_idx ON api_keys (user_id);
