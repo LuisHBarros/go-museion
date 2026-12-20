@@ -2,8 +2,9 @@ package library
 
 import (
 	"errors"
-	"go-museion/internal/platform/slug"
 	"time"
+
+	"go-museion/internal/platform/slug"
 )
 
 type Publisher struct {

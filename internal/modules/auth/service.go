@@ -8,10 +8,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"go-museion/internal/platform/db"
 	"strings"
 	"sync"
 	"time"
+
+	"go-museion/internal/platform/db"
 )
 
 type Service struct {
@@ -23,9 +24,7 @@ func NewService(conn *sql.DB, dialect db.Dialect) *Service {
 	return &Service{conn: conn, dialect: dialect}
 }
 
-var (
-	ErrInvalidCredentials = errors.New("user services: Invalid Credentials")
-)
+var ErrInvalidCredentials = errors.New("user services: Invalid Credentials")
 
 // dummyHash is computed once, on first use, with the same argon2 parameters
 // as real hashes.

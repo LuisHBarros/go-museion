@@ -2,8 +2,9 @@ package library
 
 import (
 	"errors"
-	"go-museion/internal/platform/slug"
 	"time"
+
+	"go-museion/internal/platform/slug"
 )
 
 type Series struct {
@@ -14,9 +15,7 @@ type Series struct {
 	UpdatedAt time.Time
 }
 
-var (
-	ErrEmptySeriesName = errors.New("series: name is required")
-)
+var ErrEmptySeriesName = errors.New("series: name is required")
 
 func NewSeries(name string) (*Series, error) {
 	if name == "" {

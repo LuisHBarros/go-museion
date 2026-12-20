@@ -2,8 +2,9 @@ package library
 
 import (
 	"errors"
-	"go-museion/internal/platform/slug"
 	"time"
+
+	"go-museion/internal/platform/slug"
 )
 
 type Genre struct {
@@ -29,5 +30,4 @@ func NewGenre(name string, description string) (*Genre, error) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}, nil
-
 }

@@ -48,3 +48,11 @@ formatters:
   enable:
     - gofumpt
     - goimports
+  settings:
+    # The module path has no dot, so without these the formatters take its
+    # packages for the standard library.
+    gofumpt:
+      module-path: go-museion
+    goimports:
+      local-prefixes:
+        - go-museion

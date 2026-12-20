@@ -2,9 +2,10 @@ package library
 
 import (
 	"errors"
-	"go-museion/internal/platform/slug"
 	"strings"
 	"time"
+
+	"go-museion/internal/platform/slug"
 )
 
 type Format string

@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"go-museion/internal/platform/db"
 	"time"
+
+	"go-museion/internal/platform/db"
 )
 
 var (
@@ -34,7 +35,6 @@ func (r *Repository) CreateUser(ctx context.Context, u *User) error {
 		INSERT INTO users (username, email, password_hash, role, created_at)
 		VALUES (?, ?, ?, ?, ?)
 `, u.Username, u.Email, u.PasswordHash, u.Role, u.CreatedAt)
-
 	if err != nil {
 		if db.IsUniqueViolation(err) {
 			return ErrUserExists
