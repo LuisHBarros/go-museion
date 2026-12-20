@@ -8,7 +8,7 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /app/server ./cmd/mouseion
+    go build -trimpath -ldflags="-s -w" -o /app/server .
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder /app/server /server
