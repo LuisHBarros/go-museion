@@ -34,6 +34,7 @@ linters:
             - github.com/nwaples/rardecode/v2
             - github.com/pdfcpu/pdfcpu
             - golang.org/x/crypto
+            - golang.org/x/image
             - golang.org/x/text
             - modernc.org/sqlite
     gocritic:

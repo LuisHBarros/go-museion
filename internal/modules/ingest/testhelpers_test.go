@@ -126,9 +126,26 @@ func (s *memStore) keys() []string {
 	return slices.Sorted(maps.Keys(s.files))
 }
 
+// memCovers records what is enqueued.
+type memCovers struct {
+	mu   sync.Mutex
+	jobs map[int64][]byte
+	ctx  context.Context // of the last call
+	sum  string
+}
+
+func (c *memCovers) Enqueue(ctx context.Context, bookID int64, sum string, image []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ctx, c.sum = ctx, sum
+	c.jobs[bookID] = image
+	return true
+}
+
 type fixture struct {
 	catalog *memCatalog
 	store   *memStore
+	covers  *memCovers
 	tmp     string
 	svc     *Service
 }
@@ -140,9 +157,10 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		catalog: &memCatalog{},
 		store:   &memStore{files: map[string][]byte{}},
+		covers:  &memCovers{jobs: map[int64][]byte{}},
 		tmp:     filepath.Join(t.TempDir(), "tmp"),
 	}
-	svc, err := NewService(f.store, f.catalog, Options{TempDir: f.tmp, MaxBytes: testMaxBytes}, slog.New(slog.DiscardHandler))
+	svc, err := NewService(f.store, f.catalog, f.covers, Options{TempDir: f.tmp, MaxBytes: testMaxBytes}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

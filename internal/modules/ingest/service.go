@@ -24,6 +24,13 @@ const (
 	headBytes   = 512 // enough for detect
 )
 
+// Covers makes the cover of a book from an image, in the background. sha256 is the
+// hash of the book's file. Enqueue returns false if it cannot take the image.
+// CoverQueue implements it.
+type Covers interface {
+	Enqueue(ctx context.Context, bookID int64, sha256 string, image []byte) bool
+}
+
 // Options configure a Service. TempDir holds each file while it is checked; no
 // other Service may use it at the same time. MaxBytes is the maximum size of a
 // file.
@@ -36,6 +43,7 @@ type Options struct {
 type Service struct {
 	store   storage.Storage
 	catalog api.Catalog
+	covers  Covers
 	opts    Options
 	log     *slog.Logger
 	parsers map[string]metadata.Parser // by format
@@ -47,7 +55,7 @@ type Service struct {
 
 // NewService returns a Service. It creates opts.TempDir if needed, and removes
 // the files a crash may have left there.
-func NewService(store storage.Storage, catalog api.Catalog, opts Options, log *slog.Logger) (*Service, error) {
+func NewService(store storage.Storage, catalog api.Catalog, covers Covers, opts Options, log *slog.Logger) (*Service, error) {
 	if err := os.MkdirAll(opts.TempDir, 0o750); err != nil {
 		return nil, fmt.Errorf("ingest: create temp dir: %w", err)
 	}
@@ -61,7 +69,7 @@ func NewService(store storage.Storage, catalog api.Catalog, opts Options, log *s
 		}
 	}
 	return &Service{
-		store: store, catalog: catalog, opts: opts, log: log,
+		store: store, catalog: catalog, covers: covers, opts: opts, log: log,
 		parsers: map[string]metadata.Parser{
 			"epub": metadata.EPUB{},
 			"pdf":  metadata.PDF{},
@@ -100,7 +108,17 @@ func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (boo
 		return 0, err
 	}
 
-	return s.add(ctx, f, genreIDs)
+	bookID, cover, err := s.add(ctx, f, genreIDs)
+	if err != nil {
+		return 0, err
+	}
+	if len(cover) > 0 {
+		// Without the cancellation of ctx: the book exists now, so a later scan
+		// would skip the file and never make up for a lost cover. Enqueue limits
+		// its wait, and logs a failure itself.
+		s.covers.Enqueue(context.WithoutCancel(ctx), bookID, f.sha256(), cover)
+	}
+	return bookID, nil
 }
 
 // received is a file copied to the temp folder.
@@ -145,22 +163,24 @@ func (s *Service) receive(ctx context.Context, tmp *os.File, src Source) (*recei
 	return &received{file: tmp, name: src.Name, size: size, sum: [sha256.Size]byte(hash.Sum(nil)), format: format}, nil
 }
 
-// add creates the book of f unless the library has it.
-func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookID int64, err error) {
+// add creates the book of f unless the library has it, and returns its cover.
+func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookID int64, cover []byte, err error) {
 	lock := &s.locks[f.sum[0]]
 	lock.Lock()
 	defer lock.Unlock()
 
 	if err := s.checkNew(ctx, f.sha256()); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	d := buildDraft(s.parse(ctx, f), f.name)
+	meta := s.parse(ctx, f)
+	d := buildDraft(meta, f.name)
 	d.Format = f.format
 	d.StorageKey = f.key()
 	d.SHA256 = f.sha256()
 	d.SizeBytes = f.size
 	d.GenreIDs = genreIDs
-	return s.storeAndImport(ctx, f, d)
+	bookID, err = s.storeAndImport(ctx, f, d)
+	return bookID, meta.Cover, err
 }
 
 // checkNew returns a *DuplicateError if there is a book with this hash.

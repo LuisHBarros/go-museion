@@ -48,6 +48,12 @@ func TestIngestCreatesBook(t *testing.T) {
 	if !bytes.Equal(f.store.files[key], body) {
 		t.Error("the stored file differs from the source")
 	}
+	if string(f.covers.jobs[1]) != "page one" {
+		t.Errorf("enqueued cover = %q", f.covers.jobs[1])
+	}
+	if f.covers.sum != got.SHA256 {
+		t.Errorf("cover enqueued for hash %q, want %q", f.covers.sum, got.SHA256)
+	}
 	f.checkNoTemp(t)
 }
 
@@ -167,6 +173,9 @@ func TestIngestImportFailureRemovesFile(t *testing.T) {
 	if keys := f.store.keys(); len(keys) != 0 {
 		t.Errorf("files left: %q", keys)
 	}
+	if len(f.covers.jobs) != 0 {
+		t.Error("a cover was enqueued for a book that does not exist")
+	}
 }
 
 // The request is gone, but its file must still be cleaned up.
@@ -258,7 +267,7 @@ func TestNewServiceRemovesOnlyItsStaleFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := NewService(&memStore{}, &memCatalog{}, Options{TempDir: dir, MaxBytes: 1}, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := NewService(&memStore{}, &memCatalog{}, &memCovers{}, Options{TempDir: dir, MaxBytes: 1}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -325,6 +334,20 @@ func TestBuildDraftTitleIsNeverEmpty(t *testing.T) {
 				t.Errorf("title = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// Once the book exists, its cover must not be lost because a scan is stopped: a
+// later scan skips the file.
+func TestIngestEnqueuesCoverEvenIfCancelled(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	if _, err := f.svc.Ingest(ctx, source("a.cbz", comic(t, "")), nil); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := f.covers.ctx.Err(); err != nil {
+		t.Errorf("the cover got a context that ends with the request: %v", err)
 	}
 }
 

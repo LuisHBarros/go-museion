@@ -26,6 +26,10 @@ import (
 	"go-museion/internal/platform/storage"
 )
 
+// coverWorkers is how many covers are made at once. Decoding a large image takes
+// a lot of memory, so it is 1 by default and at most 2.
+const coverWorkers = 1
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -64,7 +68,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// Before the database is closed.
+	// After the server has shut down, so the last uploads get their covers, and
+	// before the database is closed.
 	defer stopJobs()
 
 	server := &http.Server{
@@ -100,14 +105,16 @@ func run() error {
 }
 
 // newApp builds the modules, starts their background jobs and returns the handler
-// of the whole API. The jobs stop when ctx is cancelled; stop also waits for them.
+// of the whole API. The jobs stop when ctx is cancelled, except for the covers of
+// books already added: stop finishes those and waits for every job.
 func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, stop func(), err error) {
 	store, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
 	}
 	libraryService := library.NewService(conn, dialect)
-	ingestService, err := ingest.NewService(store, libraryService, ingest.Options{
+	covers := ingest.NewCoverQueue(store, libraryService, logger, coverWorkers)
+	ingestService, err := ingest.NewService(store, libraryService, covers, ingest.Options{
 		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
 		MaxBytes: cfg.UploadMaxMB << 20,
 	}, logger)
@@ -133,11 +140,15 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	ingest.NewHandler(ingestService, logger).Routes(mux, requireSudo)
 
 	jobsCtx, stopJobs := context.WithCancel(ctx)
-	var jobs sync.WaitGroup
+	coversCtx, stopCovers := context.WithCancel(context.WithoutCancel(ctx))
+	var jobs, coverJobs sync.WaitGroup
 	jobs.Go(func() { authService.RunSessionCleanup(jobsCtx, auth.SessionCleanupInterval, logger) })
+	coverJobs.Go(func() { covers.Run(coversCtx) })
 	stop = func() {
 		stopJobs()
 		jobs.Wait()
+		stopCovers()
+		coverJobs.Wait()
 	}
 	return cors.Middleware(cfg.CORSOrigins, mux), stop, nil
 }
