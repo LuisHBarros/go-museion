@@ -1,15 +1,14 @@
 package auth
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
-)
 
-const maxBodyBytes = 1 << 20 // 1 MiB
+	"go-museion/internal/platform/httpjson"
+)
 
 // Handler exposes the auth service over HTTP.
 type Handler struct {
@@ -54,7 +53,7 @@ type userResponse struct {
 
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
-	if !h.decode(w, r, &req) {
+	if !httpjson.Decode(w, r, &req) {
 		return
 	}
 	u, err := h.svc.Register(r.Context(), req.Username, req.Email, req.Password)
@@ -62,12 +61,12 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, toUserResponse(u))
+	httpjson.Write(w, http.StatusCreated, toUserResponse(u))
 }
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
-	writeJSON(w, http.StatusOK, toUserResponse(u))
+	httpjson.Write(w, http.StatusOK, toUserResponse(u))
 }
 
 func toUserResponse(u *User) userResponse {
@@ -92,7 +91,7 @@ type loginResponse struct {
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
-	if !h.decode(w, r, &req) {
+	if !httpjson.Decode(w, r, &req) {
 		return
 	}
 	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password)
@@ -101,13 +100,13 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store") // the body carries a credential
-	writeJSON(w, http.StatusOK, loginResponse{Token: token, ExpiresAt: session.ExpiresAt})
+	httpjson.Write(w, http.StatusOK, loginResponse{Token: token, ExpiresAt: session.ExpiresAt})
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	token, ok := bearerToken(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "missing bearer token")
+		httpjson.Error(w, http.StatusUnauthorized, "missing bearer token")
 		return
 	}
 	if err := h.svc.Logout(r.Context(), token); err != nil {
@@ -127,18 +126,6 @@ func bearerToken(r *http.Request) (string, bool) {
 	return token, token != ""
 }
 
-// decode reads a JSON body into dst, answering 400 itself on failure.
-func (h *Handler) decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON body")
-		return false
-	}
-	return true
-}
-
 type changePasswordRequest struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
@@ -146,7 +133,7 @@ type changePasswordRequest struct {
 
 func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	var req changePasswordRequest
-	if !h.decode(w, r, &req) {
+	if !httpjson.Decode(w, r, &req) {
 		return
 	}
 	token, _ := bearerToken(r) // RequireAuth already checked it
@@ -162,44 +149,34 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrInvalidCredentials):
-		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		httpjson.Error(w, http.StatusUnauthorized, "invalid credentials")
 	case errors.Is(err, ErrUserExists):
-		writeError(w, http.StatusConflict, "username or email already taken")
+		httpjson.Error(w, http.StatusConflict, "username or email already taken")
 	case errors.Is(err, ErrEmptyUsernameOnUser):
-		writeError(w, http.StatusBadRequest, "username is required")
+		httpjson.Error(w, http.StatusBadRequest, "username is required")
 	case errors.Is(err, ErrEmptyEmailOnUser):
-		writeError(w, http.StatusBadRequest, "email is required")
+		httpjson.Error(w, http.StatusBadRequest, "email is required")
 	case errors.Is(err, ErrMinUsernameLength):
-		writeError(w, http.StatusBadRequest, "username is too short")
+		httpjson.Error(w, http.StatusBadRequest, "username is too short")
 	case errors.Is(err, ErrMaxUsernameLength):
-		writeError(w, http.StatusBadRequest, "username is too long")
+		httpjson.Error(w, http.StatusBadRequest, "username is too long")
 	case errors.Is(err, ErrMinEmailLength):
-		writeError(w, http.StatusBadRequest, "email is too short")
+		httpjson.Error(w, http.StatusBadRequest, "email is too short")
 	case errors.Is(err, ErrMaxEmailLength):
-		writeError(w, http.StatusBadRequest, "email is too long")
+		httpjson.Error(w, http.StatusBadRequest, "email is too long")
 	case errors.Is(err, ErrInvalidEmail):
-		writeError(w, http.StatusBadRequest, "invalid email address")
+		httpjson.Error(w, http.StatusBadRequest, "invalid email address")
 	case errors.Is(err, ErrWeakPassword):
-		writeError(w, http.StatusBadRequest, "password is too weak")
+		httpjson.Error(w, http.StatusBadRequest, "password is too weak")
 	case errors.Is(err, ErrPasswordTooLong):
-		writeError(w, http.StatusBadRequest, "password is too long")
+		httpjson.Error(w, http.StatusBadRequest, "password is too long")
 	case errors.Is(err, ErrUsernameHasAccent):
-		writeError(w, http.StatusBadRequest, "username has accent")
+		httpjson.Error(w, http.StatusBadRequest, "username has accent")
 	case errors.Is(err, ErrUsernameSpecialChar):
-		writeError(w, http.StatusBadRequest, "username has special characters")
+		httpjson.Error(w, http.StatusBadRequest, "username has special characters")
 	default:
 		h.log.ErrorContext(r.Context(), "auth request failed",
 			"method", r.Method, "path", r.URL.Path, "err", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		httpjson.Error(w, http.StatusInternalServerError, "internal error")
 	}
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }
