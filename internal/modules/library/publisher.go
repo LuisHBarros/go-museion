@@ -22,7 +22,7 @@ var ErrEmptyPublisherName = errors.New("publisher: name is required")
 
 // NewPublisher returns a publisher with both timestamps set to now in UTC. It
 // returns ErrEmptyPublisherName for an empty name; the name is not trimmed.
-func NewPublisher(name string, logo string) (*Publisher, error) {
+func NewPublisher(name, logo string) (*Publisher, error) {
 	if name == "" {
 		return nil, ErrEmptyPublisherName
 	}

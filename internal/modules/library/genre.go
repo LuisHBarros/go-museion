@@ -22,7 +22,7 @@ var ErrEmptyGenreName = errors.New("genre: name is required")
 
 // NewGenre returns a genre with both timestamps set to now in UTC. It
 // returns ErrEmptyGenreName for an empty name; the name is not trimmed.
-func NewGenre(name string, description string) (*Genre, error) {
+func NewGenre(name, description string) (*Genre, error) {
 	if name == "" {
 		return nil, ErrEmptyGenreName
 	}

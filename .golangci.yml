@@ -34,6 +34,9 @@ linters:
             - golang.org/x/crypto
             - golang.org/x/text
             - modernc.org/sqlite
+    gocritic:
+      enabled-checks:
+        - paramTypeCombine # func(a, b string), not func(a string, b string); same rule as SonarCloud
     gocognit:
       min-complexity: 15 # same limit as SonarCloud
   exclusions:
@@ -42,7 +45,7 @@ linters:
       - std-error-handling
     rules:
       - path: _test\.go
-        linters: [dupl, gosec, gocognit]
+        linters: [dupl, gosec]
 
 formatters:
   enable:

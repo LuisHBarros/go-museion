@@ -25,7 +25,7 @@ var ErrEmptyNameOnAuthor = errors.New("author: name is required")
 // NewAuthor returns an author with both timestamps set to now in UTC. The words of
 // the slug are sorted, so names that differ only in word order share a slug. It
 // returns ErrEmptyNameOnAuthor for an empty name; the name is not trimmed.
-func NewAuthor(name string, image string) (*Author, error) {
+func NewAuthor(name, image string) (*Author, error) {
 	if name == "" {
 		return nil, ErrEmptyNameOnAuthor
 	}
