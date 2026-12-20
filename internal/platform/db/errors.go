@@ -23,7 +23,7 @@ func Translate(err error) error {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFoundOnDB
 	case IsUniqueViolation(err):
-		return fmt.Errorf("%w: %v", ErrConflictOnDB, err)
+		return fmt.Errorf("%w: %w", ErrConflictOnDB, err)
 	default:
 		return err
 	}

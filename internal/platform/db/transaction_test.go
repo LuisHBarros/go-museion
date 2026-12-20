@@ -103,7 +103,7 @@ func TestWithTransactionBeginError(t *testing.T) {
 	_ = conn.Close()
 
 	called := false
-	err := WithTransaction(ctx, conn, nil, func(tx Querier) error {
+	err := WithTransaction(ctx, conn, nil, func(_ Querier) error {
 		called = true
 		return nil
 	})

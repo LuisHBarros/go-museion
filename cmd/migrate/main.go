@@ -200,7 +200,7 @@ func appliedVersions(ctx context.Context, conn *sql.DB) (map[int64]bool, error) 
 // SQLite and PostgreSQL roll the whole file back on error; MySQL commits each
 // DDL statement immediately, so a failed MySQL migration may need manual cleanup.
 func run(ctx context.Context, conn *sql.DB, d db.Dialect, file string, version int64, up bool) error {
-	body, err := os.ReadFile(file)
+	body, err := os.ReadFile(file) //nolint:gosec // G304: the operator chooses the migrations folder.
 	if err != nil {
 		return err
 	}

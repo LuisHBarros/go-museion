@@ -72,6 +72,7 @@ func verifyPassword(password, encoded string) (bool, error) {
 	if err != nil {
 		return false, ErrInvalidHash
 	}
+	//nolint:gosec // G115: want is decoded from a stored hash, far below 4 GiB.
 	got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
