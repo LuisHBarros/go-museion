@@ -1,7 +1,8 @@
 BIN := bin/museion
+MIN_COVERAGE := 65 # percent of all statements; raise it as coverage grows
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules vuln tidy-check test loadtest migrate-up migrate-down
+.PHONY: help start build lint lint-modules vuln tidy-check test cover-check loadtest migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -30,6 +31,15 @@ tidy-check: ## Fail if go.mod/go.sum are not tidy
 
 test: ## Run tests with the race detector and write coverage.out
 	go test ./... -race -coverprofile=coverage.out
+
+cover-check: test ## Run the tests and fail if total coverage is below MIN_COVERAGE
+	@go tool cover -func=coverage.out | awk -v min=$(MIN_COVERAGE) ' \
+		/^total:/ { found = 1; total = $$3 + 0 } \
+		END { \
+			if (!found) { print "no total in coverage.out"; exit 1 } \
+			printf "total coverage: %.1f%% (minimum %s%%)\n", total, min; \
+			exit total < min \
+		}'
 
 loadtest: ## Run the load tests (build tag loadtest)
 	go test ./... -tags=loadtest -run 'Load' -timeout 20m
