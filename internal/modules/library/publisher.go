@@ -20,8 +20,7 @@ type Publisher struct {
 // ErrEmptyPublisherName is returned by NewPublisher when the name is empty.
 var ErrEmptyPublisherName = errors.New("publisher: name is required")
 
-// NewPublisher returns a publisher with both timestamps set to now in UTC. The words of
-// the slug are sorted, so names that differ only in word order share a slug. It
+// NewPublisher returns a publisher with both timestamps set to now in UTC. It
 // returns ErrEmptyPublisherName for an empty name; the name is not trimmed.
 func NewPublisher(name string, logo string) (*Publisher, error) {
 	if name == "" {
@@ -31,7 +30,7 @@ func NewPublisher(name string, logo string) (*Publisher, error) {
 
 	return &Publisher{
 		Name:      name,
-		Slug:      slug.ToSlug(name, true),
+		Slug:      slug.ToSlug(name, false),
 		Logo:      logo,
 		CreatedAt: now,
 		UpdatedAt: now,

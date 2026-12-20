@@ -20,8 +20,7 @@ type Series struct {
 // ErrEmptySeriesName is returned by NewSeries when the name is empty.
 var ErrEmptySeriesName = errors.New("series: name is required")
 
-// NewSeries returns a series with both timestamps set to now in UTC. The words of
-// the slug are sorted, so names that differ only in word order share a slug. It
+// NewSeries returns a series with both timestamps set to now in UTC. It
 // returns ErrEmptySeriesName for an empty name; the name is not trimmed.
 func NewSeries(name string) (*Series, error) {
 	if name == "" {
@@ -30,7 +29,7 @@ func NewSeries(name string) (*Series, error) {
 	now := time.Now().UTC()
 	return &Series{
 		Name:      name,
-		Slug:      slug.ToSlug(name, true),
+		Slug:      slug.ToSlug(name, false),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}, nil

@@ -20,8 +20,7 @@ type Genre struct {
 // ErrEmptyGenreName is returned by NewGenre when the name is empty.
 var ErrEmptyGenreName = errors.New("genre: name is required")
 
-// NewGenre returns a genre with both timestamps set to now in UTC. The words of
-// the slug are sorted, so names that differ only in word order share a slug. It
+// NewGenre returns a genre with both timestamps set to now in UTC. It
 // returns ErrEmptyGenreName for an empty name; the name is not trimmed.
 func NewGenre(name string, description string) (*Genre, error) {
 	if name == "" {
@@ -31,7 +30,7 @@ func NewGenre(name string, description string) (*Genre, error) {
 	return &Genre{
 		Name:        name,
 		Description: description,
-		Slug:        slug.ToSlug(name, true),
+		Slug:        slug.ToSlug(name, false),
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}, nil
