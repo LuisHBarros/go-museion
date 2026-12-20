@@ -31,6 +31,8 @@ linters:
             - github.com/go-sql-driver/mysql
             - github.com/jackc/pgx/v5
             - github.com/joho/godotenv
+            - github.com/nwaples/rardecode/v2
+            - github.com/pdfcpu/pdfcpu
             - golang.org/x/crypto
             - golang.org/x/text
             - modernc.org/sqlite
