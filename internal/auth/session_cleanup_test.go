@@ -1,11 +1,15 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"os"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-museion/internal/db"
@@ -19,6 +23,12 @@ func newTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newTestServiceOn(t, conn)
+}
+
+// newTestServiceOn is newTestService on an already opened SQLite pool.
+func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
+	t.Helper()
 	conn.SetMaxOpenConns(1) // every connection to :memory: is its own database
 	t.Cleanup(func() { _ = conn.Close() })
 
@@ -71,5 +81,129 @@ func TestPurgeExpiredSessions(t *testing.T) {
 		if _, err := repo.GetSession(ctx, hash); !errors.Is(err, ErrSessionNotFound) {
 			t.Errorf("session %q: got %v, want ErrSessionNotFound", hash, err)
 		}
+	}
+}
+
+// startCleanup runs RunSessionCleanup in the background. It returns the log
+// output, a cancel function, and a channel closed when the loop returns.
+// Call it inside a synctest bubble, and synctest.Wait before reading the log.
+func startCleanup(t *testing.T, svc *Service, interval time.Duration) (logs *bytes.Buffer, cancel context.CancelFunc, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	logs = new(bytes.Buffer)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		svc.RunSessionCleanup(ctx, interval, slog.New(slog.NewTextHandler(logs, nil)))
+	}()
+	return logs, cancel, finished
+}
+
+func TestRunSessionCleanupPurgesNowAndEveryInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const interval = 30 * time.Minute
+		svc := newTestService(t)
+		repo := NewRepository(svc.conn, svc.dialect)
+		alice := createTestUser(t, repo, "alice", RoleUser)
+		start := time.Now().UTC()
+		createTestSession(t, repo, alice.ID, "expired", start.Add(-time.Minute))
+		createTestSession(t, repo, alice.ID, "first-tick", start.Add(10*time.Minute))
+		createTestSession(t, repo, alice.ID, "second-tick", start.Add(40*time.Minute))
+		createTestSession(t, repo, alice.ID, "valid", start.Add(24*time.Hour))
+
+		logs, _, _ := startCleanup(t, svc, interval)
+
+		// Right away, before any tick.
+		synctest.Wait()
+		checkSessionExists(t, repo, "expired", false)
+		checkSessionExists(t, repo, "first-tick", true)
+
+		// Expired by now, but the tick has not come yet.
+		time.Sleep(interval - time.Second)
+		synctest.Wait()
+		checkSessionExists(t, repo, "first-tick", true)
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		checkSessionExists(t, repo, "first-tick", false)
+		checkSessionExists(t, repo, "second-tick", true)
+
+		time.Sleep(interval)
+		synctest.Wait()
+		checkSessionExists(t, repo, "second-tick", false)
+		checkSessionExists(t, repo, "valid", true)
+
+		// A purge that removes nothing logs nothing.
+		time.Sleep(interval)
+		synctest.Wait()
+		if got := strings.Count(logs.String(), "purged expired sessions"); got != 3 {
+			t.Errorf("logged %d purges, want 3:\n%s", got, logs)
+		}
+	})
+}
+
+func TestRunSessionCleanupRetriesAfterFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const interval = time.Minute
+		svc := newTestService(t)
+		repo := NewRepository(svc.conn, svc.dialect)
+		alice := createTestUser(t, repo, "alice", RoleUser)
+		createTestSession(t, repo, alice.ID, "expired", time.Now().UTC().Add(-time.Minute))
+
+		// Purges fail while the table is missing.
+		if _, err := svc.conn.Exec(`ALTER TABLE sessions RENAME TO sessions_away`); err != nil {
+			t.Fatal(err)
+		}
+		logs, _, done := startCleanup(t, svc, interval)
+		synctest.Wait()
+		if !strings.Contains(logs.String(), "purge expired sessions failed") {
+			t.Errorf("failed purge was not logged:\n%s", logs)
+		}
+		select {
+		case <-done:
+			t.Fatal("cleanup stopped after a failed purge")
+		default:
+		}
+
+		if _, err := svc.conn.Exec(`ALTER TABLE sessions_away RENAME TO sessions`); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(interval)
+		synctest.Wait()
+		checkSessionExists(t, repo, "expired", false)
+	})
+}
+
+func TestRunSessionCleanupStopsOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := newTestService(t)
+		logs, cancel, done := startCleanup(t, svc, time.Hour)
+		synctest.Wait() // now waiting for the first tick
+
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("cleanup still running after cancel")
+		}
+		if logs.Len() != 0 {
+			t.Errorf("unexpected log output:\n%s", logs)
+		}
+	})
+}
+
+// Shutting down is not a failure: a purge interrupted by the cancelled
+// context must not be logged as an error.
+func TestRunSessionCleanupCancelledPurgeIsNotLogged(t *testing.T) {
+	svc := newTestService(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var logs bytes.Buffer
+	svc.RunSessionCleanup(ctx, time.Hour, slog.New(slog.NewTextHandler(&logs, nil)))
+	if logs.Len() != 0 {
+		t.Errorf("unexpected log output:\n%s", logs.String())
 	}
 }

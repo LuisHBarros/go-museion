@@ -85,7 +85,7 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 		return nil, err
 	}
 	if exists {
-		return nil, ErrInvalidCredentials
+		return nil, ErrUserExists
 	}
 	hasUsers, err := repo.HasUsers(ctx)
 	if err != nil {

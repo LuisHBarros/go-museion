@@ -38,3 +38,17 @@ func TestRegisterLengthErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisterDuplicateIsConflict(t *testing.T) {
+	svc := newTestService(t)
+	registerTestUser(t, svc, "alice")
+	mux := http.NewServeMux()
+	NewHandler(svc, slog.New(slog.DiscardHandler)).Routes(mux)
+
+	body := `{"username":"alice","email":"other@example.com","password":"` + testPassword + `"}`
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/auth/register", strings.NewReader(body)))
+	if rec.Code != http.StatusConflict {
+		t.Errorf("status = %d, want 409; body = %s", rec.Code, rec.Body)
+	}
+}
