@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go-museion/internal/modules/auth"
+	"go-museion/internal/modules/library"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
@@ -62,8 +63,16 @@ func run() error {
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
 	authService := auth.NewService(conn, dialect)
-	auth.NewHandler(authService, logger).Routes(mux)
+	authHandler := auth.NewHandler(authService, logger)
+	authHandler.Routes(mux)
 	go authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger)
+
+	// Any user can browse the library; only sudo can change it.
+	requireSudo := func(next http.Handler) http.Handler {
+		return authHandler.RequireRole(auth.RoleSudo, next)
+	}
+	library.NewHandler(library.NewService(conn, dialect), logger).
+		Routes(mux, authHandler.RequireAuth, requireSudo)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,

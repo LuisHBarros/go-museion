@@ -1,0 +1,117 @@
+package library
+
+import (
+	"context"
+	"database/sql"
+
+	"go-museion/internal/platform/db"
+)
+
+// Service gives access to each kind of thing in the library. It holds no
+// per-request state, so one Service can be shared between goroutines.
+type Service struct {
+	Authors    *Catalog[Author, AuthorInput]
+	Genres     *Catalog[Genre, GenreInput]
+	Publishers *Catalog[Publisher, PublisherInput]
+	Series     *Catalog[Series, SeriesInput]
+	Books      *Catalog[Book, BookInput]
+}
+
+// NewService returns a Service that uses conn. dialect must match the database
+// behind conn; db.Open returns the two together.
+func NewService(conn *sql.DB, dialect db.Dialect) *Service {
+	return &Service{
+		Authors:    newCatalog(conn, dialect, authorsTable, buildAuthor),
+		Genres:     newCatalog(conn, dialect, genresTable, buildGenre),
+		Publishers: newCatalog(conn, dialect, publishersTable, buildPublisher),
+		Series:     newCatalog(conn, dialect, seriesTable, buildSeries),
+		Books:      newCatalog(conn, dialect, booksTable, buildBook),
+	}
+}
+
+// Catalog implements create, read, update and delete for one kind of thing: T is
+// the stored type and In what a client can set on it.
+type Catalog[T, In any] struct {
+	conn    *sql.DB
+	dialect db.Dialect
+	table   *table[T]
+	build   func(In) (*T, error) // validates In; sets both timestamps to now
+}
+
+func newCatalog[T, In any](conn *sql.DB, d db.Dialect, t *table[T], build func(In) (*T, error)) *Catalog[T, In] {
+	return &Catalog[T, In]{conn: conn, dialect: d, table: t, build: build}
+}
+
+// Create validates in and stores it. It returns an *InputError or one of the
+// ErrEmpty errors for invalid input, ErrExists for a duplicate, and
+// ErrUnknownReference for a book that refers to something that does not exist.
+func (c *Catalog[T, In]) Create(ctx context.Context, in In) (*T, error) {
+	item, err := c.build(in)
+	if err != nil {
+		return nil, err
+	}
+	return c.write(ctx, func(repo *Repository[T]) (int64, error) {
+		return repo.Create(ctx, item)
+	})
+}
+
+// Update replaces everything a client can set on the item with this id: a field
+// left empty in in is cleared. It returns ErrNotFound if there is no such item,
+// and otherwise the same errors as Create.
+func (c *Catalog[T, In]) Update(ctx context.Context, id int64, in In) (*T, error) {
+	item, err := c.build(in)
+	if err != nil {
+		return nil, err
+	}
+	return c.write(ctx, func(repo *Repository[T]) (int64, error) {
+		if _, err := repo.Get(ctx, id); err != nil {
+			return 0, err
+		}
+		return id, repo.Update(ctx, id, item)
+	})
+}
+
+// write runs fn in a transaction and returns the item whose id fn returns, read
+// back so that it is exactly what later reads will give.
+func (c *Catalog[T, In]) write(ctx context.Context, fn func(*Repository[T]) (int64, error)) (*T, error) {
+	var stored *T
+	err := db.WithTransaction(ctx, c.conn, nil, func(tx db.Querier) error {
+		repo := newRepository(tx, c.dialect, c.table)
+		id, err := fn(repo)
+		if err != nil {
+			return err
+		}
+		stored, err = repo.Get(ctx, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return stored, nil
+}
+
+// Get returns the item with this id, or ErrNotFound.
+func (c *Catalog[T, In]) Get(ctx context.Context, id int64) (*T, error) {
+	return newRepository(c.conn, c.dialect, c.table).Get(ctx, id)
+}
+
+// List returns one page of items in alphabetical order, and how many there are in
+// total.
+func (c *Catalog[T, In]) List(ctx context.Context, limit, offset int) (items []*T, total int64, err error) {
+	repo := newRepository(c.conn, c.dialect, c.table)
+	total, err = repo.Count(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err = repo.List(ctx, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// Delete removes the item with this id. It returns ErrNotFound if there is none,
+// and ErrInUse if a book still refers to it.
+func (c *Catalog[T, In]) Delete(ctx context.Context, id int64) error {
+	return newRepository(c.conn, c.dialect, c.table).Delete(ctx, id)
+}

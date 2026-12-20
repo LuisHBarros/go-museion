@@ -51,3 +51,20 @@ func IsUniqueViolation(err error) bool {
 	}
 	return false
 }
+
+// IsForeignKeyViolation reports whether err is a FOREIGN KEY constraint
+// violation, on any supported database: either a row points to one that does not
+// exist, or a deleted row is still pointed to.
+func IsForeignKeyViolation(err error) bool {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pgErr.Code == "23503" // foreign_key_violation
+	}
+	if myErr, ok := errors.AsType[*mysql.MySQLError](err); ok {
+		// ER_ROW_IS_REFERENCED_2, ER_NO_REFERENCED_ROW_2
+		return myErr.Number == 1451 || myErr.Number == 1452
+	}
+	if liteErr, ok := errors.AsType[*sqlite.Error](err); ok {
+		return liteErr.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+	}
+	return false
+}

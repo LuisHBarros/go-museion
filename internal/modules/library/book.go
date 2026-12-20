@@ -22,6 +22,17 @@ const (
 	FormatCBR  Format = "cbr"
 )
 
+// Valid reports whether f is one of the known formats. The match is exact, so
+// "EPUB" is not valid.
+func (f Format) Valid() bool {
+	switch f {
+	case FormatEPUB, FormatPDF, FormatCBZ, FormatCBR:
+		return true
+	default:
+		return false
+	}
+}
+
 // Book is one book file in the library and its metadata. SortTitle is the title
 // to order by, without a leading article. A nil SeriesID, PublisherID or
 // PublishedAt means the book has none or it is not known. SeriesIndex is the
