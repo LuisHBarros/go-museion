@@ -6,6 +6,29 @@ import (
 	"testing"
 )
 
+// chdirWith moves the test to a temp folder holding only these files.
+func chdirWith(t *testing.T, files map[string]string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// setPort sets PORT for this test, or unsets it if port is empty.
+func setPort(t *testing.T, port string) {
+	t.Helper()
+	t.Setenv("PORT", port) // also restores PORT after the test
+	if port == "" {
+		if err := os.Unsetenv("PORT"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestLoadEnvFile(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -20,19 +43,8 @@ func TestLoadEnvFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Chdir(dir)
-			for name, body := range tt.files {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Setenv("PORT", tt.env) // also restores PORT after the test
-			if tt.env == "" {
-				if err := os.Unsetenv("PORT"); err != nil {
-					t.Fatal(err)
-				}
-			}
+			chdirWith(t, tt.files)
+			setPort(t, tt.env)
 			cfg, err := Load()
 			if err != nil {
 				t.Fatalf("Load: %v", err)
@@ -46,13 +58,7 @@ func TestLoadEnvFile(t *testing.T) {
 
 // A broken .env must be reported, not replaced by .env.example.
 func TestLoadMalformedEnvFile(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	for name, body := range map[string]string{".env": `PORT="unterminated`, ".env.example": "CORS_ORIGINS="} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	chdirWith(t, map[string]string{".env": `PORT="unterminated`, ".env.example": "CORS_ORIGINS="})
 	if _, err := Load(); err == nil {
 		t.Error("Load accepted a malformed .env")
 	}

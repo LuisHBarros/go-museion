@@ -35,7 +35,7 @@ linters:
             - golang.org/x/text
             - modernc.org/sqlite
     gocognit:
-      min-complexity: 20
+      min-complexity: 15 # same limit as SonarCloud
   exclusions:
     # Keep v1's defaults: don't flag unchecked Close() and fmt.Fprint* errors.
     presets:

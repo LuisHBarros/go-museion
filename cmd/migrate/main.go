@@ -102,16 +102,26 @@ func run(ctx context.Context, dir string, args []string) (err error) {
 	case "up":
 		return migrateUp(ctx, conn, dialect, migrations, applied)
 	case "down":
-		steps := 1
-		if len(args) > 1 {
-			if steps, err = strconv.Atoi(args[1]); err != nil || steps < 1 {
-				return errors.New("down: N must be a positive number")
-			}
+		steps, err := parseSteps(args[1:])
+		if err != nil {
+			return err
 		}
 		return migrateDown(ctx, conn, dialect, migrations, applied, steps)
 	default:
 		return errUsage
 	}
+}
+
+// parseSteps reads the optional N of "down [N]", which defaults to 1.
+func parseSteps(args []string) (int, error) {
+	if len(args) == 0 {
+		return 1, nil
+	}
+	n, err := strconv.Atoi(args[0])
+	if err != nil || n < 1 {
+		return 0, errors.New("down: N must be a positive number")
+	}
+	return n, nil
 }
 
 // migrateUp applies every migration not in applied, oldest first.

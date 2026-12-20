@@ -103,16 +103,22 @@ func TestRequireAuth(t *testing.T) {
 				}
 				return
 			}
-			if rec.Code != http.StatusUnauthorized {
-				t.Errorf("status = %d, want 401", rec.Code)
-			}
-			if got := rec.Header().Get("WWW-Authenticate"); !strings.HasPrefix(got, "Bearer ") {
-				t.Errorf("WWW-Authenticate = %q, want a Bearer challenge", got)
-			}
-			if !strings.Contains(rec.Body.String(), tt.wantError) {
-				t.Errorf("body = %s, want it to contain %q", rec.Body, tt.wantError)
-			}
+			checkUnauthorized(t, rec, tt.wantError)
 		})
+	}
+}
+
+// checkUnauthorized checks for a 401 with a Bearer challenge and this error.
+func checkUnauthorized(t *testing.T, rec *httptest.ResponseRecorder, wantError string) {
+	t.Helper()
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", rec.Code)
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); !strings.HasPrefix(got, "Bearer ") {
+		t.Errorf("WWW-Authenticate = %q, want a Bearer challenge", got)
+	}
+	if !strings.Contains(rec.Body.String(), wantError) {
+		t.Errorf("body = %s, want it to contain %q", rec.Body, wantError)
 	}
 }
 
