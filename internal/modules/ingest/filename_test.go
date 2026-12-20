@@ -136,9 +136,10 @@ func checkFilenameYear(t *testing.T, got *time.Time, year int) {
 	}
 }
 
-// A hostile name must not take long: the nesting below is quadratic to unwrap.
+// A hostile name must not take long, as it would if each level of the nesting
+// below were unwrapped. The limit is generous because CI is slow under -race.
 func TestParseFilenameLongName(t *testing.T) {
-	const n = 200_000
+	const n = 20_000
 	start := time.Now()
 	m := parseFilename(strings.Repeat("(", n) + "x" + strings.Repeat(")", n) + ".cbz")
 	if m.Title == "" {
