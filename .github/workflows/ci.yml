@@ -31,7 +31,7 @@ jobs:
         run: go -C tools install github.com/golangci/golangci-lint/v2/cmd/golangci-lint
       - run: make tidy-check
       - run: make lint
-      - run: make test
+      - run: make cover-check # runs the tests too
       - run: make build
       - uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
