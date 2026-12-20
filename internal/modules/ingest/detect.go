@@ -1,4 +1,3 @@
-// Package ingest turns files into books.
 package ingest
 
 import (

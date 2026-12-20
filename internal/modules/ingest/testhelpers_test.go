@@ -1,0 +1,198 @@
+package ingest
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/storage"
+)
+
+// memCatalog is an api.Catalog in memory. importErr, if set, makes every import
+// fail after calling onImport. Like a real one, it fails if its context is done.
+type memCatalog struct {
+	mu        sync.Mutex
+	books     []api.BookDraft // the id of a book is its index + 1
+	importErr error
+	imports   int   // calls to ImportBook
+	lookupErr error // of the lookups after an import
+	onImport  func()
+}
+
+func (c *memCatalog) BookIDBySHA256(ctx context.Context, sum string) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.imports > 0 && c.lookupErr != nil {
+		return 0, false, c.lookupErr
+	}
+	i := slices.IndexFunc(c.books, func(b api.BookDraft) bool { return b.SHA256 == sum })
+	return int64(i + 1), i >= 0, nil
+}
+
+func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (int64, error) {
+	if c.onImport != nil {
+		c.onImport()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.imports++
+	if c.importErr != nil {
+		return 0, c.importErr
+	}
+	if slices.Contains(d.GenreIDs, 404) {
+		return 0, &api.InputError{Field: "genre_ids", Reason: "has an unknown genre"}
+	}
+	c.books = append(c.books, d)
+	return int64(len(c.books)), nil
+}
+
+func (c *memCatalog) SetCover(context.Context, int64, string) error { return nil }
+
+func (c *memCatalog) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.books)
+}
+
+// memStore is a storage.Storage in memory. putErr, if set, makes Put fail.
+type memStore struct {
+	mu     sync.Mutex
+	files  map[string][]byte
+	puts   int
+	putErr error
+}
+
+func (s *memStore) Put(_ context.Context, key string, r io.Reader, size int64) error {
+	if s.putErr != nil {
+		return s.putErr
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	if int64(len(b)) != size {
+		return errors.New("wrong size")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[key] = b
+	s.puts++
+	return nil
+}
+
+func (s *memStore) Open(context.Context, string) (io.ReadSeekCloser, storage.ObjectInfo, error) {
+	return nil, storage.ObjectInfo{}, storage.ErrNotFound
+}
+
+func (s *memStore) Delete(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.files, key)
+	return nil
+}
+
+func (s *memStore) Exists(_ context.Context, key string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.files[key]
+	return ok, nil
+}
+
+func (s *memStore) keys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.files))
+}
+
+type fixture struct {
+	catalog *memCatalog
+	store   *memStore
+	tmp     string
+	svc     *Service
+}
+
+const testMaxBytes = 64 << 10
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{
+		catalog: &memCatalog{},
+		store:   &memStore{files: map[string][]byte{}},
+		tmp:     filepath.Join(t.TempDir(), "tmp"),
+	}
+	svc, err := NewService(f.store, f.catalog, Options{TempDir: f.tmp, MaxBytes: testMaxBytes}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc = svc
+	return f
+}
+
+// checkNoTemp fails if an ingest left a temporary file behind.
+func (f *fixture) checkNoTemp(t *testing.T) {
+	t.Helper()
+	entries, err := os.ReadDir(f.tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("%d temporary files left, first %q", len(entries), entries[0].Name())
+	}
+}
+
+// comic returns a CBZ with this ComicInfo.xml and one page, which is not a real
+// image. An empty info leaves ComicInfo.xml out.
+func comic(t *testing.T, info string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	entries := [][2]string{{"1.jpg", "page one"}}
+	if info != "" {
+		entries = append(entries, [2]string{"ComicInfo.xml", "<ComicInfo>" + info + "</ComicInfo>"})
+	}
+	for _, e := range entries {
+		w, err := zw.Create(e[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(w, strings.NewReader(e[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func source(name string, body []byte) Source {
+	return Source{Name: name, Reader: bytes.NewReader(body)}
+}
+
+func bookKey(body []byte, ext string) string {
+	sum := sha256.Sum256(body)
+	s := hex.EncodeToString(sum[:])
+	return "books/" + s[:2] + "/" + s[2:4] + "/" + s + "." + ext
+}
