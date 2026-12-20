@@ -3,8 +3,10 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // chdirWith moves the test to a temp folder holding only these files.
@@ -68,22 +70,25 @@ func TestLoadMalformedEnvFile(t *testing.T) {
 // setIngest sets the ingest variables for this test; those not in env are unset.
 func setIngest(t *testing.T, env map[string]string) {
 	t.Helper()
-	for _, key := range []string{"DATA_DIR", "UPLOAD_MAX_MB"} {
+	for _, key := range []string{"DATA_DIR", "UPLOAD_MAX_MB", "LIBRARY_PATHS", "SCAN_INTERVAL"} {
 		t.Setenv(key, env[key])
 	}
 }
 
 func TestLoadIngestSettings(t *testing.T) {
 	tests := []struct {
-		name    string
-		env     map[string]string
-		wantDir string
-		wantMB  int64
+		name      string
+		env       map[string]string
+		wantDir   string
+		wantMB    int64
+		wantPaths []string
+		wantEvery time.Duration
 	}{
-		{"defaults", nil, "./data", 1024},
+		{"defaults", nil, "./data", 1024, nil, 0},
 		{"all set", map[string]string{
-			"DATA_DIR": "/srv/museion", "UPLOAD_MAX_MB": "20",
-		}, "/srv/museion", 20},
+			"DATA_DIR": "/srv/museion", "UPLOAD_MAX_MB": "20", "LIBRARY_PATHS": "/books, /comics,", "SCAN_INTERVAL": "6h",
+		}, "/srv/museion", 20, []string{"/books", "/comics"}, 6 * time.Hour},
+		{"scan explicitly off", map[string]string{"SCAN_INTERVAL": "0"}, "./data", 1024, nil, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -93,8 +98,12 @@ func TestLoadIngestSettings(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if cfg.DataDir != tt.wantDir || cfg.UploadMaxMB != tt.wantMB {
-				t.Errorf("got %q, %d MB; want %q, %d MB", cfg.DataDir, cfg.UploadMaxMB, tt.wantDir, tt.wantMB)
+			if cfg.DataDir != tt.wantDir || cfg.UploadMaxMB != tt.wantMB || cfg.ScanInterval != tt.wantEvery {
+				t.Errorf("got %q, %d MB, every %v; want %q, %d MB, every %v",
+					cfg.DataDir, cfg.UploadMaxMB, cfg.ScanInterval, tt.wantDir, tt.wantMB, tt.wantEvery)
+			}
+			if !slices.Equal(cfg.LibraryPaths, tt.wantPaths) {
+				t.Errorf("LibraryPaths = %q, want %q", cfg.LibraryPaths, tt.wantPaths)
 			}
 		})
 	}
@@ -106,6 +115,9 @@ func TestLoadRejectsBadIngestSettings(t *testing.T) {
 		{"UPLOAD_MAX_MB", "0"},
 		{"UPLOAD_MAX_MB", "-5"},
 		{"UPLOAD_MAX_MB", "9223372036854775807"}, // would overflow in bytes
+		{"SCAN_INTERVAL", "6"},                   // no unit
+		{"SCAN_INTERVAL", "-1h"},
+		{"SCAN_INTERVAL", "1ms"}, // a typo that would scan without pause
 	}
 	for _, tt := range tests {
 		t.Run(tt.key+"="+tt.value, func(t *testing.T) {

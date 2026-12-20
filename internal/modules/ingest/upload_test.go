@@ -46,10 +46,10 @@ func form(t *testing.T, parts ...formPart) (contentType string, body *bytes.Buff
 	return mw.FormDataContentType(), body
 }
 
-func (f *fixture) mux() *http.ServeMux {
+func (f *fixture) mux(paths ...string) *http.ServeMux {
 	log := slog.New(slog.DiscardHandler)
 	mux := http.NewServeMux()
-	NewHandler(f.svc, log).
+	NewHandler(f.svc, NewScanner(f.svc, paths, log), log).
 		Routes(mux, func(next http.Handler) http.Handler { return next })
 	return mux
 }

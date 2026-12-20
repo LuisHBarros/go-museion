@@ -36,19 +36,21 @@ const (
 
 // Handler exposes the ingest service over HTTP.
 type Handler struct {
-	svc *Service
-	log *slog.Logger
+	svc     *Service
+	scanner *Scanner
+	log     *slog.Logger
 }
 
-// NewHandler returns a Handler for svc. Clients only see a generic
+// NewHandler returns a Handler for svc and scanner. Clients only see a generic
 // message for unexpected errors; the cause goes to log.
-func NewHandler(svc *Service, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+func NewHandler(svc *Service, scanner *Scanner, log *slog.Logger) *Handler {
+	return &Handler{svc: svc, scanner: scanner, log: log}
 }
 
 // Routes registers the ingest endpoints on mux, guarded by canWrite:
 //
 //	POST /library/books/upload  multipart form -> 201 {results: [{name, book_id, error}]}
+//	POST /library/scan                         -> 200 {added, skipped, failed}
 //
 // The form has one or more "file" parts. A "genre_ids" field, with
 // comma-separated ids, applies to all of them and must come first, since the
@@ -56,6 +58,7 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 // what happened to each file, also when the answer is an error.
 func (h *Handler) Routes(mux *http.ServeMux, canWrite func(http.Handler) http.Handler) {
 	mux.Handle("POST /library/books/upload", canWrite(http.HandlerFunc(h.upload)))
+	mux.Handle("POST /library/scan", canWrite(http.HandlerFunc(h.scan)))
 }
 
 // uploadResult is what happened to one file. BookID is the new book or, for a
@@ -212,4 +215,24 @@ func bodyError(err error) *requestError {
 		return &requestError{http.StatusRequestEntityTooLarge, "upload too large"}
 	}
 	return &requestError{http.StatusBadRequest, "could not read the upload"}
+}
+
+// scan answers once the scan is done, which can take hours the first time. It
+// stops if the client goes away.
+func (h *Handler) scan(w http.ResponseWriter, r *http.Request) {
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		h.log.WarnContext(r.Context(), "could not extend the deadline of a scan", "err", err)
+	}
+	res, err := h.scanner.Scan(r.Context())
+	switch {
+	case errors.Is(err, ErrScanRunning):
+		httpjson.Error(w, http.StatusConflict, "a scan is already running")
+	case errors.Is(err, ErrScannerStopped):
+		httpjson.Error(w, http.StatusServiceUnavailable, "the server is shutting down")
+	case err != nil:
+		h.log.ErrorContext(r.Context(), "scan failed", "err", err)
+		httpjson.Error(w, http.StatusInternalServerError, "internal error")
+	default:
+		httpjson.Write(w, http.StatusOK, res)
+	}
 }
