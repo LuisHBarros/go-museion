@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+
+	"go-museion/internal/platform/httpjson"
 )
 
 type ctxKey struct{}
@@ -42,7 +44,7 @@ func (h *Handler) RequireRole(role Role, next http.Handler) http.Handler {
 	return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := UserFromContext(r.Context())
 		if !user.Role.AtLeast(role) {
-			writeError(w, http.StatusForbidden, "insufficient role")
+			httpjson.Error(w, http.StatusForbidden, "insufficient role")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -51,5 +53,5 @@ func (h *Handler) RequireRole(role Role, next http.Handler) http.Handler {
 
 func unauthorized(w http.ResponseWriter, msg string) {
 	w.Header().Set("WWW-Authenticate", `Bearer realm="museion"`)
-	writeError(w, http.StatusUnauthorized, msg)
+	httpjson.Error(w, http.StatusUnauthorized, msg)
 }

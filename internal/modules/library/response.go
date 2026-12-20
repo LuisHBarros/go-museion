@@ -1,0 +1,95 @@
+package library
+
+import "time"
+
+type authorResponse struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Slug        string    `json:"slug"`
+	Image       string    `json:"image"`
+	Nationality string    `json:"nationality"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func toAuthorResponse(a *Author) authorResponse { return authorResponse(*a) }
+
+type genreResponse struct {
+	ID          int64     `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Slug        string    `json:"slug"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func toGenreResponse(g *Genre) genreResponse { return genreResponse(*g) }
+
+type publisherResponse struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Slug      string    `json:"slug"`
+	Logo      string    `json:"logo"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func toPublisherResponse(p *Publisher) publisherResponse { return publisherResponse(*p) }
+
+type seriesResponse struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Slug      string    `json:"slug"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func toSeriesResponse(s *Series) seriesResponse { return seriesResponse(*s) }
+
+// bookResponse has null for a series, publisher or date the book does not have.
+type bookResponse struct {
+	ID          int64     `json:"id"`
+	Title       string    `json:"title"`
+	SortTitle   string    `json:"sort_title"`
+	Slug        string    `json:"slug"`
+	ISBN        string    `json:"isbn"`
+	Description string    `json:"description"`
+	Language    string    `json:"language"`
+	Format      Format    `json:"format"`
+	StorageKey  string    `json:"storage_key"`
+	SeriesID    *int64    `json:"series_id"`
+	SeriesIndex float64   `json:"series_index"`
+	PublisherID *int64    `json:"publisher_id"`
+	AuthorIDs   []int64   `json:"author_ids"`
+	GenreIDs    []int64   `json:"genre_ids"`
+	PublishedAt *string   `json:"published_at"` // YYYY-MM-DD
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+func toBookResponse(b *Book) bookResponse {
+	var published *string
+	if b.PublishedAt != nil {
+		s := b.PublishedAt.Format(time.DateOnly)
+		published = &s
+	}
+	return bookResponse{
+		ID:          b.ID,
+		Title:       b.Title,
+		SortTitle:   b.SortTitle,
+		Slug:        b.Slug,
+		ISBN:        b.ISBN,
+		Description: b.Description,
+		Language:    b.Language,
+		Format:      b.Format,
+		StorageKey:  b.StorageKey,
+		SeriesID:    b.SeriesID,
+		SeriesIndex: b.SeriesIndex,
+		PublisherID: b.PublisherID,
+		AuthorIDs:   append([]int64{}, b.AuthorIDs...), // [] rather than null
+		GenreIDs:    append([]int64{}, b.GenreIDs...),
+		PublishedAt: published,
+		CreatedAt:   b.CreatedAt,
+		UpdatedAt:   b.UpdatedAt,
+	}
+}

@@ -16,7 +16,7 @@ type Author struct {
 	Image       string
 	Nationality string // BR, PT, RU, DE
 	CreatedAt   time.Time
-	UpdateAt    time.Time
+	UpdatedAt   time.Time
 }
 
 // ErrEmptyNameOnAuthor is returned by NewAuthor when the name is empty.
@@ -36,6 +36,6 @@ func NewAuthor(name string, image string) (*Author, error) {
 		Slug:      slug.ToSlug(name, true),
 		Image:     image,
 		CreatedAt: now,
-		UpdateAt:  now,
+		UpdatedAt: now,
 	}, nil
 }
