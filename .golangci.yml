@@ -1,7 +1,50 @@
 version: "2"
 
 linters:
+  default: standard
+  enable:
+    - depguard
+    - sqlclosecheck
+    - rowserrcheck
+    - bodyclose
+    - noctx
+    - gosec
+    - errorlint
+    - nilerr
+    - unparam
+    - gocognit
+    - dupl
+    - godox
+    - revive
+    - gocritic
+    - misspell
+  settings:
+    depguard:
+      rules:
+        # Without a rule, depguard only allows the standard library.
+        # A new direct dependency must be added here.
+        main:
+          list-mode: strict
+          allow:
+            - $gostd
+            - go-museion
+            - github.com/go-sql-driver/mysql
+            - github.com/jackc/pgx/v5
+            - github.com/joho/godotenv
+            - golang.org/x/crypto
+            - golang.org/x/text
+            - modernc.org/sqlite
+    gocognit:
+      min-complexity: 20
   exclusions:
     # Keep v1's defaults: don't flag unchecked Close() and fmt.Fprint* errors.
     presets:
       - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [dupl, gosec, gocognit]
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
