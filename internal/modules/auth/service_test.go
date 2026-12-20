@@ -27,7 +27,7 @@ func registerTestUser(t *testing.T, svc *Service, username string) *User {
 // dropSessions makes every later query on sessions fail.
 func dropSessions(t *testing.T, svc *Service) {
 	t.Helper()
-	if _, err := svc.conn.Exec(`DROP TABLE sessions`); err != nil {
+	if _, err := svc.conn.ExecContext(t.Context(), `DROP TABLE sessions`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -248,7 +248,7 @@ func TestLoginInternalErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := newTestService(t)
 			registerTestUser(t, svc, "alice")
-			if _, err := svc.conn.Exec(tt.breakSQL); err != nil {
+			if _, err := svc.conn.ExecContext(t.Context(), tt.breakSQL); err != nil {
 				t.Fatal(err)
 			}
 			token, session, err := svc.Login(context.Background(), "alice", testPassword)
@@ -348,7 +348,7 @@ func TestAuthenticateDatabaseError(t *testing.T) {
 			repo := NewRepository(svc.conn, svc.dialect)
 			alice := createTestUser(t, repo, "alice", RoleUser)
 			createTestSession(t, repo, alice.ID, hashToken("token"), time.Now().UTC().Add(time.Hour))
-			if _, err := svc.conn.Exec(`ALTER TABLE ` + table + ` RENAME TO away`); err != nil {
+			if _, err := svc.conn.ExecContext(t.Context(), `ALTER TABLE `+table+` RENAME TO away`); err != nil {
 				t.Fatal(err)
 			}
 			if u, err := svc.Authenticate(context.Background(), "token"); u != nil || err == nil || errors.Is(err, ErrSessionNotFound) {

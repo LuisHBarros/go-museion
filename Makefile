@@ -1,7 +1,7 @@
 BIN := bin/museion
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules tidy-check test loadtest migrate-up migrate-down
+.PHONY: help start build lint lint-modules vuln tidy-check test loadtest migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -12,7 +12,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules ## gofmt, go vet, module boundaries and golangci-lint, like CI
+lint: lint-modules vuln ## gofmt, go vet, module boundaries, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -20,6 +20,9 @@ lint: lint-modules ## gofmt, go vet, module boundaries and golangci-lint, like C
 
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
+
+vuln: ## Fail if a dependency or the Go version has a known vulnerability
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 tidy-check: ## Fail if go.mod/go.sum are not tidy
 	go mod tidy

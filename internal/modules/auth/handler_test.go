@@ -28,7 +28,7 @@ func TestRegisterLengthErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, httptest.NewRequest("POST", "/auth/register", strings.NewReader(string(body))))
+			mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/auth/register", strings.NewReader(string(body))))
 			if rec.Code != http.StatusBadRequest {
 				t.Errorf("status = %d, want 400", rec.Code)
 			}
@@ -47,7 +47,7 @@ func TestRegisterDuplicateIsConflict(t *testing.T) {
 
 	body := `{"username":"alice","email":"other@example.com","password":"` + testPassword + `"}`
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/auth/register", strings.NewReader(body)))
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/auth/register", strings.NewReader(body)))
 	if rec.Code != http.StatusConflict {
 		t.Errorf("status = %d, want 409; body = %s", rec.Code, rec.Body)
 	}

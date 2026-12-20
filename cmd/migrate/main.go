@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -29,6 +30,9 @@ type migration struct {
 	up, down string // file paths; down may be empty
 }
 
+// errUsage means the command line was wrong: main prints the usage and exits 2.
+var errUsage = errors.New("usage")
+
 func main() {
 	dir := flag.String("dir", "migrations", "folder holding one subfolder per dialect")
 	flag.Usage = func() {
@@ -39,16 +43,27 @@ func main() {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if flag.NArg() < 1 {
+
+	err := run(context.Background(), *dir, flag.Args())
+	if errors.Is(err, errUsage) {
 		flag.Usage()
 		os.Exit(2)
+	}
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
+}
+
+// run connects to the configured database and executes the command in args.
+func run(ctx context.Context, dir string, args []string) (err error) {
+	if len(args) < 1 {
+		return errUsage
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		return fmt.Errorf("load config: %w", err)
 	}
-	ctx := context.Background()
 	conn, dialect, err := db.Open(ctx, db.Options{
 		Driver:          cfg.DBDriver,
 		Host:            cfg.DBHost,
@@ -59,71 +74,82 @@ func main() {
 		MultiStatements: true, // migration files hold several statements
 	})
 	if err != nil {
-		log.Fatalf("%v", err)
+		return err
 	}
-	defer func(conn *sql.DB) {
-		err := conn.Close()
-		if err != nil {
-			panic(err)
+	defer func() {
+		// A failed close must not hide the error that ended the run.
+		if closeErr := conn.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("close database: %w", closeErr)
 		}
-	}(conn)
+	}()
 
-	migrations, err := load(filepath.Join(*dir, string(dialect)))
+	migrations, err := load(filepath.Join(dir, string(dialect)))
 	if err != nil {
-		log.Fatalf("%v", err)
+		return err
 	}
 	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    BIGINT       NOT NULL PRIMARY KEY,
 		applied_at VARCHAR(64)  NOT NULL
 	)`); err != nil {
-		log.Fatalf("create schema_migrations: %v", err)
+		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 	applied, err := appliedVersions(ctx, conn)
 	if err != nil {
-		log.Fatalf("%v", err)
+		return err
 	}
 
-	switch flag.Arg(0) {
+	switch args[0] {
 	case "up":
-		n := 0
-		for _, m := range migrations {
-			if applied[m.version] {
-				continue
-			}
-			if err := run(ctx, conn, dialect, m.up, m.version, true); err != nil {
-				log.Fatalf("up %s: %v", m.name, err)
-			}
-			log.Printf("applied %s", m.name)
-			n++
-		}
-		log.Printf("%s: %d migration(s) applied", dialect, n)
+		return migrateUp(ctx, conn, dialect, migrations, applied)
 	case "down":
 		steps := 1
-		if flag.NArg() > 1 {
-			if steps, err = strconv.Atoi(flag.Arg(1)); err != nil || steps < 1 {
-				log.Fatalf("down: N must be a positive number")
+		if len(args) > 1 {
+			if steps, err = strconv.Atoi(args[1]); err != nil || steps < 1 {
+				return errors.New("down: N must be a positive number")
 			}
 		}
-		n := 0
-		for i := len(migrations) - 1; i >= 0 && n < steps; i-- {
-			m := migrations[i]
-			if !applied[m.version] {
-				continue
-			}
-			if m.down == "" {
-				log.Fatalf("down %s: no .down.sql file", m.name)
-			}
-			if err := run(ctx, conn, dialect, m.down, m.version, false); err != nil {
-				log.Fatalf("down %s: %v", m.name, err)
-			}
-			log.Printf("rolled back %s", m.name)
-			n++
-		}
-		log.Printf("%s: %d migration(s) rolled back", dialect, n)
+		return migrateDown(ctx, conn, dialect, migrations, applied, steps)
 	default:
-		flag.Usage()
-		os.Exit(2)
+		return errUsage
 	}
+}
+
+// migrateUp applies every migration not in applied, oldest first.
+func migrateUp(ctx context.Context, conn *sql.DB, d db.Dialect, migrations []migration, applied map[int64]bool) error {
+	n := 0
+	for _, m := range migrations {
+		if applied[m.version] {
+			continue
+		}
+		if err := applyFile(ctx, conn, d, m.up, m.version, true); err != nil {
+			return fmt.Errorf("up %s: %w", m.name, err)
+		}
+		log.Printf("applied %s", m.name)
+		n++
+	}
+	log.Printf("%s: %d migration(s) applied", d, n)
+	return nil
+}
+
+// migrateDown rolls back the last steps migrations in applied, newest first.
+func migrateDown(ctx context.Context, conn *sql.DB, d db.Dialect, migrations []migration, applied map[int64]bool, steps int) error {
+	n := 0
+	for i := len(migrations) - 1; i >= 0 && n < steps; i-- {
+		m := migrations[i]
+		if !applied[m.version] {
+			continue
+		}
+		if m.down == "" {
+			return fmt.Errorf("down %s: no .down.sql file", m.name)
+		}
+		if err := applyFile(ctx, conn, d, m.down, m.version, false); err != nil {
+			return fmt.Errorf("down %s: %w", m.name, err)
+		}
+		log.Printf("rolled back %s", m.name)
+		n++
+	}
+	log.Printf("%s: %d migration(s) rolled back", d, n)
+	return nil
 }
 
 // load reads NNNN_name.up.sql / NNNN_name.down.sql pairs, sorted by version.
@@ -196,11 +222,11 @@ func appliedVersions(ctx context.Context, conn *sql.DB) (map[int64]bool, error) 
 	return applied, rows.Err()
 }
 
-// run executes one migration file and records it, in a single transaction.
+// applyFile executes one migration file and records it, in a single transaction.
 // SQLite and PostgreSQL roll the whole file back on error; MySQL commits each
 // DDL statement immediately, so a failed MySQL migration may need manual cleanup.
-func run(ctx context.Context, conn *sql.DB, d db.Dialect, file string, version int64, up bool) error {
-	body, err := os.ReadFile(file)
+func applyFile(ctx context.Context, conn *sql.DB, d db.Dialect, file string, version int64, up bool) error {
+	body, err := os.ReadFile(file) //nolint:gosec // G304: the operator chooses the migrations folder.
 	if err != nil {
 		return err
 	}

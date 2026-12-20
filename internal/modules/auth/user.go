@@ -8,6 +8,9 @@ import (
 	"unicode"
 )
 
+// User is an account. Username and Email are stored trimmed and lowercased, and
+// each is unique. PasswordHash must never be sent to clients. ID is zero until
+// Repository.CreateUser stores the user.
 type User struct {
 	ID           int64
 	Username     string
@@ -24,6 +27,17 @@ const (
 	minUsernameLength = 4
 )
 
+// Errors returned by NewUser and, for the username and email, by
+// Service.Register. Input is trimmed and lowercased before it is checked, and
+// lengths are in bytes.
+//   - ErrEmptyUsernameOnUser, ErrEmptyEmailOnUser, ErrEmptyPasswordHashOnUser and
+//     ErrEmptyRoleOnUser: the value is missing.
+//   - ErrMinUsernameLength, ErrMaxUsernameLength: usernames have 4 to 64 bytes.
+//   - ErrMinEmailLength, ErrMaxEmailLength: emails have 10 to 254 bytes.
+//   - ErrInvalidEmail: not a plain address; "Ana <ana@example.com>" is rejected.
+//   - ErrUsernameHasAccent: the username has an accented or other non-ASCII letter.
+//   - ErrUsernameSpecialChar: the username has any other character outside a-z,
+//     0-9, "_", "." and "-".
 var (
 	ErrEmptyUsernameOnUser     = errors.New("user: username is empty")
 	ErrEmptyEmailOnUser        = errors.New("user: email is empty")
@@ -40,6 +54,10 @@ var (
 	ErrUsernameSpecialChar = errors.New("user: invalid username")
 )
 
+// NewUser returns a validated user with its username and email trimmed and
+// lowercased, and CreatedAt set to now in UTC. It does not store it. It takes a
+// password hash, not a password, so it cannot check password strength. An unknown
+// role gives ErrInvalidRole; other invalid input gives one of the errors above.
 func NewUser(username, email, passwordHash string, role Role) (*User, error) {
 	username, err := validateUsername(username)
 	if err != nil {

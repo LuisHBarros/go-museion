@@ -5,21 +5,31 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"go-museion/internal/platform/db"
 	"time"
+
+	"go-museion/internal/platform/db"
 )
 
+// Errors callers can check for with errors.Is:
+//   - ErrUserNotFound: no user has the requested id or username.
+//   - ErrUserExists: another user already has the username or the email.
+//   - ErrSessionNotFound: the session does not exist. Service also returns it
+//     for an expired session, so clients cannot tell the two apart.
 var (
 	ErrUserNotFound    = errors.New("user: not found")
 	ErrUserExists      = errors.New("user: username or email already taken")
 	ErrSessionNotFound = errors.New("session: not found or expired")
 )
 
+// Repository reads and writes users and sessions. It does not validate or
+// normalize what it is given; that is up to Service and NewUser.
 type Repository struct {
 	db db.Querier
 	d  db.Dialect
 }
 
+// NewRepository returns a Repository that runs its queries on conn, which is
+// either the connection pool or a transaction from db.WithTransaction.
 func NewRepository(conn db.Querier, d db.Dialect) *Repository {
 	return &Repository{db: conn, d: d}
 }
@@ -28,13 +38,14 @@ func NewRepository(conn db.Querier, d db.Dialect) *Repository {
 
 const usersColumns = "id, username, email, password_hash, role, created_at"
 
+// CreateUser inserts u and sets u.ID to the generated id. It returns
+// ErrUserExists when the username or email is already taken.
 func (r *Repository) CreateUser(ctx context.Context, u *User) error {
 	id, err := r.d.InsertID(ctx, r.db,
 		`
 		INSERT INTO users (username, email, password_hash, role, created_at)
 		VALUES (?, ?, ?, ?, ?)
 `, u.Username, u.Email, u.PasswordHash, u.Role, u.CreatedAt)
-
 	if err != nil {
 		if db.IsUniqueViolation(err) {
 			return ErrUserExists
@@ -67,6 +78,8 @@ func (r *Repository) UserExists(ctx context.Context, username, email string) (bo
 	return exists, nil
 }
 
+// GetUserByUsername returns the user with this username, or ErrUserNotFound.
+// The username is expected to be normalized (trimmed, lowercased) by the caller.
 func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
 	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE username = ?`)
@@ -81,6 +94,7 @@ func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*U
 	return &u, nil
 }
 
+// GetUserByID returns the user with this id, or ErrUserNotFound.
 func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 	var u User
 	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE id = ?`)
@@ -112,6 +126,8 @@ func (r *Repository) GetSession(ctx context.Context, tokenHash string) (*Session
 	return &s, nil
 }
 
+// CreateSession inserts s. s.ExpiresAt must be UTC, as NewSession sets it, or
+// DeleteExpiredSessions compares it wrongly on SQLite.
 func (r *Repository) CreateSession(ctx context.Context, s *Session) error {
 	q := r.d.Rebind(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`)
 	_, err := r.db.ExecContext(ctx, q, s.TokenHash, s.UserID, s.ExpiresAt)

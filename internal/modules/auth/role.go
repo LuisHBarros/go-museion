@@ -5,8 +5,13 @@ import (
 	"fmt"
 )
 
+// Role is a user's level of access. Roles are ordered: see AtLeast. The zero
+// value is not a valid role and grants nothing.
 type Role string
 
+// The known roles, lowest first. RoleUser is an ordinary account; RoleSudo is
+// the administrator, given to the first user who registers. The database schema
+// only accepts these values.
 const (
 	RoleUser Role = "user"
 	RoleSudo Role = "sudo"
@@ -17,8 +22,12 @@ var roles = map[Role]int{
 	RoleSudo: 1,
 }
 
+// ErrInvalidRole is returned by ParseRole and NewUser for a role that is not one
+// of the known ones.
 var ErrInvalidRole = errors.New("invalid role")
 
+// Valid reports whether r is one of the known roles. The match is exact, so
+// "Sudo" is not valid.
 func (r Role) Valid() bool {
 	_, ok := roles[r]
 	return ok

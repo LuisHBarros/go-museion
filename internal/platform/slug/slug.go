@@ -1,3 +1,4 @@
+// Package slug turns titles and names into text that is safe to use in URLs.
 package slug
 
 import (

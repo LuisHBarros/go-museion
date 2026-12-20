@@ -36,7 +36,7 @@ func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(string(schema)); err != nil {
+	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
 	return NewService(conn, db.SQLite)
@@ -152,7 +152,7 @@ func TestRunSessionCleanupRetriesAfterFailure(t *testing.T) {
 		createTestSession(t, repo, alice.ID, "expired", time.Now().UTC().Add(-time.Minute))
 
 		// Purges fail while the table is missing.
-		if _, err := svc.conn.Exec(`ALTER TABLE sessions RENAME TO sessions_away`); err != nil {
+		if _, err := svc.conn.ExecContext(t.Context(), `ALTER TABLE sessions RENAME TO sessions_away`); err != nil {
 			t.Fatal(err)
 		}
 		logs, _, done := startCleanup(t, svc, interval)
@@ -166,7 +166,7 @@ func TestRunSessionCleanupRetriesAfterFailure(t *testing.T) {
 		default:
 		}
 
-		if _, err := svc.conn.Exec(`ALTER TABLE sessions_away RENAME TO sessions`); err != nil {
+		if _, err := svc.conn.ExecContext(t.Context(), `ALTER TABLE sessions_away RENAME TO sessions`); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(interval)

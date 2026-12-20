@@ -62,7 +62,7 @@ func serve(t *testing.T, wrap func(http.Handler) http.Handler, authorization str
 		gotUser = u.Username
 		w.WriteHeader(http.StatusTeapot)
 	})
-	req := httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 	if authorization != "" {
 		req.Header.Set("Authorization", authorization)
 	}

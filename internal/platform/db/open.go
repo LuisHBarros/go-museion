@@ -1,3 +1,5 @@
+// Package db opens the database and hides the differences between SQLite,
+// Postgres and MySQL from the repositories.
 package db
 
 import (

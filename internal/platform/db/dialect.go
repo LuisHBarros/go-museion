@@ -6,8 +6,11 @@ import (
 	"strings"
 )
 
+// Dialect is the kind of database in use. It adapts queries written with ?
+// placeholders to what that database expects.
 type Dialect string
 
+// The supported databases. Open picks one from Options.Driver.
 const (
 	SQLite   Dialect = "sqlite"
 	Postgres Dialect = "postgres"

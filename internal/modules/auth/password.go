@@ -24,6 +24,12 @@ const (
 	maxPasswordLen = 256
 )
 
+// Password errors:
+//   - ErrInvalidHash: a stored hash is not in the format hashPassword writes,
+//     which means corrupt data rather than a wrong password.
+//   - ErrWeakPassword: a new password has fewer than 6 characters, or lacks a
+//     letter, a digit or a symbol.
+//   - ErrPasswordTooLong: a new password has more than 256 characters.
 var (
 	ErrInvalidHash     = errors.New("password: invalid hash format")
 	ErrWeakPassword    = errors.New("password: weak password")
@@ -72,6 +78,7 @@ func verifyPassword(password, encoded string) (bool, error) {
 	if err != nil {
 		return false, ErrInvalidHash
 	}
+	//nolint:gosec // G115: want is decoded from a stored hash, far below 4 GiB.
 	got := argon2.IDKey([]byte(password), salt, t, mem, p, uint32(len(want)))
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }

@@ -11,11 +11,18 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
+// Errors Translate returns in place of driver errors: ErrNotFoundOnDB when a query
+// found no row, ErrConflictOnDB when a UNIQUE or PRIMARY KEY constraint was
+// violated.
 var (
 	ErrNotFoundOnDB = errors.New("db: data not found")
 	ErrConflictOnDB = errors.New("db: data conflict")
 )
 
+// Translate maps a database error to one that does not depend on the driver.
+// sql.ErrNoRows becomes ErrNotFoundOnDB, and a unique violation becomes
+// ErrConflictOnDB with the original error still wrapped. Any other error, and
+// nil, is returned unchanged.
 func Translate(err error) error {
 	switch {
 	case err == nil:
@@ -23,7 +30,7 @@ func Translate(err error) error {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFoundOnDB
 	case IsUniqueViolation(err):
-		return fmt.Errorf("%w: %v", ErrConflictOnDB, err)
+		return fmt.Errorf("%w: %w", ErrConflictOnDB, err)
 	default:
 		return err
 	}
