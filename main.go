@@ -20,9 +20,17 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run starts the server and blocks until it fails or is told to stop. It
+// returns errors instead of exiting, so its deferred cleanup always runs.
+func run() error {
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("could not load config: %v", err)
+		return fmt.Errorf("could not load config: %w", err)
 	}
 
 	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops the background
@@ -39,7 +47,7 @@ func main() {
 		Password: cfg.DBPassword,
 	})
 	if err != nil {
-		log.Fatalf("could not connect to database: %v", err)
+		return fmt.Errorf("could not connect to database: %w", err)
 	}
 	defer conn.Close()
 
@@ -73,7 +81,7 @@ func main() {
 	select {
 	case err := <-serveErr:
 		if !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("could not start server: %v", err)
+			return fmt.Errorf("could not start server: %w", err)
 		}
 	case <-ctx.Done():
 		log.Println("Shutting down")
@@ -84,6 +92,7 @@ func main() {
 			log.Printf("graceful shutdown failed: %v", err)
 		}
 	}
+	return nil
 }
 
 // dbHealth answers 200 when the database responds to a ping within 2 seconds,
