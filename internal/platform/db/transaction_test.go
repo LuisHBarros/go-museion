@@ -18,7 +18,7 @@ func newTestDB(t *testing.T) *sql.DB {
 	}
 	conn.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = conn.Close() })
-	if _, err := conn.Exec(`CREATE TABLE items (name TEXT NOT NULL)`); err != nil {
+	if _, err := conn.ExecContext(t.Context(), `CREATE TABLE items (name TEXT NOT NULL)`); err != nil {
 		t.Fatalf("create table: %v", err)
 	}
 	return conn
@@ -27,7 +27,7 @@ func newTestDB(t *testing.T) *sql.DB {
 func countItems(t *testing.T, conn *sql.DB) int {
 	t.Helper()
 	var n int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&n); err != nil {
+	if err := conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM items`).Scan(&n); err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	return n
