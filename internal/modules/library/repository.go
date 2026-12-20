@@ -7,18 +7,20 @@ import (
 	"fmt"
 	"strings"
 
+	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 )
 
 // Errors callers can check for with errors.Is:
 //   - ErrNotFound: nothing has the requested id.
-//   - ErrExists: another row already has the slug or, for a book, the storage key.
+//   - ErrExists: another row already has the slug or, for a book, the storage key
+//     or the hash.
 //   - ErrInUse: a book still refers to the row, so it cannot be deleted.
 //   - ErrUnknownReference: a book refers to an author, genre, series or
 //     publisher that does not exist.
 var (
-	ErrNotFound         = errors.New("library: not found")
-	ErrExists           = errors.New("library: already exists")
+	ErrNotFound         = api.ErrNotFound
+	ErrExists           = api.ErrExists
 	ErrInUse            = errors.New("library: still used by a book")
 	ErrUnknownReference = errors.New("library: unknown author, genre, series or publisher")
 )
@@ -48,11 +50,11 @@ func (r *Repository[T]) Create(ctx context.Context, item *T) (int64, error) {
 	return id, r.insertLinks(ctx, id, item)
 }
 
-// Update replaces every column of the row with this id except created_at, and
-// its links. It does nothing to the columns if the row does not exist.
+// Update replaces every column of the row with this id except the fixed ones of
+// the table, and its links. It does nothing to the columns if the row does not exist.
 func (r *Repository[T]) Update(ctx context.Context, id int64, item *T) error {
-	q := r.d.Rebind("UPDATE " + r.t.name + " SET " + strings.Join(r.t.columns[1:], " = ?, ") + " = ? WHERE id = ?")
-	if _, err := r.db.ExecContext(ctx, q, append(r.t.values(item)[1:], id)...); err != nil {
+	q := r.d.Rebind("UPDATE " + r.t.name + " SET " + strings.Join(r.t.columns[r.t.fixed:], " = ?, ") + " = ? WHERE id = ?")
+	if _, err := r.db.ExecContext(ctx, q, append(r.t.values(item)[r.t.fixed:], id)...); err != nil {
 		return r.writeError("update", err)
 	}
 	for _, l := range r.t.links {
@@ -98,6 +100,20 @@ func (r *Repository[T]) Get(ctx context.Context, id int64) (*T, error) {
 		return nil, err
 	}
 	return item, nil
+}
+
+// idBySlug returns the id of the row with this slug, or ErrNotFound. The table must
+// have a slug column with unique values.
+func (r *Repository[T]) idBySlug(ctx context.Context, slug string) (int64, error) {
+	var id int64
+	err := r.db.QueryRowContext(ctx, r.d.Rebind("SELECT id FROM "+r.t.name+" WHERE slug = ?"), slug).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("query %s by slug: %w", r.t.name, err)
+	}
+	return id, nil
 }
 
 // List returns at most limit rows in alphabetical order, skipping the first offset.

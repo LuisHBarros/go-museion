@@ -1,6 +1,8 @@
 package library
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"time"
 )
@@ -10,9 +12,10 @@ import (
 type table[T any] struct {
 	name    string
 	orderBy string
-	// columns are all columns but id. created_at must come first: updates
-	// skip the first column.
+	// columns are all columns but id, starting with the fixed ones: those that
+	// Repository.Update leaves as they are.
 	columns []string
+	fixed   int
 	values  func(*T) []any // one per column, in the same order
 	dests   func(*T) []any // where to scan id and then every column
 	id      func(*T) *int64
@@ -40,10 +43,30 @@ func (u utc) Scan(src any) error {
 	return nil
 }
 
+// nullable stores an empty string as NULL.
+type nullable struct{ s *string }
+
+// Value implements driver.Valuer.
+func (n nullable) Value() (driver.Value, error) {
+	if *n.s == "" {
+		return nil, nil
+	}
+	return *n.s, nil
+}
+
+// Scan implements sql.Scanner.
+func (n nullable) Scan(src any) error {
+	var v sql.NullString
+	err := v.Scan(src)
+	*n.s = v.String
+	return err
+}
+
 var authorsTable = &table[Author]{
 	name:    "authors",
 	orderBy: "name",
 	columns: []string{"created_at", "updated_at", "name", "slug", "image", "nationality"},
+	fixed:   1,
 	values: func(a *Author) []any {
 		return []any{a.CreatedAt, a.UpdatedAt, a.Name, a.Slug, a.Image, a.Nationality}
 	},
@@ -57,6 +80,7 @@ var genresTable = &table[Genre]{
 	name:    "genres",
 	orderBy: "name",
 	columns: []string{"created_at", "updated_at", "name", "slug", "description"},
+	fixed:   1,
 	values: func(g *Genre) []any {
 		return []any{g.CreatedAt, g.UpdatedAt, g.Name, g.Slug, g.Description}
 	},
@@ -70,6 +94,7 @@ var publishersTable = &table[Publisher]{
 	name:    "publishers",
 	orderBy: "name",
 	columns: []string{"created_at", "updated_at", "name", "slug", "logo"},
+	fixed:   1,
 	values: func(p *Publisher) []any {
 		return []any{p.CreatedAt, p.UpdatedAt, p.Name, p.Slug, p.Logo}
 	},
@@ -83,6 +108,7 @@ var seriesTable = &table[Series]{
 	name:    "series",
 	orderBy: "name",
 	columns: []string{"created_at", "updated_at", "name", "slug"},
+	fixed:   1,
 	values: func(s *Series) []any {
 		return []any{s.CreatedAt, s.UpdatedAt, s.Name, s.Slug}
 	},
@@ -96,12 +122,17 @@ var booksTable = &table[Book]{
 	name:    "books",
 	orderBy: "sort_title",
 	columns: []string{
-		"created_at", "updated_at", "title", "sort_title", "slug", "isbn", "description", "language",
+		"created_at", "sha256", "size_bytes", "original_name", "cover_key",
+		"updated_at", "title", "sort_title", "slug", "isbn", "description", "language",
 		"format", "storage_key", "series_id", "series_index", "publisher_id", "published_at",
 	},
+	fixed: 5, // the file and cover are set by ImportBook and SetCover
 	values: func(b *Book) []any {
 		return []any{
-			b.CreatedAt, b.UpdatedAt, b.Title, b.SortTitle, b.Slug, b.ISBN, b.Description, b.Language,
+			b.CreatedAt,
+			nullable{&b.SHA256},
+			b.SizeBytes, b.OriginalName, b.CoverKey,
+			b.UpdatedAt, b.Title, b.SortTitle, b.Slug, b.ISBN, b.Description, b.Language,
 			b.Format, b.StorageKey, b.SeriesID, b.SeriesIndex, b.PublisherID, b.PublishedAt,
 		}
 	},
@@ -109,6 +140,8 @@ var booksTable = &table[Book]{
 		return []any{
 			&b.ID,
 			utc{&b.CreatedAt},
+			nullable{&b.SHA256},
+			&b.SizeBytes, &b.OriginalName, &b.CoverKey,
 			utc{&b.UpdatedAt},
 			&b.Title, &b.SortTitle, &b.Slug, &b.ISBN, &b.Description, &b.Language,
 			&b.Format, &b.StorageKey, &b.SeriesID, &b.SeriesIndex, &b.PublisherID, &b.PublishedAt,

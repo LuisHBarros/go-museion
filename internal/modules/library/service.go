@@ -7,7 +7,8 @@ import (
 	"go-museion/internal/platform/db"
 )
 
-// Service gives access to each kind of thing in the library. It holds no
+// Service gives access to each kind of thing in the library, and implements
+// api.Catalog for the other modules. It holds no
 // per-request state, so one Service can be shared between goroutines.
 type Service struct {
 	Authors    *Catalog[Author, AuthorInput]
@@ -15,6 +16,9 @@ type Service struct {
 	Publishers *Catalog[Publisher, PublisherInput]
 	Series     *Catalog[Series, SeriesInput]
 	Books      *Catalog[Book, BookInput]
+
+	conn    *sql.DB
+	dialect db.Dialect
 }
 
 // NewService returns a Service that uses conn. dialect must match the database
@@ -26,6 +30,8 @@ func NewService(conn *sql.DB, dialect db.Dialect) *Service {
 		Publishers: newCatalog(conn, dialect, publishersTable, buildPublisher),
 		Series:     newCatalog(conn, dialect, seriesTable, buildSeries),
 		Books:      newCatalog(conn, dialect, booksTable, buildBook),
+		conn:       conn,
+		dialect:    dialect,
 	}
 }
 
@@ -56,7 +62,8 @@ func (c *Catalog[T, In]) Create(ctx context.Context, in In) (*T, error) {
 }
 
 // Update replaces everything a client can set on the item with this id: a field
-// left empty in in is cleared. It returns ErrNotFound if there is no such item,
+// left empty in in is cleared. What only an import sets, such as the hash of a
+// book's file, stays. It returns ErrNotFound if there is no such item,
 // and otherwise the same errors as Create.
 func (c *Catalog[T, In]) Update(ctx context.Context, id int64, in In) (*T, error) {
 	item, err := c.build(in)

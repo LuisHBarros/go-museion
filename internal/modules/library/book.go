@@ -38,24 +38,32 @@ func (f Format) Valid() bool {
 // PublishedAt means the book has none or it is not known. SeriesIndex is the
 // position in the series, with fractions for entries such as 1.5, and only has a
 // meaning when SeriesID is set.
+//
+// SHA256, SizeBytes and OriginalName describe the file the book was imported from:
+// its hash in lowercase hex, size and original file name. They are empty for other
+// books. CoverKey is the storage key of the cover, or empty.
 type Book struct {
-	ID          int64
-	Title       string
-	SortTitle   string
-	Slug        string
-	ISBN        string
-	Description string
-	Language    string
-	Format      Format
-	StorageKey  string
-	SeriesID    *int64
-	SeriesIndex float64
-	PublisherID *int64
-	AuthorIDs   []int64
-	GenreIDs    []int64
-	PublishedAt *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID           int64
+	Title        string
+	SortTitle    string
+	Slug         string
+	ISBN         string
+	Description  string
+	Language     string
+	Format       Format
+	StorageKey   string
+	SeriesID     *int64
+	SeriesIndex  float64
+	PublisherID  *int64
+	AuthorIDs    []int64
+	GenreIDs     []int64
+	PublishedAt  *time.Time
+	SHA256       string
+	SizeBytes    int64
+	OriginalName string
+	CoverKey     string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // ErrEmptyTitle is returned by NewBook when the title is empty or only spaces.
