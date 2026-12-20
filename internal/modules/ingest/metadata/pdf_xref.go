@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
 )
 
@@ -140,8 +139,7 @@ func (x *pdfXref) loadTrailer(off int64, found []pdfXrefSection) (types.Dict, er
 		return nil, err
 	}
 	buf, _, _ = bytes.Cut(buf, []byte("startxref"))
-	line := string(buf)
-	o, err := model.ParseObject(x.src.ctx, &line, 0)
+	o, err := x.doc.parse(string(buf))
 	if err != nil {
 		return nil, err
 	}
@@ -308,8 +306,7 @@ func (x *pdfXref) compressedObject(entry pdfXrefEntry, num int) types.Object {
 	if start < x.objStmBase || start > end || end > len(x.objStm) || end-start > pdfMaxObjectBytes {
 		return nil
 	}
-	line := string(x.objStm[start:end])
-	o, err := model.ParseObject(x.src.ctx, &line, 0)
+	o, err := x.doc.parse(string(x.objStm[start:end]))
 	if err != nil {
 		return nil
 	}

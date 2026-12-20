@@ -34,17 +34,17 @@ const (
 var errPDFDamaged = errors.New("damaged file")
 
 // pdfSource is the file. It remembers the first error that is not about the
-// content, and fails once the context is done.
+// content, and fails once cancelled, the Err method of a context, returns one.
 type pdfSource struct {
-	ctx  context.Context
-	r    io.ReaderAt
-	size int64
-	err  error
+	cancelled func() error
+	r         io.ReaderAt
+	size      int64
+	err       error
 }
 
 func (s *pdfSource) ReadAt(p []byte, off int64) (int, error) {
 	if s.err == nil {
-		s.err = s.ctx.Err()
+		s.err = s.cancelled()
 	}
 	if s.err != nil {
 		return 0, s.err
@@ -76,7 +76,8 @@ func (s *pdfSource) read(off, n int64) ([]byte, error) {
 type pdfDoc struct {
 	src        *pdfSource
 	root, info types.Object
-	fetch      func(num int) types.Object // nil if there is no such object
+	fetch      func(num int) types.Object              // nil if there is no such object
+	parse      func(text string) (types.Object, error) // only set if opened lazily
 	close      func()
 	decoded    int64 // bytes of streams so far; a stream that fails counts as its limit
 }
@@ -84,7 +85,7 @@ type pdfDoc struct {
 // openPDF finds the objects through the cross-reference table, without reading the
 // rest of the file. What that cannot handle, damaged and encrypted files, is left
 // to pdfcpu if the file is small.
-func openPDF(src *pdfSource) (*pdfDoc, error) {
+func openPDF(ctx context.Context, src *pdfSource) (*pdfDoc, error) {
 	head, err := src.read(0, 1024)
 	if err != nil {
 		return nil, err
@@ -93,7 +94,7 @@ func openPDF(src *pdfSource) (*pdfDoc, error) {
 	if base < 0 {
 		return nil, errors.New("not a PDF file")
 	}
-	doc, err := openPDFLazily(src, int64(base))
+	doc, err := openPDFLazily(ctx, src, int64(base))
 	switch {
 	case err == nil:
 		return doc, nil
@@ -102,15 +103,16 @@ func openPDF(src *pdfSource) (*pdfDoc, error) {
 	case src.size > pdfMaxWholeBytes:
 		return emptyPDF(src), nil
 	}
-	return openWholePDF(src)
+	return openWholePDF(ctx, src)
 }
 
 func emptyPDF(src *pdfSource) *pdfDoc {
 	return &pdfDoc{src: src, fetch: func(int) types.Object { return nil }, close: func() {}}
 }
 
-func openPDFLazily(src *pdfSource, base int64) (*pdfDoc, error) {
+func openPDFLazily(ctx context.Context, src *pdfSource, base int64) (*pdfDoc, error) {
 	doc := emptyPDF(src)
+	doc.parse = func(text string) (types.Object, error) { return model.ParseObject(ctx, &text, 0) }
 	x := &pdfXref{src: src, doc: doc, base: base}
 	doc.fetch = x.object
 	if err := x.load(); err != nil {
@@ -138,11 +140,11 @@ var pdfWholeSlot = make(chan struct{}, 1)
 
 // openWholePDF reads the file with pdfcpu, which repairs damaged files and decrypts
 // the ones that open without a password.
-func openWholePDF(src *pdfSource) (*pdfDoc, error) {
+func openWholePDF(parent context.Context, src *pdfSource) (*pdfDoc, error) {
 	select {
 	case pdfWholeSlot <- struct{}{}:
-	case <-src.ctx.Done():
-		return nil, src.ctx.Err()
+	case <-parent.Done():
+		return nil, parent.Err()
 	}
 	opened := false
 	defer func() { // also if pdfcpu panics
@@ -151,10 +153,10 @@ func openWholePDF(src *pdfSource) (*pdfDoc, error) {
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(src.ctx, pdfMaxWholeTime)
+	ctx, cancel := context.WithTimeout(parent, pdfMaxWholeTime)
 	defer cancel()
 	// pdfcpu does not look at the context everywhere, but it stops when it cannot read.
-	timed := &pdfSource{ctx: ctx, r: src.r, size: src.size}
+	timed := &pdfSource{cancelled: ctx.Err, r: src.r, size: src.size}
 
 	// Unlike the default configuration, this one does not use the disk.
 	conf := model.NewStatelessConfiguration()
@@ -163,7 +165,7 @@ func openWholePDF(src *pdfSource) (*pdfDoc, error) {
 	conf.Limits.MaxObjectCount = 100_000
 	conf.Limits.MaxXRefEntries = 100_000
 	file, err := pdfcpu.Read(ctx, io.NewSectionReader(timed, 0, src.size), conf)
-	if src.ctx.Err() == nil && ctx.Err() != nil {
+	if parent.Err() == nil && ctx.Err() != nil {
 		return nil, fmt.Errorf("%w: it takes too long to repair", errPDFDamaged)
 	}
 	if timed.err != nil {
@@ -346,8 +348,7 @@ func (d *pdfDoc) readObject(off int64, num int) (types.Object, error) {
 	if !ok || len(fields) != 2 || string(fields[0]) != strconv.Itoa(num) {
 		return nil, fmt.Errorf("object %d: %w", num, errPDFDamaged)
 	}
-	line := string(body)
-	o, err := model.ParseObject(d.src.ctx, &line, 0)
+	o, err := d.parse(string(body))
 	if err != nil {
 		return nil, err
 	}

@@ -44,8 +44,8 @@ func run() error {
 		return fmt.Errorf("could not load config: %w", err)
 	}
 
-	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops the background
-	// jobs and starts a graceful shutdown of the HTTP server.
+	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops a running scan and
+	// starts a graceful shutdown of the HTTP server.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -64,13 +64,21 @@ func run() error {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	handler, stopJobs, err := newApp(ctx, cfg, conn, dialect, logger)
+	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger)
 	if err != nil {
 		return err
 	}
-	// After the server has shut down, so the last uploads get their covers, and
-	// before the database is closed.
+	// Not cancelled by the signal but by the end of this function: after the server
+	// has shut down, so the last uploads get their covers, and before the database
+	// is closed.
+	jobsCtx, stopJobs := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopJobs()
+	var jobs sync.WaitGroup
+	jobs.Go(func() { runJobs(jobsCtx) })
+	defer func() {
+		stopJobs()
+		jobs.Wait()
+	}()
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -104,11 +112,13 @@ func run() error {
 	return nil
 }
 
-// newApp builds the modules, starts their background jobs and returns the handler
-// of the whole API. The jobs, and scans asked for over HTTP, stop when ctx is
-// cancelled, except for the covers of books already added: stop finishes those and
-// waits for every job.
-func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, stop func(), err error) {
+// newApp builds the modules and returns the handler of the whole API. When ctx is
+// cancelled, scans stop and no new ones start.
+//
+// runJobs runs the background jobs until its own context is cancelled. It then
+// finishes the covers of the books already added, so cancel it after the server has
+// shut down. It must be called only once.
+func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
 	store, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
@@ -141,21 +151,23 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 
-	jobsCtx, stopJobs := context.WithCancel(ctx)
-	coversCtx, stopCovers := context.WithCancel(context.WithoutCancel(ctx))
-	var jobs, coverJobs sync.WaitGroup
-	jobs.Go(func() { authService.RunSessionCleanup(jobsCtx, auth.SessionCleanupInterval, logger) })
-	jobs.Go(func() { scanner.Run(jobsCtx, cfg.ScanInterval) })
-	coverJobs.Go(func() { covers.Run(coversCtx) })
-	context.AfterFunc(jobsCtx, scanner.Stop) // at once, or the server waits for the scan
-	stop = func() {
-		stopJobs()
+	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
+
+	runJobs = func(ctx context.Context) {
+		coversCtx, stopCovers := context.WithCancel(context.WithoutCancel(ctx))
+		defer stopCovers()
+		var coverJobs, jobs sync.WaitGroup
+		coverJobs.Go(func() { covers.Run(coversCtx) })
+		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
+		jobs.Go(func() { scanner.Run(ctx, cfg.ScanInterval) })
+
+		<-ctx.Done()
 		scanner.Stop()
 		jobs.Wait()
 		stopCovers() // only now that no scan adds more
 		coverJobs.Wait()
 	}
-	return cors.Middleware(cfg.CORSOrigins, mux), stop, nil
+	return cors.Middleware(cfg.CORSOrigins, mux), runJobs, nil
 }
 
 // dbHealth answers 200 when the database responds to a ping within 2 seconds,

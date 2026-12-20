@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,11 +61,13 @@ func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
 	}
 	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths}
 	ctx, cancel := context.WithCancel(t.Context())
-	handler, stop, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
+	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &testServer{handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); stop() }}
+	var jobs sync.WaitGroup
+	jobs.Go(func() { runJobs(ctx) })
+	s := &testServer{handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
 }

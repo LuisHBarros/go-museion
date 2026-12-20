@@ -26,7 +26,7 @@ type CBR struct{}
 func (CBR) Parse(ctx context.Context, r io.ReaderAt, size int64) (*Metadata, error) {
 	limited, cancel := context.WithTimeout(ctx, maxRARTime)
 	defer cancel()
-	src := &archiveSource{ctx: limited, r: r}
+	src := &archiveSource{cancelled: limited.Err, r: r}
 
 	rr, err := openRAR(io.NewSectionReader(src, 0, size))
 	if err != nil {

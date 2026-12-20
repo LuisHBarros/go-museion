@@ -140,7 +140,7 @@ func (f *received) key() string {
 
 // receive copies src to tmp, hashing it on the way, and detects its format.
 func (s *Service) receive(ctx context.Context, tmp *os.File, src Source) (*received, error) {
-	in := &sourceReader{ctx: ctx, r: src.Reader}
+	in := &sourceReader{cancelled: ctx.Err, r: src.Reader}
 	hash := sha256.New()
 	size, err := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(in, s.opts.MaxBytes+1))
 	if in.err != nil {
@@ -245,16 +245,17 @@ func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDra
 	return 0, fmt.Errorf("ingest: import book: %w", err)
 }
 
-// sourceReader reads r until ctx is cancelled, and remembers the error, so that
-// a failed copy can be blamed on the right side.
+// sourceReader reads r until cancelled, the Err method of a context, returns an
+// error. It remembers the error, so that a failed copy can be blamed on the right
+// side.
 type sourceReader struct {
-	ctx context.Context
-	r   io.Reader
-	err error
+	cancelled func() error
+	r         io.Reader
+	err       error
 }
 
 func (s *sourceReader) Read(p []byte) (int, error) {
-	if s.err = s.ctx.Err(); s.err != nil {
+	if s.err = s.cancelled(); s.err != nil {
 		return 0, s.err
 	}
 	n, err := s.r.Read(p)

@@ -28,17 +28,18 @@ const (
 
 var errTooLarge = errors.New("too large")
 
-// archiveSource reads the file of one Parse call. It fails once ctx is done,
-// which stops a Parser wherever it is. It remembers if the file could not be read,
-// because parsers ignore the errors of the optional parts.
+// archiveSource reads the file of one Parse call. It fails once cancelled,
+// the Err method of a context, returns an error, which stops a Parser wherever it
+// is. It remembers if the file could not be read, because parsers ignore the errors
+// of the optional parts.
 type archiveSource struct {
-	ctx context.Context
-	r   io.ReaderAt
-	err error // of r
+	cancelled func() error
+	r         io.ReaderAt
+	err       error // of r
 }
 
 func (s *archiveSource) ReadAt(p []byte, off int64) (int, error) {
-	if err := s.ctx.Err(); err != nil {
+	if err := s.cancelled(); err != nil {
 		return 0, err
 	}
 	if off < 0 { // from a damaged archive
@@ -92,7 +93,7 @@ func zip64Entries(b []byte) uint64 {
 // zipFiles returns the first maxArchiveEntries files of a ZIP archive, and the
 // source they are read from.
 func zipFiles(ctx context.Context, r io.ReaderAt, size int64) ([]*zip.File, *zipSource, error) {
-	src := &zipSource{archiveSource: archiveSource{ctx: ctx, r: r}, left: maxZipDirectoryBytes}
+	src := &zipSource{archiveSource: archiveSource{cancelled: ctx.Err, r: r}, left: maxZipDirectoryBytes}
 	zr, err := zip.NewReader(src, size)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening zip: %w", err)

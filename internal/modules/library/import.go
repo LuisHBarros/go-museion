@@ -30,8 +30,7 @@ func (s *Service) BookIDBySHA256(ctx context.Context, sum string) (id int64, fou
 	if sum == "" {
 		return 0, false, nil
 	}
-	q := s.dialect.Rebind("SELECT id FROM books WHERE sha256 = ?")
-	err = s.conn.QueryRowContext(ctx, q, sum).Scan(&id)
+	err = s.dialect.QueryRow(ctx, s.conn, "SELECT id FROM books WHERE sha256 = ?", sum).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -44,8 +43,8 @@ func (s *Service) BookIDBySHA256(ctx context.Context, sum string) (id int64, fou
 // SetCover records the storage key of the book's cover. It returns ErrNotFound if
 // there is no such book.
 func (s *Service) SetCover(ctx context.Context, bookID int64, coverKey string) error {
-	q := s.dialect.Rebind("UPDATE books SET cover_key = ?, updated_at = ? WHERE id = ?")
-	res, err := s.conn.ExecContext(ctx, q, coverKey, time.Now().UTC(), bookID)
+	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, updated_at = ? WHERE id = ?",
+		coverKey, time.Now().UTC(), bookID)
 	if err != nil {
 		return fmt.Errorf("set cover: %w", err)
 	}
@@ -57,8 +56,7 @@ func (s *Service) SetCover(ctx context.Context, bookID int64, coverKey string) e
 		return nil
 	}
 	// MySQL counts the rows that changed, so the book may still be there.
-	q = s.dialect.Rebind("SELECT id FROM books WHERE id = ?")
-	err = s.conn.QueryRowContext(ctx, q, bookID).Scan(&bookID)
+	err = s.dialect.QueryRow(ctx, s.conn, "SELECT id FROM books WHERE id = ?", bookID).Scan(&bookID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}

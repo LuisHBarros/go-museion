@@ -8,6 +8,7 @@ linters:
     - rowserrcheck
     - bodyclose
     - noctx
+    - containedctx # same rule as SonarCloud's go:S8242
     - gosec
     - errorlint
     - nilerr
@@ -40,6 +41,11 @@ linters:
     gocritic:
       enabled-checks:
         - paramTypeCombine # func(a, b string), not func(a string, b string); same rule as SonarCloud
+        - ruleguard # our own rules, in lint/rules.go
+      settings:
+        ruleguard:
+          rules: ${base-path}/lint/rules.go
+          failOn: all # a broken rule is an error, not silently skipped
     gocognit:
       min-complexity: 15 # same limit as SonarCloud
   exclusions:
@@ -48,7 +54,7 @@ linters:
       - std-error-handling
     rules:
       - path: _test\.go
-        linters: [dupl, gosec]
+        linters: [containedctx, dupl, gosec]
 
 formatters:
   enable:

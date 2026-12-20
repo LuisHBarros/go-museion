@@ -70,7 +70,7 @@ func (l *Local) writeFile(ctx context.Context, name string, r io.Reader, size in
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
 
-	r = &contextReader{ctx: ctx, r: r}
+	r = &contextReader{cancelled: ctx.Err, r: r}
 	if size >= 0 {
 		r = io.LimitReader(r, size+1) // one more, to notice that r is too long
 	}
@@ -150,14 +150,15 @@ func isMissing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// contextReader reads from r until ctx is done.
+// contextReader reads from r until cancelled, the Err method of a context, returns
+// an error.
 type contextReader struct {
-	ctx context.Context
-	r   io.Reader
+	cancelled func() error
+	r         io.Reader
 }
 
 func (c *contextReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
+	if err := c.cancelled(); err != nil {
 		return 0, err
 	}
 	return c.r.Read(p)

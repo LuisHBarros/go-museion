@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -36,6 +37,16 @@ func (d Dialect) Rebind(q string) string {
 		b.WriteRune(c)
 	}
 	return b.String()
+}
+
+// QueryRow runs a query with ? placeholders that returns at most one row.
+func (d Dialect) QueryRow(ctx context.Context, conn Querier, q string, args ...any) *sql.Row {
+	return conn.QueryRowContext(ctx, d.Rebind(q), args...)
+}
+
+// Exec runs a statement with ? placeholders that returns no rows.
+func (d Dialect) Exec(ctx context.Context, conn Querier, q string, args ...any) (sql.Result, error) {
+	return conn.ExecContext(ctx, d.Rebind(q), args...)
 }
 
 // InsertID runs an INSERT and returns the new id on every dialect.

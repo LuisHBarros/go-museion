@@ -28,8 +28,8 @@ func (PDF) Parse(ctx context.Context, r io.ReaderAt, size int64) (m *Metadata, e
 	}()
 	ctx, cancel := context.WithTimeout(ctx, pdfMaxTime)
 	defer cancel()
-	src := &pdfSource{ctx: ctx, r: r, size: size}
-	doc, err := openPDF(src)
+	src := &pdfSource{cancelled: ctx.Err, r: r, size: size}
+	doc, err := openPDF(ctx, src)
 	if err != nil {
 		return nil, fmt.Errorf("read pdf: %w", err)
 	}

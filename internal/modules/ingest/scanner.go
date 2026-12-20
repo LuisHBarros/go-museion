@@ -22,25 +22,33 @@ type Scanner struct {
 	paths []string
 	log   *slog.Logger
 	mu    sync.Mutex // held during a scan
-	// stopped is done after Stop. Scans asked for over HTTP need it, because a
+	// stopped is closed by Stop. Scans asked for over HTTP need it, because a
 	// shutdown does not cancel the context of a request.
-	stopped context.Context
-	stop    context.CancelFunc
+	stopped chan struct{}
+	stop    sync.Once
 }
 
 // NewScanner returns a Scanner that adds the books in paths, and in the folders
 // inside them, through svc.
 func NewScanner(svc *Service, paths []string, log *slog.Logger) *Scanner {
-	stopped, stop := context.WithCancel(context.Background())
-	return &Scanner{svc: svc, paths: paths, log: log, stopped: stopped, stop: stop}
+	return &Scanner{svc: svc, paths: paths, log: log, stopped: make(chan struct{})}
 }
 
 // Stop interrupts the scan that is running, waits for it to return and refuses
-// new ones.
+// new ones. It can be called more than once.
 func (s *Scanner) Stop() {
-	s.stop()
+	s.stop.Do(func() { close(s.stopped) })
 	s.mu.Lock() // a scan holds it until it returns
 	defer s.mu.Unlock()
+}
+
+func (s *Scanner) isStopped() bool {
+	select {
+	case <-s.stopped:
+		return true
+	default:
+		return false
+	}
 }
 
 // ScanResult counts the files of a scan. Skipped are those the library already
@@ -63,7 +71,7 @@ func (s *Scanner) Run(ctx context.Context, interval time.Duration) {
 	for {
 		res, err := s.Scan(ctx)
 		switch {
-		case err != nil && ctx.Err() == nil && s.stopped.Err() == nil:
+		case err != nil && ctx.Err() == nil && !s.isStopped():
 			s.log.WarnContext(ctx, "scheduled scan failed", "err", err)
 		case err == nil:
 			s.log.InfoContext(ctx, "scanned the library folders", "added", res.Added, "skipped", res.Skipped, "failed", res.Failed)
@@ -86,7 +94,16 @@ func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer context.AfterFunc(s.stopped, cancel)()
+	if s.isStopped() { // the goroutine might only notice after the first file
+		return ScanResult{}, ErrScannerStopped
+	}
+	go func() {
+		select {
+		case <-s.stopped:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 
 	var res ScanResult
 	for _, root := range s.paths {
@@ -108,7 +125,7 @@ func (s *Scanner) walk(ctx context.Context, res *ScanResult, root string) error 
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		return s.visit(ctx, res, dir, path, d, err)
 	})
-	if s.stopped.Err() != nil {
+	if s.isStopped() {
 		return ErrScannerStopped
 	}
 	return err
@@ -168,7 +185,7 @@ func (s *Scanner) addFile(ctx context.Context, path string) error {
 		return ErrTooLarge
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, &sourceReader{ctx: ctx, r: f}); err != nil {
+	if _, err := io.Copy(hash, &sourceReader{cancelled: ctx.Err, r: f}); err != nil {
 		return fmt.Errorf("hash file: %w", err)
 	}
 	if err := s.svc.checkNew(ctx, hex.EncodeToString(hash.Sum(nil))); err != nil {
