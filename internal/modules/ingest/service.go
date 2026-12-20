@@ -1,0 +1,245 @@
+// Package ingest turns files into books: it checks a file, reads its metadata,
+// stores it and has the library create the book.
+package ingest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"go-museion/internal/modules/ingest/metadata"
+	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/storage"
+)
+
+const (
+	tempPattern = "ingest-*"
+	headBytes   = 512 // enough for detect
+)
+
+// Options configure a Service. TempDir holds each file while it is checked; no
+// other Service may use it at the same time. MaxBytes is the maximum size of a
+// file.
+type Options struct {
+	TempDir  string
+	MaxBytes int64
+}
+
+// Service runs the ingest pipeline. It can be shared between goroutines.
+type Service struct {
+	store   storage.Storage
+	catalog api.Catalog
+	opts    Options
+	log     *slog.Logger
+	parsers map[string]metadata.Parser // by format
+	// locks are held while a file is looked up, stored and imported, picked by
+	// the first byte of its hash. Without them, a failed import could delete the
+	// file that a concurrent one of the same book has just stored.
+	locks [256]sync.Mutex
+}
+
+// NewService returns a Service. It creates opts.TempDir if needed, and removes
+// the files a crash may have left there.
+func NewService(store storage.Storage, catalog api.Catalog, opts Options, log *slog.Logger) (*Service, error) {
+	if err := os.MkdirAll(opts.TempDir, 0o750); err != nil {
+		return nil, fmt.Errorf("ingest: create temp dir: %w", err)
+	}
+	stale, err := filepath.Glob(filepath.Join(opts.TempDir, tempPattern))
+	if err != nil {
+		return nil, fmt.Errorf("ingest: list temp files: %w", err)
+	}
+	for _, path := range stale {
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("ingest: remove old temp file: %w", err)
+		}
+	}
+	return &Service{
+		store: store, catalog: catalog, opts: opts, log: log,
+		parsers: map[string]metadata.Parser{
+			"epub": metadata.EPUB{},
+			"pdf":  metadata.PDF{},
+			"cbz":  metadata.CBZ{},
+			"cbr":  metadata.CBR{},
+		},
+	}, nil
+}
+
+// Source is a file to ingest. Name is its file name, without a folder. Size may
+// be 0 if it is not known; it is only used to refuse a large file early.
+type Source struct {
+	Name   string
+	Reader io.Reader
+	Size   int64
+}
+
+// Ingest stores the file and creates its book, with these genres. It returns
+// ErrTooLarge, ErrUnsupportedFormat, a *DuplicateError if the library has the
+// file already, or an *api.InputError for an unknown genre. Metadata that cannot
+// be read is not an error: the book is then named after the file.
+func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (bookID int64, err error) {
+	if src.Size > s.opts.MaxBytes {
+		return 0, ErrTooLarge
+	}
+	tmp, err := os.CreateTemp(s.opts.TempDir, tempPattern)
+	if err != nil {
+		return 0, fmt.Errorf("ingest: create temp file: %w", err)
+	}
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
+	f, err := s.receive(ctx, tmp, src)
+	if err != nil {
+		return 0, err
+	}
+
+	return s.add(ctx, f, genreIDs)
+}
+
+// received is a file copied to the temp folder.
+type received struct {
+	file   *os.File
+	name   string
+	size   int64
+	sum    [sha256.Size]byte
+	format string
+}
+
+func (f *received) sha256() string { return hex.EncodeToString(f.sum[:]) }
+
+// key is where the file is stored, such as books/ab/cd/abcd....epub.
+func (f *received) key() string {
+	sum := f.sha256()
+	return "books/" + sum[:2] + "/" + sum[2:4] + "/" + sum + "." + f.format
+}
+
+// receive copies src to tmp, hashing it on the way, and detects its format.
+func (s *Service) receive(ctx context.Context, tmp *os.File, src Source) (*received, error) {
+	in := &sourceReader{ctx: ctx, r: src.Reader}
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(in, s.opts.MaxBytes+1))
+	if in.err != nil {
+		return nil, fmt.Errorf("%w: %w", errReadSource, in.err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ingest: write temp file: %w", err)
+	}
+	if size > s.opts.MaxBytes {
+		return nil, ErrTooLarge
+	}
+	head := make([]byte, min(size, headBytes))
+	if _, err := tmp.ReadAt(head, 0); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("ingest: read temp file: %w", err)
+	}
+	format, ok := detect(head, src.Name)
+	if !ok {
+		return nil, ErrUnsupportedFormat
+	}
+	return &received{file: tmp, name: src.Name, size: size, sum: [sha256.Size]byte(hash.Sum(nil)), format: format}, nil
+}
+
+// add creates the book of f unless the library has it.
+func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookID int64, err error) {
+	lock := &s.locks[f.sum[0]]
+	lock.Lock()
+	defer lock.Unlock()
+
+	if err := s.checkNew(ctx, f.sha256()); err != nil {
+		return 0, err
+	}
+	d := buildDraft(s.parse(ctx, f), f.name)
+	d.Format = f.format
+	d.StorageKey = f.key()
+	d.SHA256 = f.sha256()
+	d.SizeBytes = f.size
+	d.GenreIDs = genreIDs
+	return s.storeAndImport(ctx, f, d)
+}
+
+// checkNew returns a *DuplicateError if there is a book with this hash.
+func (s *Service) checkNew(ctx context.Context, sum string) error {
+	id, found, err := s.catalog.BookIDBySHA256(ctx, sum)
+	if err != nil {
+		return fmt.Errorf("ingest: look up hash: %w", err)
+	}
+	if found {
+		return &DuplicateError{BookID: id}
+	}
+	return nil
+}
+
+// parse reads the metadata of f, or returns an empty one if that fails.
+func (s *Service) parse(ctx context.Context, f *received) (meta *metadata.Metadata) {
+	fail := func(cause any) {
+		s.log.WarnContext(ctx, "could not read the metadata of a book", "file", f.name, "format", f.format, "err", cause)
+		meta = &metadata.Metadata{}
+	}
+	// The parsers work on untrusted files, one of them through a large
+	// library: a panic must not stop the server.
+	defer func() {
+		if p := recover(); p != nil {
+			fail(p)
+		}
+	}()
+	meta, err := s.parsers[f.format].Parse(ctx, f.file, f.size)
+	if err != nil {
+		fail(err)
+	}
+	return meta
+}
+
+// storeAndImport stores the file first: a file without a book is harmless, a
+// book without its file is not.
+func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDraft) (int64, error) {
+	existed, err := s.store.Exists(ctx, d.StorageKey)
+	if err != nil {
+		return 0, fmt.Errorf("ingest: look up file: %w", err)
+	}
+	if err := s.store.Put(ctx, d.StorageKey, io.NewSectionReader(f.file, 0, f.size), f.size); err != nil {
+		return 0, fmt.Errorf("ingest: store file: %w", err)
+	}
+	id, err := s.catalog.ImportBook(ctx, d)
+	if err == nil {
+		return id, nil
+	}
+
+	// The request may be what was cancelled, so clean up without its context.
+	ctx = context.WithoutCancel(ctx)
+	newErr := s.checkNew(ctx, d.SHA256)
+	if _, duplicate := errors.AsType[*DuplicateError](newErr); duplicate && errors.Is(err, api.ErrExists) {
+		return 0, newErr // another process was faster
+	}
+	// Any doubt about whether a book uses the file means it stays.
+	if !existed && newErr == nil && !errors.Is(err, api.ErrExists) {
+		if delErr := s.store.Delete(ctx, d.StorageKey); delErr != nil {
+			s.log.ErrorContext(ctx, "could not remove the file of a failed import", "key", d.StorageKey, "err", delErr)
+		}
+	}
+	return 0, fmt.Errorf("ingest: import book: %w", err)
+}
+
+// sourceReader reads r until ctx is cancelled, and remembers the error, so that
+// a failed copy can be blamed on the right side.
+type sourceReader struct {
+	ctx context.Context
+	r   io.Reader
+	err error
+}
+
+func (s *sourceReader) Read(p []byte) (int, error) {
+	if s.err = s.ctx.Err(); s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+	}
+	return n, err
+}

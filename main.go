@@ -12,14 +12,18 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"go-museion/internal/modules/auth"
+	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/storage"
 )
 
 func main() {
@@ -56,27 +60,16 @@ func run() error {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "OK")
-	})
-	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
-
-	authService := auth.NewService(conn, dialect)
-	authHandler := auth.NewHandler(authService, logger)
-	authHandler.Routes(mux)
-	go authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger)
-
-	// Any user can browse the library; only sudo can change it.
-	requireSudo := func(next http.Handler) http.Handler {
-		return authHandler.RequireRole(auth.RoleSudo, next)
+	handler, stopJobs, err := newApp(ctx, cfg, conn, dialect, logger)
+	if err != nil {
+		return err
 	}
-	library.NewHandler(library.NewService(conn, dialect), logger).
-		Routes(mux, authHandler.RequireAuth, requireSudo)
+	// Before the database is closed.
+	defer stopJobs()
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           cors.Middleware(cfg.CORSOrigins, mux),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -104,6 +97,49 @@ func run() error {
 		}
 	}
 	return nil
+}
+
+// newApp builds the modules, starts their background jobs and returns the handler
+// of the whole API. The jobs stop when ctx is cancelled; stop also waits for them.
+func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, stop func(), err error) {
+	store, err := storage.NewLocal(cfg.DataDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
+	}
+	libraryService := library.NewService(conn, dialect)
+	ingestService, err := ingest.NewService(store, libraryService, ingest.Options{
+		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
+		MaxBytes: cfg.UploadMaxMB << 20,
+	}, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, "OK")
+	})
+	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
+
+	authService := auth.NewService(conn, dialect)
+	authHandler := auth.NewHandler(authService, logger)
+	authHandler.Routes(mux)
+
+	// Any user can browse the library; only sudo can change it.
+	requireSudo := func(next http.Handler) http.Handler {
+		return authHandler.RequireRole(auth.RoleSudo, next)
+	}
+	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
+	ingest.NewHandler(ingestService, logger).Routes(mux, requireSudo)
+
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	var jobs sync.WaitGroup
+	jobs.Go(func() { authService.RunSessionCleanup(jobsCtx, auth.SessionCleanupInterval, logger) })
+	stop = func() {
+		stopJobs()
+		jobs.Wait()
+	}
+	return cors.Middleware(cfg.CORSOrigins, mux), stop, nil
 }
 
 // dbHealth answers 200 when the database responds to a ping within 2 seconds,
