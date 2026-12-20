@@ -3,3 +3,4 @@ file-examples
 .env
 *.db
 bin/
+/data/

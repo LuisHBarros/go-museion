@@ -12,15 +12,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
 	"go-museion/internal/modules/auth"
+	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/storage"
 )
+
+// coverWorkers is how many covers are made at once. Decoding a large image takes
+// a lot of memory, so it is 1 by default and at most 2.
+const coverWorkers = 1
 
 func main() {
 	if err := run(); err != nil {
@@ -36,8 +44,8 @@ func run() error {
 		return fmt.Errorf("could not load config: %w", err)
 	}
 
-	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops the background
-	// jobs and starts a graceful shutdown of the HTTP server.
+	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops a running scan and
+	// starts a graceful shutdown of the HTTP server.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -56,27 +64,25 @@ func run() error {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "OK")
-	})
-	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
-
-	authService := auth.NewService(conn, dialect)
-	authHandler := auth.NewHandler(authService, logger)
-	authHandler.Routes(mux)
-	go authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger)
-
-	// Any user can browse the library; only sudo can change it.
-	requireSudo := func(next http.Handler) http.Handler {
-		return authHandler.RequireRole(auth.RoleSudo, next)
+	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger)
+	if err != nil {
+		return err
 	}
-	library.NewHandler(library.NewService(conn, dialect), logger).
-		Routes(mux, authHandler.RequireAuth, requireSudo)
+	// Not cancelled by the signal but by the end of this function: after the server
+	// has shut down, so the last uploads get their covers, and before the database
+	// is closed.
+	jobsCtx, stopJobs := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopJobs()
+	var jobs sync.WaitGroup
+	jobs.Go(func() { runJobs(jobsCtx) })
+	defer func() {
+		stopJobs()
+		jobs.Wait()
+	}()
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           cors.Middleware(cfg.CORSOrigins, mux),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -104,6 +110,64 @@ func run() error {
 		}
 	}
 	return nil
+}
+
+// newApp builds the modules and returns the handler of the whole API. When ctx is
+// cancelled, scans stop and no new ones start.
+//
+// runJobs runs the background jobs until its own context is cancelled. It then
+// finishes the covers of the books already added, so cancel it after the server has
+// shut down. It must be called only once.
+func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
+	store, err := storage.NewLocal(cfg.DataDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
+	}
+	libraryService := library.NewService(conn, dialect)
+	covers := ingest.NewCoverQueue(store, libraryService, logger, coverWorkers)
+	ingestService, err := ingest.NewService(store, libraryService, covers, ingest.Options{
+		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
+		MaxBytes: cfg.UploadMaxMB << 20,
+	}, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	scanner := ingest.NewScanner(ingestService, cfg.LibraryPaths, logger)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, "OK")
+	})
+	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
+
+	authService := auth.NewService(conn, dialect)
+	authHandler := auth.NewHandler(authService, logger)
+	authHandler.Routes(mux)
+
+	// Any user can browse the library; only sudo can change it.
+	requireSudo := func(next http.Handler) http.Handler {
+		return authHandler.RequireRole(auth.RoleSudo, next)
+	}
+	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
+	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
+
+	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
+
+	runJobs = func(ctx context.Context) {
+		coversCtx, stopCovers := context.WithCancel(context.WithoutCancel(ctx))
+		defer stopCovers()
+		var coverJobs, jobs sync.WaitGroup
+		coverJobs.Go(func() { covers.Run(coversCtx) })
+		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
+		jobs.Go(func() { scanner.Run(ctx, cfg.ScanInterval) })
+
+		<-ctx.Done()
+		scanner.Stop()
+		jobs.Wait()
+		stopCovers() // only now that no scan adds more
+		coverJobs.Wait()
+	}
+	return cors.Middleware(cfg.CORSOrigins, mux), runJobs, nil
 }
 
 // dbHealth answers 200 when the database responds to a ping within 2 seconds,

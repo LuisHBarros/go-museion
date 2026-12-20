@@ -14,14 +14,15 @@ import (
 	"go-museion/internal/platform/db"
 )
 
-// api sends requests to the library endpoints, on an empty SQLite database and
+// testAPI sends requests to the library endpoints, on an empty SQLite database and
 // without guards.
-type api struct {
+type testAPI struct {
 	conn *sql.DB
+	svc  *Service
 	mux  *http.ServeMux
 }
 
-func newTestAPI(t *testing.T) *api {
+func newTestAPI(t *testing.T) *testAPI {
 	t.Helper()
 	// Through db.Open, which is what turns foreign keys on.
 	conn, dialect, err := db.Open(t.Context(), db.Options{
@@ -31,22 +32,31 @@ func newTestAPI(t *testing.T) *api {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	schema, err := os.ReadFile("../../../migrations/sqlite/0002_library.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-		t.Fatalf("apply schema: %v", err)
-	}
+	migrate(t, conn, "0002_library.up.sql", "0003_ingest.up.sql")
+	svc := NewService(conn, dialect)
 	mux := http.NewServeMux()
 	open := func(next http.Handler) http.Handler { return next }
-	NewHandler(NewService(conn, dialect), slog.New(slog.DiscardHandler)).Routes(mux, open, open)
-	return &api{conn: conn, mux: mux}
+	NewHandler(svc, slog.New(slog.DiscardHandler)).Routes(mux, open, open)
+	return &testAPI{conn: conn, svc: svc, mux: mux}
+}
+
+// migrate runs these SQLite migration files, in order.
+func migrate(t *testing.T, conn *sql.DB, files ...string) {
+	t.Helper()
+	for _, f := range files {
+		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(t.Context(), string(body)); err != nil {
+			t.Fatalf("apply %s: %v", f, err)
+		}
+	}
 }
 
 // do sends a request, checks the status and decodes the answer into dst, which
 // may be nil. It returns the raw body.
-func (a *api) do(t *testing.T, method, path, body string, wantStatus int, dst any) string {
+func (a *testAPI) do(t *testing.T, method, path, body string, wantStatus int, dst any) string {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	a.mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, "/library/"+path, strings.NewReader(body)))
@@ -63,7 +73,7 @@ func (a *api) do(t *testing.T, method, path, body string, wantStatus int, dst an
 }
 
 // fails is do for a request that must answer {"error": wantError}.
-func (a *api) fails(t *testing.T, method, path, body string, wantStatus int, wantError string) {
+func (a *testAPI) fails(t *testing.T, method, path, body string, wantStatus int, wantError string) {
 	t.Helper()
 	var got map[string]string
 	a.do(t, method, path, body, wantStatus, &got)

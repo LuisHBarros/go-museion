@@ -2,30 +2,30 @@ package library
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go-museion/internal/modules/library/api"
 )
 
 // Maximum lengths in characters. The VARCHAR columns of the MySQL schema use the
 // same numbers.
 const (
-	maxNameLength        = 255
-	maxTitleLength       = 500
-	maxKeyLength         = 512 // image, logo and storage_key
-	maxISBNLength        = 32
-	maxLanguageLength    = 35
-	maxDescriptionLength = 10000
+	maxNameLength         = api.MaxNameLength
+	maxTitleLength        = api.MaxTitleLength
+	maxKeyLength          = 512 // image, logo and storage_key
+	maxISBNLength         = api.MaxISBNLength
+	maxLanguageLength     = api.MaxLanguageLength
+	maxDescriptionLength  = api.MaxDescriptionLength
+	maxOriginalNameLength = api.MaxOriginalNameLength
+	maxSHA256Length       = 64
 )
 
 // InputError means a field has a value that is not accepted. The message is safe
 // to show to clients.
-type InputError struct {
-	Field  string
-	Reason string
-}
-
-func (e *InputError) Error() string { return e.Field + " " + e.Reason }
+type InputError = api.InputError
 
 // AuthorInput is what a client can set on an author. Nationality is a two-letter
 // country code in any case, or empty.
@@ -76,7 +76,7 @@ func buildAuthor(in AuthorInput) (*Author, error) {
 	}
 	a.Nationality = strings.ToUpper(strings.TrimSpace(in.Nationality))
 	if a.Nationality != "" && !isCountryCode(a.Nationality) {
-		return nil, &InputError{"nationality", "must be a two-letter country code"}
+		return nil, &InputError{Field: "nationality", Reason: "must be a two-letter country code"}
 	}
 	return a, firstError(
 		checkName(a.Name, a.Slug),
@@ -120,10 +120,10 @@ func buildBook(in BookInput) (*Book, error) {
 		return nil, err
 	}
 	if !b.Format.Valid() {
-		return nil, &InputError{"format", "must be epub, pdf, cbz or cbr"}
+		return nil, &InputError{Field: "format", Reason: "must be epub, pdf, cbz or cbr"}
 	}
 	if strings.TrimSpace(b.StorageKey) == "" {
-		return nil, &InputError{"storage_key", "is required"}
+		return nil, &InputError{Field: "storage_key", Reason: "is required"}
 	}
 	b.PublishedAt, err = parseDate("published_at", in.PublishedAt)
 	if err != nil {
@@ -152,17 +152,25 @@ func buildBook(in BookInput) (*Book, error) {
 // all duplicates of each other.
 func checkName(name, slug string) error {
 	if slug == "" {
-		return &InputError{"name", "must have a letter or a digit"}
+		return &InputError{Field: "name", Reason: "must have a letter or a digit"}
 	}
 	return checkText("name", name, maxNameLength)
 }
 
 func checkText(field, s string, maxLength int) error {
 	if utf8.RuneCountInString(s) > maxLength {
-		return &InputError{field, fmt.Sprintf("is too long (maximum %d characters)", maxLength)}
+		return &InputError{Field: field, Reason: fmt.Sprintf("is too long (maximum %d characters)", maxLength)}
 	}
-	if strings.ContainsRune(s, 0) { // Postgres cannot store it
-		return &InputError{field, "has an invalid character"}
+	if strings.ContainsRune(s, 0) || !utf8.ValidString(s) { // Postgres cannot store them
+		return &InputError{Field: field, Reason: "has an invalid character"}
+	}
+	return nil
+}
+
+// checkFinite rejects NaN and infinities, which not every database can store.
+func checkFinite(field string, f float64) error {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return &InputError{Field: field, Reason: "must be a finite number"}
 	}
 	return nil
 }
@@ -178,7 +186,7 @@ func parseDate(field, s string) (*time.Time, error) {
 	}
 	t, err := time.Parse(time.DateOnly, s)
 	if err != nil {
-		return nil, &InputError{field, "must be a date such as 1937-09-21"}
+		return nil, &InputError{Field: field, Reason: "must be a date such as 1937-09-21"}
 	}
 	return &t, nil
 }

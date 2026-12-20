@@ -112,7 +112,7 @@ func TestInvalidInput(t *testing.T) {
 }
 
 // seedReferences creates two authors, two genres, a publisher and a series.
-func seedReferences(t *testing.T, a *api) {
+func seedReferences(t *testing.T, a *testAPI) {
 	t.Helper()
 	for _, r := range [][2]string{
 		{"authors", "Terry Pratchett"},

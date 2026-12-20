@@ -3,18 +3,31 @@
 package config
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
 
-// Config holds the settings as they were read: nothing is validated and no
-// defaults are applied, so an unset variable is an empty field. Port is the HTTP
-// port. The DB fields are described in db.Options; for SQLite, DBName is the file
-// path and the host, port, user and password are not used.
+// Defaults of the ingest settings, and the limits that catch typos in them.
+const (
+	defaultDataDir     = "./data"
+	defaultUploadMaxMB = 1024
+	maxUploadMaxMB     = 1 << 20 // 1 TiB
+	minScanInterval    = time.Minute
+)
+
+// Config holds the settings as they were read: except for the ingest settings,
+// nothing is validated and no defaults are applied, so an unset variable is an
+// empty field. Port is the HTTP port. The DB fields are described in db.Options;
+// for SQLite, DBName is the file path and the host, port, user and password are
+// not used.
 type Config struct {
 	Port       string
 	DBDriver   string
@@ -26,12 +39,22 @@ type Config struct {
 	// CORSOrigins are the browser origins allowed to call the API,
 	// from the comma-separated CORS_ORIGINS. Empty disables CORS.
 	CORSOrigins []string
+	// DataDir is the folder for stored books, covers and temporary files.
+	DataDir string
+	// UploadMaxMB is the maximum size of one book file, in MiB.
+	UploadMaxMB int64
+	// LibraryPaths are the folders to scan for books. They are only read.
+	LibraryPaths []string
+	// ScanInterval is the time between scans of LibraryPaths; 0 disables them.
+	ScanInterval time.Duration
 }
 
-// Load reads the settings from PORT, the DB_ variables and CORS_ORIGINS, after
-// loading .env from the working directory, or .env.example if there is no .env.
-// Variables already set in the environment win over the file. Having neither file
-// is fine; an unreadable or malformed one is an error.
+// Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS, DATA_DIR,
+// UPLOAD_MAX_MB, LIBRARY_PATHS and SCAN_INTERVAL, after loading .env from the
+// working directory, or .env.example if there is no .env. Variables already set in
+// the environment win over the file. Having neither file is fine; an unreadable or
+// malformed one is an error, and so is an UPLOAD_MAX_MB or SCAN_INTERVAL that is
+// not valid.
 func Load() (Config, error) {
 	err := godotenv.Load(".env")
 	if errors.Is(err, os.ErrNotExist) {
@@ -43,16 +66,50 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	uploadMaxMB, err := parseUploadMaxMB(os.Getenv("UPLOAD_MAX_MB"))
+	if err != nil {
+		return Config{}, err
+	}
+	scanInterval, err := parseScanInterval(os.Getenv("SCAN_INTERVAL"))
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
-		Port:        os.Getenv("PORT"),
-		DBDriver:    os.Getenv("DB_DRIVER"),
-		DBPort:      os.Getenv("DB_PORT"),
-		DBHost:      os.Getenv("DB_HOST"),
-		DBName:      os.Getenv("DB_NAME"),
-		DBUser:      os.Getenv("DB_USER"),
-		DBPassword:  os.Getenv("DB_PASSWORD"),
-		CORSOrigins: splitList(os.Getenv("CORS_ORIGINS")),
+		Port:         os.Getenv("PORT"),
+		DBDriver:     os.Getenv("DB_DRIVER"),
+		DBPort:       os.Getenv("DB_PORT"),
+		DBHost:       os.Getenv("DB_HOST"),
+		DBName:       os.Getenv("DB_NAME"),
+		DBUser:       os.Getenv("DB_USER"),
+		DBPassword:   os.Getenv("DB_PASSWORD"),
+		CORSOrigins:  splitList(os.Getenv("CORS_ORIGINS")),
+		DataDir:      cmp.Or(os.Getenv("DATA_DIR"), defaultDataDir),
+		UploadMaxMB:  uploadMaxMB,
+		LibraryPaths: splitList(os.Getenv("LIBRARY_PATHS")),
+		ScanInterval: scanInterval,
 	}, nil
+}
+
+func parseUploadMaxMB(v string) (int64, error) {
+	if v == "" {
+		return defaultUploadMaxMB, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 1 || n > maxUploadMaxMB {
+		return 0, fmt.Errorf("config: UPLOAD_MAX_MB is %q, want a number from 1 to %d", v, maxUploadMaxMB)
+	}
+	return n, nil
+}
+
+func parseScanInterval(v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || (d != 0 && d < minScanInterval) {
+		return 0, fmt.Errorf("config: SCAN_INTERVAL is %q, want 0 or a duration of at least %v, such as 6h", v, minScanInterval)
+	}
+	return d, nil
 }
 
 // splitList splits a comma-separated value, dropping empty entries.

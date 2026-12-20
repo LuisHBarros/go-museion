@@ -1,0 +1,362 @@
+package ingest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"testing/iotest"
+	"time"
+	"unicode/utf8"
+
+	"go-museion/internal/modules/ingest/metadata"
+	"go-museion/internal/modules/library/api"
+)
+
+func TestIngestCreatesBook(t *testing.T) {
+	f := newFixture(t)
+	body := comic(t, `<Title>The Start</Title><Series>Saga</Series><Number>3</Number><Writer>Ann Lee, Bo Diaz</Writer><Publisher>Image</Publisher>`)
+
+	id, err := f.svc.Ingest(t.Context(), source("whatever.cbz", body), []int64{5, 6})
+	if err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	if id != 1 {
+		t.Errorf("id = %d, want 1", id)
+	}
+	got := f.catalog.books[0]
+	key := bookKey(body, "cbz")
+	if got.Title != "The Start" || got.Series != "Saga" || got.SeriesIndex != 3 || got.Publisher != "Image" {
+		t.Errorf("metadata = %+v", got)
+	}
+	if !slices.Equal(got.Authors, []string{"Ann Lee", "Bo Diaz"}) || !slices.Equal(got.GenreIDs, []int64{5, 6}) {
+		t.Errorf("authors %q, genres %v", got.Authors, got.GenreIDs)
+	}
+	if got.Format != "cbz" || got.StorageKey != key || !strings.Contains(key, got.SHA256) ||
+		got.SizeBytes != int64(len(body)) || got.OriginalName != "whatever.cbz" {
+		t.Errorf("file fields = %+v", got)
+	}
+	if !bytes.Equal(f.store.files[key], body) {
+		t.Error("the stored file differs from the source")
+	}
+	if string(f.covers.jobs[1]) != "page one" {
+		t.Errorf("enqueued cover = %q", f.covers.jobs[1])
+	}
+	if f.covers.sum != got.SHA256 {
+		t.Errorf("cover enqueued for hash %q, want %q", f.covers.sum, got.SHA256)
+	}
+	f.checkNoTemp(t)
+}
+
+func TestIngestFillsGapsFromFileName(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.svc.Ingest(t.Context(), source("Saga v03 (2014).cbz", comic(t, "")), nil); err != nil {
+		t.Fatal(err)
+	}
+	got := f.catalog.books[0]
+	if got.Title == "" || got.Series != "Saga" || got.SeriesIndex != 3 || got.PublishedAt == nil || got.PublishedAt.Year() != 2014 {
+		t.Errorf("draft = %+v", got)
+	}
+}
+
+// A book with unreadable metadata is still a book.
+func TestIngestBrokenMetadata(t *testing.T) {
+	f := newFixture(t)
+	body := append([]byte("%PDF-1.7\n"), "garbage"...)
+	if _, err := f.svc.Ingest(t.Context(), source("Dune.pdf", body), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.catalog.books[0]; got.Title != "Dune" || got.Format != "pdf" {
+		t.Errorf("draft = %+v", got)
+	}
+}
+
+type panicParser struct{}
+
+func (panicParser) Parse(context.Context, io.ReaderAt, int64) (*metadata.Metadata, error) {
+	panic("boom")
+}
+
+func TestIngestSurvivesParserPanic(t *testing.T) {
+	f := newFixture(t)
+	f.svc.parsers = map[string]metadata.Parser{"cbz": panicParser{}}
+	if _, err := f.svc.Ingest(t.Context(), source("Dune.cbz", comic(t, "")), nil); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	if got := f.catalog.books[0].Title; got != "Dune" {
+		t.Errorf("title = %q", got)
+	}
+}
+
+func TestIngestDuplicate(t *testing.T) {
+	f := newFixture(t)
+	body := comic(t, "")
+	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.svc.Ingest(t.Context(), source("renamed.cbz", body), nil)
+	dup, ok := errors.AsType[*DuplicateError](err)
+	if !ok || dup.BookID != 1 {
+		t.Fatalf("err = %v, want a DuplicateError for book 1", err)
+	}
+	if f.catalog.count() != 1 || f.store.puts != 1 {
+		t.Errorf("%d books and %d puts, want 1 and 1", f.catalog.count(), f.store.puts)
+	}
+	f.checkNoTemp(t)
+}
+
+func TestIngestRejects(t *testing.T) {
+	big := make([]byte, testMaxBytes+1)
+	copy(big, "%PDF-1.7")
+	boom := errors.New("boom")
+	tests := []struct {
+		name string
+		src  Source
+		want error
+	}{
+		{"unknown format", source("a.epub", []byte("hello")), ErrUnsupportedFormat},
+		{"empty file", source("a.epub", nil), ErrUnsupportedFormat},
+		{"too large", source("a.pdf", big), ErrTooLarge},
+		{"declared too large", Source{Name: "a.pdf", Reader: iotest.ErrReader(boom), Size: testMaxBytes + 1}, ErrTooLarge},
+		{"read error", Source{Name: "a.pdf", Reader: iotest.ErrReader(boom)}, boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			if _, err := f.svc.Ingest(t.Context(), tt.src, nil); !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if f.catalog.count() != 0 || len(f.store.keys()) != 0 {
+				t.Error("something was stored")
+			}
+			f.checkNoTemp(t)
+		})
+	}
+}
+
+func TestIngestAcceptsExactlyMaxBytes(t *testing.T) {
+	f := newFixture(t)
+	body := make([]byte, testMaxBytes)
+	copy(body, "%PDF-1.7")
+	if _, err := f.svc.Ingest(t.Context(), source("a.pdf", body), nil); err != nil {
+		t.Errorf("Ingest: %v", err)
+	}
+}
+
+func TestIngestStoreFailure(t *testing.T) {
+	f := newFixture(t)
+	f.store.putErr = errors.New("disk full")
+	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comic(t, "")), nil); !errors.Is(err, f.store.putErr) {
+		t.Errorf("err = %v", err)
+	}
+	if f.catalog.count() != 0 {
+		t.Error("a book was created without its file")
+	}
+	f.checkNoTemp(t)
+}
+
+func TestIngestImportFailureRemovesFile(t *testing.T) {
+	f := newFixture(t)
+	f.catalog.importErr = errors.New("db down")
+	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comic(t, "")), nil); !errors.Is(err, f.catalog.importErr) {
+		t.Errorf("err = %v", err)
+	}
+	if keys := f.store.keys(); len(keys) != 0 {
+		t.Errorf("files left: %q", keys)
+	}
+	if len(f.covers.jobs) != 0 {
+		t.Error("a cover was enqueued for a book that does not exist")
+	}
+}
+
+// The request is gone, but its file must still be cleaned up.
+func TestIngestCancelledDuringImportRemovesFile(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	f.catalog.onImport = cancel
+	if _, err := f.svc.Ingest(ctx, source("a.cbz", comic(t, "")), nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if keys := f.store.keys(); len(keys) != 0 {
+		t.Errorf("files left: %q", keys)
+	}
+}
+
+// Another process or POST /library/books may already have a book on the key.
+func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
+	t.Run("stored before", func(t *testing.T) {
+		f := newFixture(t)
+		body := comic(t, "")
+		f.store.files[bookKey(body, "cbz")] = body
+		f.catalog.importErr = errors.New("db down")
+		if _, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil); err == nil {
+			t.Fatal("no error")
+		}
+		if len(f.store.keys()) != 1 {
+			t.Error("the file was deleted")
+		}
+	})
+	t.Run("cannot tell", func(t *testing.T) {
+		f := newFixture(t)
+		f.catalog.importErr = errors.New("connection lost")
+		f.catalog.lookupErr = errors.New("still lost")
+		if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comic(t, "")), nil); err == nil {
+			t.Fatal("no error")
+		}
+		if len(f.store.keys()) != 1 {
+			t.Error("the file was deleted, although the book may exist")
+		}
+	})
+	t.Run("created meanwhile", func(t *testing.T) {
+		f := newFixture(t)
+		body := comic(t, "")
+		sum := strings.TrimSuffix(filepath.Base(bookKey(body, "cbz")), ".cbz")
+		f.catalog.importErr = api.ErrExists
+		f.catalog.onImport = func() { f.catalog.books = []api.BookDraft{{SHA256: sum}} }
+		_, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil)
+		if dup, ok := errors.AsType[*DuplicateError](err); !ok || dup.BookID != 1 {
+			t.Errorf("err = %v, want a DuplicateError for book 1", err)
+		}
+		if len(f.store.keys()) != 1 {
+			t.Error("the file was deleted")
+		}
+	})
+}
+
+func TestIngestSameFileConcurrently(t *testing.T) {
+	f := newFixture(t)
+	body := comic(t, "")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	created, duplicates := 0, 0
+	for range 10 {
+		wg.Go(func() {
+			_, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil)
+			_, dup := errors.AsType[*DuplicateError](err)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				created++
+			case dup:
+				duplicates++
+			default:
+				t.Errorf("Ingest: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if created != 1 || duplicates != 9 || len(f.store.keys()) != 1 {
+		t.Errorf("%d created, %d duplicates, %d files", created, duplicates, len(f.store.keys()))
+	}
+}
+
+func TestNewServiceRemovesOnlyItsStaleFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"ingest-123", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewService(&memStore{}, &memCatalog{}, &memCovers{}, Options{TempDir: dir, MaxBytes: 1}, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "notes.txt" {
+		t.Errorf("left %v, want only notes.txt", entries)
+	}
+}
+
+func TestBuildDraftMakesMetadataAcceptable(t *testing.T) {
+	long := strings.Repeat("é", 20000)
+	year20000 := time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC)
+	d := buildDraft(&metadata.Metadata{
+		Title: " \x00" + long, Description: long, Language: long, ISBN: long, Publisher: long, Series: long,
+		Authors:     []string{long, "  ", "A\x00nn", "bad\xffutf8"},
+		SeriesIndex: math.NaN(),
+		PublishedAt: &year20000,
+	}, long+".epub")
+
+	limits := []struct {
+		field, value string
+		limit        int
+	}{
+		{"title", d.Title, api.MaxTitleLength},
+		{"description", d.Description, api.MaxDescriptionLength},
+		{"publisher", d.Publisher, api.MaxNameLength},
+		{"series", d.Series, api.MaxNameLength},
+		{"original name", d.OriginalName, api.MaxOriginalNameLength},
+		{"author", d.Authors[0], api.MaxNameLength},
+	}
+	for _, l := range limits {
+		if n := utf8.RuneCountInString(l.value); n != l.limit || !utf8.ValidString(l.value) {
+			t.Errorf("%s has %d characters, want %d valid ones", l.field, n, l.limit)
+		}
+	}
+	// Half an ISBN or language code is worse than none.
+	if d.ISBN != "" || d.Language != "" {
+		t.Errorf("isbn %q, language %q, want none", d.ISBN, d.Language)
+	}
+	if !slices.Equal(d.Authors[1:], []string{"Ann", "badutf8"}) {
+		t.Errorf("authors = %q", d.Authors[1:])
+	}
+	if d.SeriesIndex != 0 || d.PublishedAt != nil {
+		t.Errorf("index %v, published %v, want neither", d.SeriesIndex, d.PublishedAt)
+	}
+}
+
+func TestBuildDraftTitleIsNeverEmpty(t *testing.T) {
+	tests := []struct {
+		name string
+		meta metadata.Metadata
+		file string
+		want string
+	}{
+		{"metadata wins", metadata.Metadata{Title: "Dune"}, "x.epub", "Dune"},
+		{"file name", metadata.Metadata{}, "Dune.epub", "Dune"},
+		{"nothing", metadata.Metadata{}, ".epub", "Untitled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := buildDraft(&tt.meta, tt.file).Title; got != tt.want {
+				t.Errorf("title = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Once the book exists, its cover must not be lost because a scan is stopped: a
+// later scan skips the file.
+func TestIngestEnqueuesCoverEvenIfCancelled(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	if _, err := f.svc.Ingest(ctx, source("a.cbz", comic(t, "")), nil); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := f.covers.ctx.Err(); err != nil {
+		t.Errorf("the cover got a context that ends with the request: %v", err)
+	}
+}
+
+func TestBuildDraftLimitsAuthors(t *testing.T) {
+	names := make([]string, 1000)
+	for i := range names {
+		names[i] = "Author " + strconv.Itoa(i)
+	}
+	if got := buildDraft(&metadata.Metadata{Authors: names}, "a.epub").Authors; len(got) != metadata.MaxAuthors || got[0] != names[0] {
+		t.Errorf("%d authors, want the first %d", len(got), metadata.MaxAuthors)
+	}
+}
