@@ -24,6 +24,12 @@ const (
 	maxPasswordLen = 256
 )
 
+// Password errors:
+//   - ErrInvalidHash: a stored hash is not in the format hashPassword writes,
+//     which means corrupt data rather than a wrong password.
+//   - ErrWeakPassword: a new password has fewer than 6 characters, or lacks a
+//     letter, a digit or a symbol.
+//   - ErrPasswordTooLong: a new password has more than 256 characters.
 var (
 	ErrInvalidHash     = errors.New("password: invalid hash format")
 	ErrWeakPassword    = errors.New("password: weak password")

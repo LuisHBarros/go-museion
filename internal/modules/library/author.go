@@ -7,6 +7,8 @@ import (
 	"go-museion/internal/platform/slug"
 )
 
+// Author is a person who wrote books in the library. Nationality is a two-letter
+// country code such as "BR"; NewAuthor leaves it empty.
 type Author struct {
 	ID          int64
 	Name        string
@@ -17,8 +19,12 @@ type Author struct {
 	UpdateAt    time.Time
 }
 
+// ErrEmptyNameOnAuthor is returned by NewAuthor when the name is empty.
 var ErrEmptyNameOnAuthor = errors.New("author: name is required")
 
+// NewAuthor returns an author with both timestamps set to now in UTC. The words of
+// the slug are sorted, so names that differ only in word order share a slug. It
+// returns ErrEmptyNameOnAuthor for an empty name; the name is not trimmed.
 func NewAuthor(name string, image string) (*Author, error) {
 	if name == "" {
 		return nil, ErrEmptyNameOnAuthor

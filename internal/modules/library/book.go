@@ -1,3 +1,5 @@
+// Package library holds the catalog types: books and their authors, series,
+// genres and publishers.
 package library
 
 import (
@@ -8,8 +10,11 @@ import (
 	"go-museion/internal/platform/slug"
 )
 
+// Format is the file format of a book.
 type Format string
 
+// The known formats. FormatCBZ and FormatCBR are comic book archives, packed
+// with ZIP and RAR respectively.
 const (
 	FormatEPUB Format = "epub"
 	FormatPDF  Format = "pdf"
@@ -17,6 +22,11 @@ const (
 	FormatCBR  Format = "cbr"
 )
 
+// Book is one book file in the library and its metadata. SortTitle is the title
+// to order by, without a leading article. A nil SeriesID, PublisherID or
+// PublishedAt means the book has none or it is not known. SeriesIndex is the
+// position in the series, with fractions for entries such as 1.5, and only has a
+// meaning when SeriesID is set.
 type Book struct {
 	ID          int64
 	Title       string
@@ -37,8 +47,12 @@ type Book struct {
 	UpdatedAt   time.Time
 }
 
+// ErrEmptyTitle is returned by NewBook when the title is empty or only spaces.
 var ErrEmptyTitle = errors.New("book: title is required")
 
+// NewBook returns a book with its title trimmed, SortTitle and Slug derived from
+// it, and both timestamps set to now in UTC. It returns ErrEmptyTitle for a blank
+// title; format and storageKey are not checked.
 func NewBook(title string, format Format, storageKey string) (*Book, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -56,8 +70,11 @@ func NewBook(title string, format Format, storageKey string) (*Book, error) {
 	}, nil
 }
 
+// InSeries reports whether the book belongs to a series.
 func (b *Book) InSeries() bool { return b.SeriesID != nil }
 
+// SortTitle drops one leading English article ("The", "A" or "An", in any case)
+// from t, so "The Hobbit" sorts under H. Other titles are returned unchanged.
 func SortTitle(t string) string {
 	lower := strings.ToLower(t)
 	for _, p := range []string{"the ", "a ", "an "} {

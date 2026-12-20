@@ -1,3 +1,5 @@
+// Package config reads the server's settings from environment variables and an
+// optional .env file.
 package config
 
 import (
@@ -8,6 +10,10 @@ import (
 	"github.com/joho/godotenv"
 )
 
+// Config holds the settings as they were read: nothing is validated and no
+// defaults are applied, so an unset variable is an empty field. Port is the HTTP
+// port. The DB fields are described in db.Options; for SQLite, DBName is the file
+// path and the host, port, user and password are not used.
 type Config struct {
 	Port       string
 	DBDriver   string
@@ -21,6 +27,10 @@ type Config struct {
 	CORSOrigins []string
 }
 
+// Load reads the settings from PORT, the DB_ variables and CORS_ORIGINS, after
+// loading .env from the working directory. Variables already set in the
+// environment win over .env. A missing .env is fine; an unreadable or malformed
+// one is an error.
 func Load() (Config, error) {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return Config{}, err

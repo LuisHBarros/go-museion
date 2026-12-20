@@ -1,3 +1,5 @@
+// Command go-museion serves the HTTP API. It reads its settings from the
+// environment and an optional .env file.
 package main
 
 import (

@@ -17,6 +17,8 @@ type Handler struct {
 	log *slog.Logger
 }
 
+// NewHandler returns a Handler for svc. Clients only see a generic message for
+// unexpected errors; the cause goes to log.
 func NewHandler(svc *Service, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, log: log}
 }

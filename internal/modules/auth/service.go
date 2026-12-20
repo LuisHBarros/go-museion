@@ -1,3 +1,5 @@
+// Package auth handles accounts, passwords, roles and login sessions. Clients
+// authenticate with opaque bearer tokens; the database only stores their hash.
 package auth
 
 import (
@@ -15,15 +17,22 @@ import (
 	"go-museion/internal/platform/db"
 )
 
+// Service implements the account and session rules on top of Repository. It
+// holds no per-request state, so one Service can be shared between goroutines.
 type Service struct {
 	conn    *sql.DB
 	dialect db.Dialect
 }
 
+// NewService returns a Service that uses conn. dialect must match the database
+// behind conn; db.Open returns the two together.
 func NewService(conn *sql.DB, dialect db.Dialect) *Service {
 	return &Service{conn: conn, dialect: dialect}
 }
 
+// ErrInvalidCredentials is returned by Login when the username or password is
+// wrong, without saying which, and by ChangePassword when the current password
+// is wrong.
 var ErrInvalidCredentials = errors.New("user services: Invalid Credentials")
 
 // dummyHash is computed once, on first use, with the same argon2 parameters
@@ -36,6 +45,11 @@ var dummyHash = sync.OnceValue(func() string {
 	return h
 })
 
+// Register validates the input, hashes the password and stores a new user. The
+// first user of an empty database gets RoleSudo, all later ones RoleUser. It
+// returns ErrUserExists when the username or email is taken, ErrWeakPassword or
+// ErrPasswordTooLong for a rejected password, and the errors listed in user.go
+// for an invalid username or email.
 func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
 	username, err := validateUsername(username)
 	if err != nil {
@@ -143,6 +157,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (token s
 	return token, session, nil
 }
 
+// Logout ends the session of this raw token. An unknown or already ended
+// session is not an error.
 func (s *Service) Logout(ctx context.Context, token string) error {
 	repo := NewRepository(s.conn, s.dialect)
 	err := repo.DeleteSession(ctx, hashToken(token))
