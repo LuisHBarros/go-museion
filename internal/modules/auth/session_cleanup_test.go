@@ -12,7 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"go-museion/internal/db"
+	"go-museion/internal/platform/db"
 
 	_ "modernc.org/sqlite"
 )
@@ -32,7 +32,7 @@ func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
 	conn.SetMaxOpenConns(1) // every connection to :memory: is its own database
 	t.Cleanup(func() { _ = conn.Close() })
 
-	schema, err := os.ReadFile("../../migrations/sqlite/0001_auth.up.sql")
+	schema, err := os.ReadFile("../../../migrations/sqlite/0001_auth.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

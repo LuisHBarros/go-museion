@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"go-museion/internal/config"
-	"go-museion/internal/db"
+	"go-museion/internal/platform/config"
+	"go-museion/internal/platform/db"
 )
 
 type migration struct {

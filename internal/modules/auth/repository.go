@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"go-museion/internal/db"
+	"go-museion/internal/platform/db"
 	"time"
 )
 

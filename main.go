@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"go-museion/internal/auth"
-	"go-museion/internal/config"
-	"go-museion/internal/cors"
-	"go-museion/internal/db"
+	"go-museion/internal/modules/auth"
+	"go-museion/internal/platform/config"
+	"go-museion/internal/platform/cors"
+	"go-museion/internal/platform/db"
 )
 
 func main() {

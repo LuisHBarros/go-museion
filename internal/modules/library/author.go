@@ -2,7 +2,7 @@ package library
 
 import (
 	"errors"
-	"go-museion/internal/slug"
+	"go-museion/internal/platform/slug"
 	"time"
 )
 
