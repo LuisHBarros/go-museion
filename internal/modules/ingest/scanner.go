@@ -1,0 +1,191 @@
+package ingest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Scanner adds the books it finds in some folders. It never changes the folders.
+type Scanner struct {
+	svc   *Service
+	paths []string
+	log   *slog.Logger
+	mu    sync.Mutex // held during a scan
+	// stopped is done after Stop. Scans asked for over HTTP need it, because a
+	// shutdown does not cancel the context of a request.
+	stopped context.Context
+	stop    context.CancelFunc
+}
+
+// NewScanner returns a Scanner that adds the books in paths, and in the folders
+// inside them, through svc.
+func NewScanner(svc *Service, paths []string, log *slog.Logger) *Scanner {
+	stopped, stop := context.WithCancel(context.Background())
+	return &Scanner{svc: svc, paths: paths, log: log, stopped: stopped, stop: stop}
+}
+
+// Stop interrupts the scan that is running, waits for it to return and refuses
+// new ones.
+func (s *Scanner) Stop() {
+	s.stop()
+	s.mu.Lock() // a scan holds it until it returns
+	defer s.mu.Unlock()
+}
+
+// ScanResult counts the files of a scan. Skipped are those the library already
+// has. Failed also counts folders that could not be read; the log has the causes.
+type ScanResult struct {
+	Added   int `json:"added"`
+	Skipped int `json:"skipped"`
+	Failed  int `json:"failed"`
+}
+
+// Run scans once right away, then every interval, until ctx is cancelled. It
+// returns at once if interval is 0 or there is nothing to scan. Run it in its
+// own goroutine.
+func (s *Scanner) Run(ctx context.Context, interval time.Duration) {
+	if interval <= 0 || len(s.paths) == 0 {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		res, err := s.Scan(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil && s.stopped.Err() == nil:
+			s.log.WarnContext(ctx, "scheduled scan failed", "err", err)
+		case err == nil:
+			s.log.InfoContext(ctx, "scanned the library folders", "added", res.Added, "skipped", res.Skipped, "failed", res.Failed)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Scan looks at every book file once. A file that cannot be added does not stop
+// it. It returns ErrScanRunning if another scan is running, ErrScannerStopped if
+// Stop interrupts it, and the error of ctx if that is cancelled.
+func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
+	if !s.mu.TryLock() {
+		return ScanResult{}, ErrScanRunning
+	}
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.stopped, cancel)()
+
+	var res ScanResult
+	for _, root := range s.paths {
+		if err := s.walk(ctx, &res, root); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+func (s *Scanner) walk(ctx context.Context, res *ScanResult, root string) error {
+	// WalkDir does not follow links, but the admin may well have chosen one.
+	dir, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		s.log.WarnContext(ctx, "could not scan a folder", "path", root, "err", err)
+		res.Failed++
+		return nil
+	}
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		return s.visit(ctx, res, dir, path, d, err)
+	})
+	if s.stopped.Err() != nil {
+		return ErrScannerStopped
+	}
+	return err
+}
+
+// visit handles one entry of the walk. It only returns an error to stop the scan.
+func (s *Scanner) visit(ctx context.Context, res *ScanResult, root, path string, d fs.DirEntry, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "could not scan a folder", "path", path, "err", err)
+		res.Failed++
+		return nil
+	}
+	if path != root && strings.HasPrefix(d.Name(), ".") {
+		if d.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	}
+	if !d.Type().IsRegular() || !hasBookExtension(path) {
+		return nil
+	}
+	s.count(ctx, res, path, s.addFile(ctx, path))
+	return ctx.Err()
+}
+
+func (s *Scanner) count(ctx context.Context, res *ScanResult, path string, err error) {
+	if err == nil {
+		res.Added++
+		return
+	}
+	if _, ok := errors.AsType[*DuplicateError](err); ok {
+		res.Skipped++
+		return
+	}
+	res.Failed++
+	if ctx.Err() == nil {
+		s.log.WarnContext(ctx, "could not add a scanned file", "path", path, "err", err)
+	}
+}
+
+// addFile ingests one file. It hashes it first, so that on a repeated scan the
+// files the library already has are read but not copied.
+func (s *Scanner) addFile(ctx context.Context, path string) error {
+	f, err := os.Open(path) //nolint:gosec // the path is from a folder the admin chose
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > s.svc.opts.MaxBytes {
+		return ErrTooLarge
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, &sourceReader{ctx: ctx, r: f}); err != nil {
+		return fmt.Errorf("hash file: %w", err)
+	}
+	if err := s.svc.checkNew(ctx, hex.EncodeToString(hash.Sum(nil))); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err = s.svc.Ingest(ctx, Source{Name: filepath.Base(path), Reader: f, Size: info.Size()}, nil)
+	return err
+}
+
+func hasBookExtension(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".epub", ".pdf", ".cbz", ".cbr":
+		return true
+	default:
+		return false
+	}
+}

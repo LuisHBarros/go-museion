@@ -105,8 +105,9 @@ func run() error {
 }
 
 // newApp builds the modules, starts their background jobs and returns the handler
-// of the whole API. The jobs stop when ctx is cancelled, except for the covers of
-// books already added: stop finishes those and waits for every job.
+// of the whole API. The jobs, and scans asked for over HTTP, stop when ctx is
+// cancelled, except for the covers of books already added: stop finishes those and
+// waits for every job.
 func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, stop func(), err error) {
 	store, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
@@ -121,6 +122,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err != nil {
 		return nil, nil, err
 	}
+	scanner := ingest.NewScanner(ingestService, cfg.LibraryPaths, logger)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -137,17 +139,20 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return authHandler.RequireRole(auth.RoleSudo, next)
 	}
 	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
-	ingest.NewHandler(ingestService, logger).Routes(mux, requireSudo)
+	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	coversCtx, stopCovers := context.WithCancel(context.WithoutCancel(ctx))
 	var jobs, coverJobs sync.WaitGroup
 	jobs.Go(func() { authService.RunSessionCleanup(jobsCtx, auth.SessionCleanupInterval, logger) })
+	jobs.Go(func() { scanner.Run(jobsCtx, cfg.ScanInterval) })
 	coverJobs.Go(func() { covers.Run(coversCtx) })
+	context.AfterFunc(jobsCtx, scanner.Stop) // at once, or the server waits for the scan
 	stop = func() {
 		stopJobs()
+		scanner.Stop()
 		jobs.Wait()
-		stopCovers()
+		stopCovers() // only now that no scan adds more
 		coverJobs.Wait()
 	}
 	return cors.Middleware(cfg.CORSOrigins, mux), stop, nil

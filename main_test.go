@@ -37,7 +37,7 @@ type testServer struct {
 	stop    func() // waits for the background jobs
 }
 
-func newTestServer(t *testing.T) *testServer {
+func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
 	t.Helper()
 	dir := t.TempDir()
 	conn, dialect, err := db.Open(t.Context(), db.Options{Driver: "sqlite", Name: filepath.Join(dir, "test.db")})
@@ -58,7 +58,7 @@ func newTestServer(t *testing.T) *testServer {
 			t.Fatalf("%s: %v", path, err)
 		}
 	}
-	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1}
+	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths}
 	ctx, cancel := context.WithCancel(t.Context())
 	handler, stop, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -318,9 +318,27 @@ func TestIngestNeedsSudo(t *testing.T) {
 	s := newTestServer(t)
 	s.login(t, "owner")
 	user := s.login(t, "reader")
-	const path = "/library/books/upload"
-	s.do(t, jsonRequest(t, "POST", path, ""), "", 401, nil)
-	s.do(t, jsonRequest(t, "POST", path, ""), user, 403, nil)
+	for _, path := range []string{"/library/books/upload", "/library/scan"} {
+		s.do(t, jsonRequest(t, "POST", path, ""), "", 401, nil)
+		s.do(t, jsonRequest(t, "POST", path, ""), user, 403, nil)
+	}
+}
+
+func TestScanEndToEnd(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "hobbit.epub"), testEPUB(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer(t, folder)
+	sudo := s.login(t, "owner")
+	type counts struct{ Added, Skipped, Failed int }
+	for _, want := range []counts{{Added: 1}, {Skipped: 1}} {
+		var got counts
+		s.do(t, jsonRequest(t, "POST", "/library/scan", ""), sudo, 200, &got)
+		if got != want {
+			t.Errorf("scan = %+v, want %+v", got, want)
+		}
+	}
 }
 
 func countFiles(t *testing.T, dir string) int {
