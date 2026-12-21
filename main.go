@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go-museion/internal/modules/auth"
+	"go-museion/internal/modules/collections"
 	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library"
 	"go-museion/internal/modules/settings"
@@ -178,6 +179,9 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 	settings.NewServerHandler(serverOptions, authService, logger).Routes(mux, requireSudo)
+
+	collectionsService := collections.NewService(conn, dialect, libraryService)
+	collections.NewHandler(collectionsService, logger).Routes(mux, authHandler.RequireLibrary)
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 
