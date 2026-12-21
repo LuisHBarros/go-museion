@@ -50,10 +50,11 @@ internal/
       api/                  what other modules may use of library (Catalog interface)
     ingest/                 turns files into books: upload, folder scan, covers
       metadata/             EPUB, PDF, CBZ, CBR and ComicInfo parsers
+    settings/               sudo settings: storage backend, moving files between backends
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
     db/                     connection, dialects, transactions, error mapping
-    storage/                file storage (local disk; Storage interface)
+    storage/                file storage: local disk and S3, behind a Storage interface
     httpjson/               JSON request decoding and responses
     cors/                   CORS middleware
     slug/                   slugs for names and titles
@@ -76,8 +77,11 @@ flowchart LR
     main[main.go] --> auth
     main --> library
     main --> ingest
+    main --> settings
     ingest -->|library/api.Catalog| library
+    settings -->|library/api.Catalog| library
     ingest --> storage[(platform/storage)]
+    settings --> storage
     auth --> db[(platform/db)]
     library --> db
 ```
@@ -109,6 +113,9 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - **Folder scan** — scans `LIBRARY_PATHS` every `SCAN_INTERVAL` (off when `0`).
 - **Cover queue** — makes cover images after a book is added (1 worker, to keep
   memory low). On shutdown it finishes the covers already queued.
+- **File move** — moves book files and covers to another storage backend when
+  sudo starts it (see [Storage](#storage)). Cancelled on shutdown; start it
+  again to resume.
 
 ## Services
 
@@ -146,13 +153,47 @@ Turns a file into a book, from an upload or a folder scan:
 3. Skip it if a book with the same hash exists (duplicate).
 4. Read metadata: EPUB OPF, PDF info/XMP, ComicInfo.xml in CBZ/CBR. If that
    fails, guess from the file name (e.g. `Series Name v03 (2021).cbz`).
-5. Store the file at `books/<ab>/<cd>/<sha256>.<format>`.
+5. Store the file at `books/<ab>/<cd>/<sha256>.<format>` on the active storage
+   backend.
 6. Create the book, finding or creating its authors, publisher and series by
    slug, in one transaction.
 7. Queue the embedded cover; it is resized to `covers/<book id>/300.jpg` and
    `covers/<book id>/600.jpg`.
 
 Scanned folders are only read, never changed.
+
+### Storage
+
+Book files and covers go to the local disk (`DATA_DIR`) or to an S3 bucket. The
+`sudo` user picks the **active** backend through the API; new files and covers
+go there. Each book records which backend holds its file and which holds its
+cover, so existing files stay readable after a switch.
+
+- S3 works with AWS and S3-compatible services (MinIO, R2, B2, ...) through
+  `endpoint` and `path_style`. Without an endpoint, a region is needed (in the
+  settings or from `AWS_REGION`).
+- The credentials are **never stored in the database nor sent over the API**.
+  They come from the standard AWS sources: `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`, `~/.aws`, or an IAM role.
+- Changing the S3 settings or making S3 active first checks the bucket: it
+  must be reachable and writable (a small probe object is written and deleted).
+  Nothing is saved if that fails.
+- The bucket, endpoint and prefix can't change while files are on S3 (`409`):
+  make local active and move them back first. The S3 settings can't be removed
+  while S3 is active.
+- If S3 can't be used at startup, the error is logged and new files go to the
+  local disk; `backend_in_use` and `s3_error` show it until the settings are
+  saved again.
+- Large files are sent as multipart uploads. On a production bucket, add a
+  lifecycle rule that aborts incomplete multipart uploads, to clean up any whose
+  abort failed.
+
+**Moving files.** A background job moves every book's file and covers to the
+active backend (the target must be the active one). Each file is copied, its
+size (and SHA-256, for book files) checked, the book updated, and only then is
+the original deleted. A book that fails is left where it is and counted; the
+job goes on. One move runs at a time, and settings can't change meanwhile. A
+cancelled or interrupted move resumes where it stopped when started again.
 
 ## Routes
 
@@ -229,6 +270,47 @@ curl -X POST localhost:8000/library/books/upload \
 **Scan.** Scans `LIBRARY_PATHS` now and answers when done (can take long the
 first time). `409` if a scan is already running, `503` during shutdown.
 
+### Settings
+
+| Method | Path                         | Auth | Body                        | Response                     |
+|--------|------------------------------|------|-----------------------------|------------------------------|
+| GET    | `/settings/storage`          | 🛡️   | —                           | `200` storage settings       |
+| PUT    | `/settings/storage`          | 🛡️   | `{active_backend, s3}`      | `200` storage settings (omitted fields are cleared) |
+| POST   | `/settings/storage/migrate`  | 🛡️   | `{target}`                  | `202` move status            |
+| GET    | `/settings/storage/migrate`  | 🛡️   | —                           | `200` move status            |
+| DELETE | `/settings/storage/migrate`  | 🛡️   | —                           | `200` move status, once cancelled |
+
+`active_backend` and `target` are `local` or `s3`. `s3` is
+`{bucket, region, endpoint, prefix, path_style}`; all empty means S3 is not
+configured.
+
+Storage settings are `{active_backend, backend_in_use, s3,
+s3_credentials_available, s3_error, updated_at}`. A move status is `{state,
+target, total, moved, failed, last_error, started_at, finished_at}`, with
+`state` one of `idle`, `running`, `done`, `failed`, `cancelled`.
+
+Errors: `400` invalid input or the bucket can't be used (the message says why),
+`409` a move is running, no move to cancel, no S3 credentials, files still on
+S3, S3 still active, or the target is not the active (or a configured)
+backend; `503` during shutdown.
+
+Switching to S3 and moving the existing files there:
+
+```sh
+curl -X PUT localhost:8000/settings/storage \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"active_backend":"s3","s3":{"bucket":"my-books","region":"eu-west-1","prefix":"museion"}}'
+
+curl -X POST localhost:8000/settings/storage/migrate \
+  -H "Authorization: Bearer $TOKEN" -d '{"target":"s3"}'
+# {"state":"running","target":"s3","total":120,"moved":0,"failed":0,...}
+
+curl localhost:8000/settings/storage/migrate -H "Authorization: Bearer $TOKEN"
+```
+
+Back to the local disk: `PUT` with `"active_backend":"local"` (keep the same
+`s3` so the files there stay readable), then `POST` `{"target":"local"}`.
+
 ## Configuration
 
 Read from the environment and `.env` (or `.env.example` when there is no
@@ -244,10 +326,16 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `DB_USER`       | —        | Database user (not for SQLite)                         |
 | `DB_PASSWORD`   | —        | Database password (not for SQLite)                     |
 | `CORS_ORIGINS`  | empty    | Allowed browser origins, comma-separated; empty = off  |
-| `DATA_DIR`      | `./data` | Where books, covers and temp files go                  |
+| `DATA_DIR`      | `./data` | Local backend, and temp files (always needed)          |
 | `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file                          |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
 | `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables, min `1m`  |
+
+For S3, the server reads the standard AWS variables (also from `.env`):
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_PROFILE`, or
+an IAM role. The bucket, endpoint and prefix are not variables: `sudo` sets them
+through [`/settings/storage`](#settings). `DATA_DIR` is needed with S3 too:
+uploads are staged in `DATA_DIR/tmp`.
 
 ## Development
 
@@ -262,8 +350,24 @@ make migrate-down  # roll back the last one (N=3 for three)
 make loadtest      # load tests (build tag loadtest)
 ```
 
-CI runs `tidy-check`, `lint`, `cover-check` and `build` on every push and PR,
-builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
+The S3 tests run against a real S3-compatible service only when
+`TEST_S3_ENDPOINT` is set; otherwise they are skipped (a fake S3 covers the
+rest). To run them locally as CI does, with
+[Versity S3 Gateway](https://github.com/versity/versitygw):
+
+```sh
+docker run -d --name s3 -p 127.0.0.1:9000:7070 \
+  -e ROOT_ACCESS_KEY=museion -e ROOT_SECRET_KEY=museion-secret \
+  versity/versitygw:v1.12.0 posix /tmp
+
+TEST_S3_ENDPOINT=http://127.0.0.1:9000 TEST_S3_BUCKET=museion-test \
+AWS_ACCESS_KEY_ID=museion AWS_SECRET_ACCESS_KEY=museion-secret make test
+```
+
+The tests create the bucket.
+
+CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
+every push and PR, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
 
 ### Docker
 
