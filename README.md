@@ -353,12 +353,12 @@ make loadtest      # load tests (build tag loadtest)
 The S3 tests run against a real S3-compatible service only when
 `TEST_S3_ENDPOINT` is set; otherwise they are skipped (a fake S3 covers the
 rest). To run them locally as CI does, with
-[Versity S3 Gateway](https://github.com/versity/versitygw):
+[RustFS](https://rustfs.com):
 
 ```sh
-docker run -d --name s3 -p 127.0.0.1:9000:7070 \
-  -e ROOT_ACCESS_KEY=museion -e ROOT_SECRET_KEY=museion-secret \
-  versity/versitygw:v1.12.0 posix /tmp
+docker run -d --name s3 -p 127.0.0.1:9000:9000 \
+  -e RUSTFS_ACCESS_KEY=museion -e RUSTFS_SECRET_KEY=museion-secret \
+  rustfs/rustfs:1.1.0
 
 TEST_S3_ENDPOINT=http://127.0.0.1:9000 TEST_S3_BUCKET=museion-test \
 AWS_ACCESS_KEY_ID=museion AWS_SECRET_ACCESS_KEY=museion-secret make test
