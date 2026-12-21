@@ -38,7 +38,8 @@ func deferCancel(m dsl.Matcher) {
 // It does not follow variables: a query that is put together first and then passed
 // to QueryContext by name is only seen if it goes through Rebind. Two places are
 // exempt: platform/db, which gets its queries from the others, and the generic
-// library.Repository, whose table and column names are constants in table.go.
+// library.Repository, whose table and column names are constants in table.go. A
+// query from db.Dialect.Upsert is fine too: it only has the names it is given.
 func constantSQL(m dsl.Matcher) {
 	m.Import("fmt")
 
@@ -55,7 +56,7 @@ func constantSQL(m dsl.Matcher) {
 		`$_.QueryRow($_, $_, $q, $*_)`,
 		`$_.Exec($_, $_, $q, $*_)`,
 	).
-		Where(!m["q"].Const && !exempt(m)).
+		Where(!m["q"].Const && !m["q"].Text.Matches(`^\w+(\.\w+)*\.Upsert\(`) && !exempt(m)).
 		At(m["q"]).
 		Report(message)
 

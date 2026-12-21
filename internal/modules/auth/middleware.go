@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"go-museion/internal/modules/auth/api"
 	"go-museion/internal/platform/httpjson"
 )
 
@@ -18,7 +19,8 @@ func UserFromContext(ctx context.Context) (*User, bool) {
 }
 
 // RequireAuth lets a request through only with a valid, unexpired session
-// token in "Authorization: Bearer <token>", and puts its user in the context.
+// token in "Authorization: Bearer <token>", and puts its user in the context: for
+// this module as UserFromContext returns it, for the others as an api.Principal.
 func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, ok := bearerToken(r)
@@ -35,7 +37,9 @@ func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 			h.fail(w, r, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, user)))
+		ctx := context.WithValue(r.Context(), ctxKey{}, user)
+		ctx = api.WithPrincipal(ctx, api.Principal{UserID: user.ID, Role: string(user.Role)})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go-museion/internal/platform/httpjson"
 )
 
 func TestBookSearch(t *testing.T) {
@@ -21,7 +23,7 @@ func TestBookSearch(t *testing.T) {
 	a.do(t, "POST", "books", `{"title":"Another","format":"cbz","storage_key":"c"}`, 201, nil)
 	check := func(q string, total int64, ids ...int64) {
 		t.Helper()
-		var list listResponse[bookResponse]
+		var list httpjson.List[bookResponse]
 		a.do(t, "GET", "books?"+q, "", 200, &list)
 		var got []int64
 		for _, b := range list.Items {
@@ -65,7 +67,7 @@ func TestBackfill(t *testing.T) {
 	if err := a.svc.BackfillSearch(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	var got listResponse[bookResponse]
+	var got httpjson.List[bookResponse]
 	a.do(t, "GET", "books?q=hobbit", "", 200, &got)
 	if got.Total != 501 {
 		t.Fatal(got.Total)

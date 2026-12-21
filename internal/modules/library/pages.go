@@ -59,7 +59,7 @@ func (c *pageCache) put(key pageKey, pages []comic.Page) {
 }
 
 func (h *Handler) pages(w http.ResponseWriter, req *http.Request) {
-	id, ok := pathID(w, req)
+	id, ok := httpjson.PathID(w, req, "id")
 	if !ok {
 		return
 	}

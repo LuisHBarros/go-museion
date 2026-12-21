@@ -56,10 +56,17 @@ func signature(key []byte, uid, id int64, kind string, exp int64) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// RequireLibrary authenticates catalog reads and signs book links in the response.
+// linkRoutes are the routes whose answers have signed links to books.
+var linkRoutes = map[string]bool{
+	"GET /library/books":      true,
+	"GET /library/books/{id}": true,
+}
+
+// RequireLibrary is RequireAuth for reads that show books: on linkRoutes, it also
+// lets the response sign links to them.
 func (h *Handler) RequireLibrary(next http.Handler) http.Handler {
 	return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Pattern != "GET /library/books" && r.Pattern != "GET /library/books/{id}" {
+		if !linkRoutes[r.Pattern] {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -5,15 +5,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 
 	"go-museion/internal/platform/httpjson"
 )
 
-const (
-	defaultPageSize = 50
-	maxPageSize     = 200
-)
+const defaultPageSize = 50
 
 // Handler exposes the library service over HTTP.
 type Handler struct {
@@ -78,20 +74,9 @@ type resource[T, In, Out any] struct {
 	log     *slog.Logger
 }
 
-type listResponse[Out any] struct {
-	Items []Out `json:"items"`
-	Total int64 `json:"total"`
-}
-
 func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
-	limit, ok := queryInt(r, "limit", defaultPageSize)
-	if !ok || limit < 1 || limit > maxPageSize {
-		httpjson.Error(w, http.StatusBadRequest, "limit must be a number from 1 to "+strconv.Itoa(maxPageSize))
-		return
-	}
-	offset, ok := queryInt(r, "offset", 0)
-	if !ok || offset < 0 {
-		httpjson.Error(w, http.StatusBadRequest, "offset must be a number from 0")
+	limit, offset, ok := httpjson.Page(w, r, defaultPageSize)
+	if !ok {
 		return
 	}
 	var filter bookFilter
@@ -112,11 +97,11 @@ func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		out[i] = res.respond(r.Context(), item)
 	}
-	httpjson.Write(w, http.StatusOK, listResponse[Out]{Items: out, Total: total})
+	httpjson.Write(w, http.StatusOK, httpjson.List[Out]{Items: out, Total: total})
 }
 
 func (res resource[T, In, Out]) get(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := httpjson.PathID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -142,7 +127,7 @@ func (res resource[T, In, Out]) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (res resource[T, In, Out]) update(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := httpjson.PathID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -159,7 +144,7 @@ func (res resource[T, In, Out]) update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (res resource[T, In, Out]) delete(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := httpjson.PathID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -196,24 +181,4 @@ func (res resource[T, In, Out]) fail(w http.ResponseWriter, r *http.Request, err
 			"method", r.Method, "path", r.URL.Path, "err", err)
 		httpjson.Error(w, http.StatusInternalServerError, "internal error")
 	}
-}
-
-// pathID reads {id} from the path, answering 400 itself on failure.
-func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id < 1 {
-		httpjson.Error(w, http.StatusBadRequest, "invalid id")
-		return 0, false
-	}
-	return id, true
-}
-
-// queryInt reads a number from the query string, or def when it is absent.
-func queryInt(r *http.Request, key string, def int) (int, bool) {
-	s := r.URL.Query().Get(key)
-	if s == "" {
-		return def, true
-	}
-	n, err := strconv.Atoi(s)
-	return n, err == nil
 }

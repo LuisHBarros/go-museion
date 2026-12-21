@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go-museion/internal/platform/httpjson"
 )
 
 // The named kinds share their code, so one test covers the life of each.
@@ -102,7 +104,7 @@ func TestInvalidInput(t *testing.T) {
 		})
 	}
 	// In particular, a book whose links fail must not stay behind.
-	var list listResponse[bookResponse]
+	var list httpjson.List[bookResponse]
 	if a.do(t, "GET", "books", "", http.StatusOK, &list); list.Total != 0 {
 		t.Errorf("%d books stored by invalid requests", list.Total)
 	}
@@ -220,7 +222,7 @@ func TestList(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
-			var list listResponse[bookResponse]
+			var list httpjson.List[bookResponse]
 			a.do(t, "GET", "books"+tt.query, "", http.StatusOK, &list)
 			var titles []string
 			var authors []int64

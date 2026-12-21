@@ -47,3 +47,16 @@ func TestDialectRebindsQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestDialectUpsert(t *testing.T) {
+	const insert = "INSERT INTO t (a, b, c, d) VALUES (?, ?, ?, ?)"
+	for dialect, want := range map[Dialect]string{
+		SQLite:   insert + " ON CONFLICT (a, b) DO UPDATE SET c = excluded.c, d = excluded.d",
+		Postgres: insert + " ON CONFLICT (a, b) DO UPDATE SET c = excluded.c, d = excluded.d",
+		MySQL:    insert + " ON DUPLICATE KEY UPDATE c = VALUES(c), d = VALUES(d)",
+	} {
+		if got := dialect.Upsert("t", []string{"a", "b"}, []string{"c", "d"}); got != want {
+			t.Errorf("%s: %s\nwant %s", dialect, got, want)
+		}
+	}
+}

@@ -92,6 +92,32 @@ type StoredFiles struct {
 	CoverBackend   string
 }
 
+// MaxSummaries is how many ids Books.Summaries takes in one call.
+const MaxSummaries = 200
+
+// BookSummary is what a list of books shows of each one. It is sent to clients as
+// it is.
+type BookSummary struct {
+	ID      int64    `json:"id"`
+	Title   string   `json:"title"`
+	Slug    string   `json:"slug"`
+	Format  string   `json:"format"`  // epub | pdf | cbz | cbr
+	Authors []string `json:"authors"` // names, main author first; never nil
+	// CoverURL is a signed link to the cover. It is empty if the book has none, and
+	// outside the requests that sign links: see auth/api.ReaderSigner.
+	CoverURL string `json:"cover_url,omitempty"`
+}
+
+// Books is the part of the library that other modules read to show books.
+type Books interface {
+	// Summaries returns the books with these ids in the same order, with two
+	// queries. Unknown ids are skipped. More than MaxSummaries ids is an error.
+	Summaries(ctx context.Context, ids []int64) ([]BookSummary, error)
+	// BookFormat returns the format of the book, or ErrNotFound. It is one
+	// lookup by primary key.
+	BookFormat(ctx context.Context, bookID int64) (string, error)
+}
+
 // Catalog is the part of the library that creates books from files and keeps
 // track of where they are stored. A backend that is not valid, as told by
 // ValidBackend, gives an *InputError.
