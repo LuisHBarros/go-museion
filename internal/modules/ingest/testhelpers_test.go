@@ -24,6 +24,8 @@ import (
 // memCatalog is an api.Catalog in memory. importErr, if set, makes every import
 // fail after calling onImport. Like a real one, it fails if its context is done.
 type memCatalog struct {
+	api.Catalog // what is not implemented here panics
+
 	mu        sync.Mutex
 	books     []api.BookDraft // the id of a book is its index + 1
 	importErr error
@@ -65,7 +67,7 @@ func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (int64, er
 	return int64(len(c.books)), nil
 }
 
-func (c *memCatalog) SetCover(context.Context, int64, string) error { return nil }
+func (c *memCatalog) SetCover(context.Context, int64, string, string) error { return nil }
 
 func (c *memCatalog) count() int {
 	c.mu.Lock()

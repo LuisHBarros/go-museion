@@ -1,0 +1,148 @@
+package library
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"go-museion/internal/modules/library/api"
+)
+
+// checkBackend returns an *InputError if name is not a storage backend.
+func checkBackend(field, name string) error {
+	if !api.ValidBackend(name) {
+		return &InputError{Field: field, Reason: "must be local or s3"}
+	}
+	return nil
+}
+
+// otherBackend returns the backend that is not target. There are two; asking for
+// the other one, rather than for <> target, lets the database use the backend
+// indexes. A third backend would need an IN list in the queries that use it.
+func otherBackend(target string) string {
+	if target == api.BackendLocal {
+		return api.BackendS3
+	}
+	return api.BackendLocal
+}
+
+// SetCover records the storage key of the book's cover and the backend that holds
+// it. It returns ErrNotFound if there is no such book.
+func (s *Service) SetCover(ctx context.Context, bookID int64, coverKey, backend string) error {
+	if err := checkBackend("cover_backend", backend); err != nil {
+		return err
+	}
+	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, cover_backend = ?, updated_at = ? WHERE id = ?",
+		coverKey, backend, time.Now().UTC(), bookID)
+	return s.checkUpdated(ctx, "set cover", bookID, res, err)
+}
+
+// SetStorageBackend records the backend that holds the book's file. It returns
+// ErrNotFound if there is no such book. The book's updated_at stays.
+func (s *Service) SetStorageBackend(ctx context.Context, bookID int64, backend string) error {
+	if err := checkBackend("storage_backend", backend); err != nil {
+		return err
+	}
+	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET storage_backend = ? WHERE id = ?", backend, bookID)
+	return s.checkUpdated(ctx, "set storage backend", bookID, res, err)
+}
+
+// SetCoverBackend records the backend that holds the book's cover. It returns
+// ErrNotFound if there is no such book. The book's updated_at stays.
+func (s *Service) SetCoverBackend(ctx context.Context, bookID int64, backend string) error {
+	if err := checkBackend("cover_backend", backend); err != nil {
+		return err
+	}
+	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_backend = ? WHERE id = ?", backend, bookID)
+	return s.checkUpdated(ctx, "set cover backend", bookID, res, err)
+}
+
+// checkUpdated takes what an UPDATE of the book with this id returned, and returns
+// ErrNotFound if there is no such book.
+func (s *Service) checkUpdated(ctx context.Context, op string, bookID int64, res sql.Result, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	// MySQL counts the rows that changed, so the book may still be there.
+	err = s.dialect.QueryRow(ctx, s.conn, "SELECT id FROM books WHERE id = ?", bookID).Scan(&bookID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return nil
+}
+
+const storedFilesColumns = "SELECT id, storage_key, storage_backend, cover_key, cover_backend FROM books"
+
+// BookFiles returns where the file and cover of the book are, or ErrNotFound.
+func (s *Service) BookFiles(ctx context.Context, bookID int64) (api.StoredFiles, error) {
+	var f api.StoredFiles
+	err := s.dialect.QueryRow(ctx, s.conn, storedFilesColumns+" WHERE id = ?", bookID).
+		Scan(&f.BookID, &f.StorageKey, &f.StorageBackend, &f.CoverKey, &f.CoverBackend)
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.StoredFiles{}, ErrNotFound
+	}
+	if err != nil {
+		return api.StoredFiles{}, fmt.Errorf("query files of book: %w", err)
+	}
+	return f, nil
+}
+
+// notOnBackend is the condition that a book's file or cover is not on a backend.
+// Its two arguments are both the other backend.
+const notOnBackend = "(storage_backend = ? OR (cover_key <> '' AND cover_backend = ?))"
+
+// FilesToMove returns at most limit books, by id after afterID, whose file or
+// cover is not on the target backend.
+func (s *Service) FilesToMove(ctx context.Context, target string, afterID int64, limit int) ([]api.StoredFiles, error) {
+	if err := checkBackend("target", target); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		return nil, nil
+	}
+	other := otherBackend(target)
+	q := s.dialect.Rebind(storedFilesColumns + " WHERE id > ? AND " + notOnBackend + " ORDER BY id LIMIT ?")
+	rows, err := s.conn.QueryContext(ctx, q, afterID, other, other, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list files to move: %w", err)
+	}
+	defer rows.Close()
+	var files []api.StoredFiles
+	for rows.Next() {
+		var f api.StoredFiles
+		if err := rows.Scan(&f.BookID, &f.StorageKey, &f.StorageBackend, &f.CoverKey, &f.CoverBackend); err != nil {
+			return nil, fmt.Errorf("list files to move: %w", err)
+		}
+		files = append(files, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list files to move: %w", err)
+	}
+	return files, nil
+}
+
+// CountFilesToMove returns how many books have their file or cover on another
+// backend than target.
+func (s *Service) CountFilesToMove(ctx context.Context, target string) (int64, error) {
+	if err := checkBackend("target", target); err != nil {
+		return 0, err
+	}
+	other := otherBackend(target)
+	var n int64
+	if err := s.dialect.QueryRow(ctx, s.conn, "SELECT COUNT(*) FROM books WHERE "+notOnBackend, other, other).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count files to move: %w", err)
+	}
+	return n, nil
+}

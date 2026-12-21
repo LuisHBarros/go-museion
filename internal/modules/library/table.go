@@ -123,15 +123,17 @@ var booksTable = &table[Book]{
 	orderBy: "sort_title",
 	columns: []string{
 		"created_at", "sha256", "size_bytes", "original_name", "cover_key",
+		"storage_backend", "cover_backend",
 		"updated_at", "title", "sort_title", "slug", "isbn", "description", "language",
 		"format", "storage_key", "series_id", "series_index", "publisher_id", "published_at",
 	},
-	fixed: 5, // the file and cover are set by ImportBook and SetCover
+	fixed: 7, // the file, the cover and their backends: no client sets them
 	values: func(b *Book) []any {
 		return []any{
 			b.CreatedAt,
 			nullable{&b.SHA256},
 			b.SizeBytes, b.OriginalName, b.CoverKey,
+			b.StorageBackend, b.CoverBackend,
 			b.UpdatedAt, b.Title, b.SortTitle, b.Slug, b.ISBN, b.Description, b.Language,
 			b.Format, b.StorageKey, b.SeriesID, b.SeriesIndex, b.PublisherID, b.PublishedAt,
 		}
@@ -142,6 +144,7 @@ var booksTable = &table[Book]{
 			utc{&b.CreatedAt},
 			nullable{&b.SHA256},
 			&b.SizeBytes, &b.OriginalName, &b.CoverKey,
+			&b.StorageBackend, &b.CoverBackend,
 			utc{&b.UpdatedAt},
 			&b.Title, &b.SortTitle, &b.Slug, &b.ISBN, &b.Description, &b.Language,
 			&b.Format, &b.StorageKey, &b.SeriesID, &b.SeriesIndex, &b.PublisherID, &b.PublishedAt,

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/slug"
 )
 
@@ -41,7 +42,9 @@ func (f Format) Valid() bool {
 //
 // SHA256, SizeBytes and OriginalName describe the file the book was imported from:
 // its hash in lowercase hex, size and original file name. They are empty for other
-// books. CoverKey is the storage key of the cover, or empty.
+// books. CoverKey is the storage key of the cover, or empty. StorageBackend and
+// CoverBackend name the storage backend that holds the file and the cover, one of
+// the api.Backend constants.
 type Book struct {
 	ID           int64
 	Title        string
@@ -64,14 +67,17 @@ type Book struct {
 	CoverKey     string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+
+	StorageBackend string
+	CoverBackend   string
 }
 
 // ErrEmptyTitle is returned by NewBook when the title is empty or only spaces.
 var ErrEmptyTitle = errors.New("book: title is required")
 
 // NewBook returns a book with its title trimmed, SortTitle and Slug derived from
-// it, and both timestamps set to now in UTC. It returns ErrEmptyTitle for a blank
-// title; format and storageKey are not checked.
+// it, both timestamps set to now in UTC and both backends local. It returns
+// ErrEmptyTitle for a blank title; format and storageKey are not checked.
 func NewBook(title string, format Format, storageKey string) (*Book, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -86,6 +92,9 @@ func NewBook(title string, format Format, storageKey string) (*Book, error) {
 		StorageKey: storageKey,
 		CreatedAt:  now,
 		UpdatedAt:  now,
+
+		StorageBackend: api.BackendLocal,
+		CoverBackend:   api.BackendLocal,
 	}, nil
 }
 

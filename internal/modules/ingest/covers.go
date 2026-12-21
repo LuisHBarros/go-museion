@@ -165,7 +165,7 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 		err = q.putCover(ctx, largeKey, large)
 	}
 	if err == nil {
-		err = q.catalog.SetCover(ctx, job.bookID, largeKey)
+		err = q.catalog.SetCover(ctx, job.bookID, largeKey, api.BackendLocal)
 	}
 	if err != nil {
 		return errors.Join(err, q.store.Delete(ctx, smallKey), q.store.Delete(ctx, largeKey))

@@ -96,7 +96,7 @@ func (c *coverFakeCatalog) BookIDBySHA256(_ context.Context, sum string) (int64,
 	return id, !c.gone, err
 }
 
-func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, key string) error {
+func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, key, _ string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
