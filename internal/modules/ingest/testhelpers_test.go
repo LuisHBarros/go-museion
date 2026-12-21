@@ -15,9 +15,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go-museion/internal/modules/library/api"
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/storage"
 )
 
@@ -30,6 +33,7 @@ type memCatalog struct {
 	books     []api.BookDraft // the id of a book is its index + 1
 	importErr error
 	imports   int   // calls to ImportBook
+	lookups   int   // calls to BookIDBySHA256
 	lookupErr error // of the lookups after an import
 	onImport  func()
 }
@@ -40,6 +44,7 @@ func (c *memCatalog) BookIDBySHA256(ctx context.Context, sum string) (int64, boo
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.lookups++
 	if c.imports > 0 && c.lookupErr != nil {
 		return 0, false, c.lookupErr
 	}
@@ -68,6 +73,12 @@ func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (int64, er
 }
 
 func (c *memCatalog) SetCover(context.Context, int64, string, string) error { return nil }
+
+func (c *memCatalog) lookupCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lookups
+}
 
 func (c *memCatalog) count() int {
 	c.mu.Lock()
@@ -144,12 +155,38 @@ func (c *memCovers) Enqueue(ctx context.Context, bookID int64, sum string, image
 	return true
 }
 
+// fakeOptions are server options that a test can change at any time.
+type fakeOptions struct {
+	cur atomic.Pointer[settingsapi.ServerOptions]
+}
+
+func newFakeOptions(o settingsapi.ServerOptions) *fakeOptions {
+	f := &fakeOptions{}
+	f.cur.Store(&o)
+	return f
+}
+
+func (f *fakeOptions) Current() settingsapi.ServerOptions { return *f.cur.Load() }
+
+func (f *fakeOptions) setUploadMaxBytes(n int64) {
+	o := f.Current()
+	o.UploadMaxBytes = n
+	f.cur.Store(&o)
+}
+
+func (f *fakeOptions) setScanInterval(d time.Duration) {
+	o := f.Current()
+	o.ScanInterval = d
+	f.cur.Store(&o)
+}
+
 type fixture struct {
 	catalog *memCatalog
 	store   *memStore // the local backend, active at first
 	s3      *memStore // the S3 backend
 	stores  *storage.Registry
 	covers  *memCovers
+	options *fakeOptions // upload cap testMaxBytes, scans off
 	tmp     string
 	svc     *Service
 }
@@ -163,13 +200,14 @@ func newFixture(t *testing.T) *fixture {
 		store:   &memStore{files: map[string][]byte{}},
 		s3:      &memStore{files: map[string][]byte{}},
 		covers:  &memCovers{jobs: map[int64][]byte{}},
+		options: newFakeOptions(settingsapi.ServerOptions{UploadMaxBytes: testMaxBytes}),
 		tmp:     filepath.Join(t.TempDir(), "tmp"),
 	}
 	f.stores = storage.NewRegistry(f.store)
 	if err := f.stores.Set(storage.BackendS3, f.s3); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(f.stores, f.catalog, f.covers, Options{TempDir: f.tmp, MaxBytes: testMaxBytes}, slog.New(slog.DiscardHandler))
+	svc, err := NewService(f.stores, f.catalog, f.covers, f.options, Options{TempDir: f.tmp}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

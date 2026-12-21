@@ -20,6 +20,7 @@ import (
 
 	"go-museion/internal/modules/ingest/metadata"
 	"go-museion/internal/modules/library/api"
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/storage"
 )
 
@@ -156,6 +157,31 @@ func TestIngestAcceptsExactlyMaxBytes(t *testing.T) {
 	}
 }
 
+// The cap is read on each import, so a change applies without a restart.
+func TestIngestFollowsUploadCap(t *testing.T) {
+	f := newFixture(t)
+	pdf := func(n int, tag string) Source {
+		body := make([]byte, n)
+		copy(body, "%PDF-1.7 "+tag)
+		return source(tag+".pdf", body)
+	}
+	if _, err := f.svc.Ingest(t.Context(), pdf(testMaxBytes+1, "a"), nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("above the cap: err = %v, want ErrTooLarge", err)
+	}
+	f.options.setUploadMaxBytes(testMaxBytes + 1)
+	if _, err := f.svc.Ingest(t.Context(), pdf(testMaxBytes+1, "a"), nil); err != nil {
+		t.Fatalf("after raising the cap: %v", err)
+	}
+	f.options.setUploadMaxBytes(100)
+	if _, err := f.svc.Ingest(t.Context(), pdf(101, "b"), nil); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("after lowering the cap: err = %v, want ErrTooLarge", err)
+	}
+	if _, err := f.svc.Ingest(t.Context(), pdf(100, "c"), nil); err != nil {
+		t.Errorf("at the lowered cap: %v", err)
+	}
+	f.checkNoTemp(t)
+}
+
 func TestIngestStoreFailure(t *testing.T) {
 	f := newFixture(t)
 	f.store.putErr = errors.New("disk full")
@@ -271,7 +297,7 @@ func TestNewServiceRemovesOnlyItsStaleFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := NewService(storage.NewRegistry(&memStore{}), &memCatalog{}, &memCovers{}, Options{TempDir: dir, MaxBytes: 1}, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := NewService(storage.NewRegistry(&memStore{}), &memCatalog{}, &memCovers{}, newFakeOptions(settingsapi.ServerOptions{}), Options{TempDir: dir}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(dir)

@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
 
 	_ "modernc.org/sqlite"
@@ -39,7 +41,48 @@ func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
 	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
-	return NewService(conn, db.SQLite)
+	return NewService(conn, db.SQLite, newFakeOptions())
+}
+
+const (
+	testSessionTTL = 3 * time.Hour
+	testIP         = "192.0.2.1"
+)
+
+// fakeOptions is a settingsapi.Options whose values a test can change.
+type fakeOptions struct {
+	mu   sync.Mutex
+	opts settingsapi.ServerOptions
+}
+
+// newFakeOptions returns the defaults of the server options, with
+// registration open so tests can create several users.
+func newFakeOptions() *fakeOptions {
+	return &fakeOptions{opts: settingsapi.ServerOptions{
+		ServerName:       "Museion",
+		RegistrationOpen: true,
+		SessionTTL:       testSessionTTL,
+		LoginMaxAttempts: 5,
+		LoginLockout:     15 * time.Minute,
+	}}
+}
+
+func (f *fakeOptions) Current() settingsapi.ServerOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opts
+}
+
+// set changes the options in place.
+func (f *fakeOptions) set(change func(*settingsapi.ServerOptions)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(&f.opts)
+}
+
+// testOptions returns the fake options of a service from newTestService.
+func testOptions(svc *Service) *fakeOptions {
+	return svc.opts.(*fakeOptions)
 }
 
 func TestPurgeExpiredSessions(t *testing.T) {

@@ -127,11 +127,19 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	// The backends that hold book files and covers. Local is active until sudo
 	// picks another; files stay on the backend they were stored on.
 	stores := storage.NewRegistry(local)
+	// The options sudo can change at runtime. UPLOAD_MAX_MB and SCAN_INTERVAL apply
+	// until sudo saves values of their own; UPLOAD_MAX_MB is also their ceiling.
+	serverOptions, err := settings.NewServerOptions(ctx, conn, dialect, settings.EnvDefaults{
+		UploadMaxMB:  cfg.UploadMaxMB,
+		ScanInterval: cfg.ScanInterval,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not load the server options: %w", err)
+	}
 	libraryService := library.NewService(conn, dialect)
 	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
-	ingestService, err := ingest.NewService(stores, libraryService, covers, ingest.Options{
-		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
-		MaxBytes: cfg.UploadMaxMB << 20,
+	ingestService, err := ingest.NewService(stores, libraryService, covers, serverOptions, ingest.Options{
+		TempDir: filepath.Join(cfg.DataDir, "tmp"),
 	}, logger)
 	if err != nil {
 		return nil, nil, err
@@ -150,7 +158,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	})
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
-	authService := auth.NewService(conn, dialect)
+	authService := auth.NewService(conn, dialect, serverOptions)
 	authHandler := auth.NewHandler(authService, logger)
 	authHandler.Routes(mux)
 
@@ -161,6 +169,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
+	settings.NewServerHandler(serverOptions, authService, logger).Routes(mux, requireSudo)
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 
@@ -170,7 +179,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		var coverJobs, jobs sync.WaitGroup
 		coverJobs.Go(func() { covers.Run(coversCtx) })
 		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
-		jobs.Go(func() { scanner.Run(ctx, cfg.ScanInterval) })
+		jobs.Go(func() { scanner.Run(ctx) })         // reads the interval every minute
 		jobs.Go(func() { settingsService.Run(ctx) }) // cancels a running move
 
 		<-ctx.Done()

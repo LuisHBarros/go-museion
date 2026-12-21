@@ -26,12 +26,19 @@ type Scanner struct {
 	// shutdown does not cancel the context of a request.
 	stopped chan struct{}
 	stop    sync.Once
+	// The clock of Run; tests replace them.
+	now       func() time.Time
+	newTicker func(time.Duration) (ticks <-chan time.Time, stop func())
 }
 
 // NewScanner returns a Scanner that adds the books in paths, and in the folders
-// inside them, through svc.
+// inside them, through svc. Its scheduled scans follow the scan interval of the
+// server options of svc.
 func NewScanner(svc *Service, paths []string, log *slog.Logger) *Scanner {
-	return &Scanner{svc: svc, paths: paths, log: log, stopped: make(chan struct{})}
+	return &Scanner{
+		svc: svc, paths: paths, log: log, stopped: make(chan struct{}),
+		now: time.Now, newTicker: newTicker,
+	}
 }
 
 // Stop interrupts the scan that is running, waits for it to return and refuses
@@ -59,29 +66,51 @@ type ScanResult struct {
 	Failed  int `json:"failed"`
 }
 
-// Run scans once right away, then every interval, until ctx is cancelled. It
-// returns at once if interval is 0 or there is nothing to scan. Run it in its
-// own goroutine.
-func (s *Scanner) Run(ctx context.Context, interval time.Duration) {
-	if interval <= 0 || len(s.paths) == 0 {
+// scanCheckEvery is how often Run reads the scan interval. A changed interval
+// applies within this time.
+const scanCheckEvery = time.Minute
+
+// Run starts the scheduled scans and returns when ctx is cancelled. Every minute
+// it reads the scan interval of the server options, and scans when that much time
+// has passed since the start of the last scheduled scan; the first check is right
+// away. An interval of 0 turns the scans off until it changes. Run returns at
+// once if there is nothing to scan. Run it in its own goroutine.
+func (s *Scanner) Run(ctx context.Context) {
+	if len(s.paths) == 0 {
 		return
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	ticks, stop := s.newTicker(scanCheckEvery)
+	defer stop()
+	var last time.Time // of the last scheduled scan; zero before the first
+	now := s.now()
 	for {
-		res, err := s.Scan(ctx)
-		switch {
-		case err != nil && ctx.Err() == nil && !s.isStopped():
-			s.log.WarnContext(ctx, "scheduled scan failed", "err", err)
-		case err == nil:
-			s.log.InfoContext(ctx, "scanned the library folders", "added", res.Added, "skipped", res.Skipped, "failed", res.Failed)
+		interval := s.svc.server.Current().ScanInterval
+		if interval > 0 && (last.IsZero() || now.Sub(last) >= interval) {
+			last = now
+			s.scheduledScan(ctx)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticks:
+			now = s.now()
 		}
 	}
+}
+
+func (s *Scanner) scheduledScan(ctx context.Context) {
+	res, err := s.Scan(ctx)
+	switch {
+	case err != nil && ctx.Err() == nil && !s.isStopped():
+		s.log.WarnContext(ctx, "scheduled scan failed", "err", err)
+	case err == nil:
+		s.log.InfoContext(ctx, "scanned the library folders", "added", res.Added, "skipped", res.Skipped, "failed", res.Failed)
+	}
+}
+
+func newTicker(d time.Duration) (ticks <-chan time.Time, stop func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
 }
 
 // Scan looks at every book file once. A file that cannot be added does not stop
@@ -181,7 +210,7 @@ func (s *Scanner) addFile(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Size() > s.svc.opts.MaxBytes {
+	if info.Size() > s.svc.maxBytes() {
 		return ErrTooLarge
 	}
 	hash := sha256.New()

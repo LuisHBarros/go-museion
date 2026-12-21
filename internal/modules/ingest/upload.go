@@ -83,7 +83,7 @@ type requestError struct {
 func (e *requestError) Error() string { return e.msg }
 
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxFilesPerUpload*h.svc.opts.MaxBytes+maxOverheadBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, maxFilesPerUpload*h.svc.maxBytes()+maxOverheadBytes)
 	form, err := r.MultipartReader()
 	if err != nil {
 		httpjson.Error(w, http.StatusBadRequest, "body must be multipart/form-data")

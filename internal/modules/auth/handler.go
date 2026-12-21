@@ -3,7 +3,10 @@ package auth
 import (
 	"errors"
 	"log/slog"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,8 +27,10 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 
 // Routes registers the auth endpoints on mux:
 //
-//	POST /auth/register  {username, email, password} -> 201 user
-//	POST /auth/login     {username, password}        -> 200 {token, expires_at}
+//	POST /auth/register  {username, email, password} -> 201 user; 403 once a user
+//	                     exists, unless registration is open
+//	POST /auth/login     {username, password}        -> 200 {token, expires_at};
+//	                     429 with Retry-After during a lockout
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
 //	GET  /auth/me        Authorization: Bearer <token> -> 200 user
 func (h *Handler) Routes(mux *http.ServeMux) {
@@ -94,7 +99,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password)
+	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password, clientIP(r))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -114,6 +119,16 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// clientIP is the host part of r.RemoteAddr. X-Forwarded-For is ignored: it
+// can be forged, and there is no trusted proxy setting yet.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 // bearerToken reads "Authorization: Bearer <token>".
@@ -147,7 +162,14 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 // fail maps service errors to HTTP status codes. Anything unexpected is
 // logged and answered with a generic 500 so internals don't leak.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	var locked *LockedOutError
 	switch {
+	case errors.As(err, &locked):
+		secs := int(math.Ceil(locked.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(max(secs, 1)))
+		httpjson.Error(w, http.StatusTooManyRequests, "too many failed logins, try again later")
+	case errors.Is(err, ErrRegistrationClosed):
+		httpjson.Error(w, http.StatusForbidden, "registration is closed")
 	case errors.Is(err, ErrInvalidCredentials):
 		httpjson.Error(w, http.StatusUnauthorized, "invalid credentials")
 	case errors.Is(err, ErrUserExists):
