@@ -4,7 +4,10 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"strings"
 	"time"
 )
 
@@ -33,4 +36,37 @@ type Storage interface {
 	// Delete removes the object. Deleting a missing one is not an error.
 	Delete(ctx context.Context, key string) error
 	Exists(ctx context.Context, key string) (bool, error)
+}
+
+// checkCall returns an error if the key is not valid or ctx is already done.
+func checkCall(ctx context.Context, key string) error {
+	if !validKey(key) {
+		return fmt.Errorf("%w: %q", ErrInvalidKey, key)
+	}
+	return ctx.Err()
+}
+
+// validKey reports whether key is a slash-separated path in its simplest form.
+func validKey(key string) bool {
+	// fs.ValidPath refuses empty, absolute and unclean paths, but allows ".".
+	return fs.ValidPath(key) && key != "." && !strings.ContainsAny(key, "\\\x00")
+}
+
+// sizeError is the error of a Put whose content does not have the given size.
+func sizeError(size int64) error {
+	return fmt.Errorf("content does not have the expected size of %d bytes", size)
+}
+
+// contextReader reads from r until cancelled, the Err method of a context, returns
+// an error.
+type contextReader struct {
+	cancelled func() error
+	r         io.Reader
+}
+
+func (c *contextReader) Read(p []byte) (int, error) {
+	if err := c.cancelled(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
