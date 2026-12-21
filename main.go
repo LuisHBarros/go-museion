@@ -21,6 +21,7 @@ import (
 	"go-museion/internal/modules/collections"
 	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library"
+	"go-museion/internal/modules/reading"
 	"go-museion/internal/modules/settings"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
@@ -182,6 +183,8 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 
 	collectionsService := collections.NewService(conn, dialect, libraryService)
 	collections.NewHandler(collectionsService, logger).Routes(mux, authHandler.RequireLibrary)
+	readingService := reading.NewService(conn, dialect, libraryService)
+	reading.NewHandler(readingService, logger).Routes(mux, authHandler.RequireLibrary)
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 

@@ -52,6 +52,7 @@ internal/
     ingest/                 turns files into books: upload, folder scan, covers
       metadata/             EPUB, PDF, CBZ, CBR and ComicInfo parsers
     collections/            personal, ordered lists of books
+    reading/                where each user is in each book
     settings/               sudo settings: storage backend, moving files between backends
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
@@ -82,15 +83,19 @@ flowchart LR
     main --> ingest
     main --> settings
     main --> collections
+    main --> reading
     ingest -->|library/api.Catalog| library
     settings -->|library/api.Catalog| library
     collections -->|library/api.Books| library
     collections -->|auth/api| auth
+    reading -->|library/api.Books| library
+    reading -->|auth/api| auth
     ingest --> storage[(platform/storage)]
     settings --> storage
     auth --> db[(platform/db)]
     library --> db
     collections --> db
+    reading --> db
 ```
 
 ### Layers inside a module
@@ -173,6 +178,26 @@ change it: for anyone else, `sudo` included, it answers `404`.
 - Deleting a book removes it from every collection; deleting a user removes
   their collections.
 - Limits: 500 collections per user and 10,000 books per collection.
+
+### Reading progress
+
+Where each user is in each book, for "Continue reading" and for marking books
+finished. Progress is private to its user, and goes away with the user or the
+book.
+
+- `locator` is the exact place, at most 1,024 characters. Its form depends on the
+  format of the book:
+
+  | Format   | Locator                                  | Example                      |
+  |----------|------------------------------------------|------------------------------|
+  | epub     | `cfi:` and the EPUB CFI (not parsed)     | `cfi:epubcfi(/6/14!/4/2/1:10)` |
+  | pdf      | `page:` and the page, from 1             | `page:42`                    |
+  | cbz, cbr | `page:` and the page, from 0             | `page:17`                    |
+
+- `percent` goes from 0 to 1. From 0.99 the book is marked finished.
+- The last save wins, also between devices.
+- Each user can save twice a second; more answers `429`. Clients should save at
+  most every 5 seconds.
 
 ### Ingest
 
@@ -335,6 +360,20 @@ if the book has no cover.
 
 Errors: `400` invalid input, `404` no such collection or book, `409` name taken,
 `422` a limit is reached.
+
+### Reading progress
+
+| Method | Path                           | Auth | Body                           | Response             |
+|--------|--------------------------------|------|--------------------------------|----------------------|
+| PUT    | `/library/books/{id}/progress` | 🔑   | `{locator, percent, finished}` | `204`                |
+| GET    | `/library/books/{id}/progress` | 🔑   | —                              | `200` progress, or `404` if there is none |
+| DELETE | `/library/books/{id}/progress` | 🔑   | —                              | `204` (mark as unread) |
+| GET    | `/me/reading`                  | 🔑   | —                              | `200 {items, total}`, last read first (`?status=in_progress&limit=20&offset=0`) |
+
+Progress is `{book_id, locator, percent, finished, updated_at}`. In `/me/reading`
+each item also has `book`, its summary; `status` is `in_progress` or `finished`.
+
+Errors: `400` invalid percent or locator, `404` no such book, `429` too many saves.
 
 ### Ingest
 
