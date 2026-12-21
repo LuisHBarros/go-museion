@@ -16,9 +16,9 @@ type table[T any] struct {
 	// Repository.Update leaves as they are.
 	columns []string
 	fixed   int
-	values  func(*T) []any // one per column, in the same order
-	dests   func(*T) []any // where to scan id and then every column
-	id      func(*T) *int64
+	values  func(*T) []any  // one per column, in the same order
+	dests   func(*T) []any  // where to scan id and then every column
+	id      func(*T) *int64 // only needed with links
 	links   []link[T]
 }
 
@@ -73,7 +73,6 @@ var authorsTable = &table[Author]{
 	dests: func(a *Author) []any {
 		return []any{&a.ID, utc{&a.CreatedAt}, utc{&a.UpdatedAt}, &a.Name, &a.Slug, &a.Image, &a.Nationality}
 	},
-	id: func(a *Author) *int64 { return &a.ID },
 }
 
 var genresTable = &table[Genre]{
@@ -87,7 +86,6 @@ var genresTable = &table[Genre]{
 	dests: func(g *Genre) []any {
 		return []any{&g.ID, utc{&g.CreatedAt}, utc{&g.UpdatedAt}, &g.Name, &g.Slug, &g.Description}
 	},
-	id: func(g *Genre) *int64 { return &g.ID },
 }
 
 var publishersTable = &table[Publisher]{
@@ -101,7 +99,6 @@ var publishersTable = &table[Publisher]{
 	dests: func(p *Publisher) []any {
 		return []any{&p.ID, utc{&p.CreatedAt}, utc{&p.UpdatedAt}, &p.Name, &p.Slug, &p.Logo}
 	},
-	id: func(p *Publisher) *int64 { return &p.ID },
 }
 
 var seriesTable = &table[Series]{
@@ -115,7 +112,6 @@ var seriesTable = &table[Series]{
 	dests: func(s *Series) []any {
 		return []any{&s.ID, utc{&s.CreatedAt}, utc{&s.UpdatedAt}, &s.Name, &s.Slug}
 	},
-	id: func(s *Series) *int64 { return &s.ID },
 }
 
 var booksTable = &table[Book]{

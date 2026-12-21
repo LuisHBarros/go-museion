@@ -442,3 +442,10 @@ func TestTrustedProxy(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLockedOutErrorTellsHowLong(t *testing.T) {
+	err := &LockedOutError{RetryAfter: 90 * time.Second}
+	if !errors.Is(err, ErrTooManyAttempts) || !strings.Contains(err.Error(), "1m30s") {
+		t.Errorf("error = %q, want ErrTooManyAttempts with the wait", err)
+	}
+}
