@@ -46,7 +46,8 @@ func TestReaderS3(t *testing.T) {
 	var logs bytes.Buffer
 	h := NewHandler(a.svc, slog.New(slog.NewTextHandler(&logs, nil)))
 	mux := http.NewServeMux()
-	h.ReaderRoutes(mux, stores, func(_ string, next http.Handler) http.Handler { return next })
+	a.svc.stores = stores
+	h.ReaderRoutes(mux, func(_ string, next http.Handler) http.Handler { return next })
 	get := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", "/library/books/1/file", nil)
 		r.Header.Set("Range", "bytes=0-99")
@@ -72,5 +73,26 @@ func TestReaderS3(t *testing.T) {
 	w := get()
 	if w.Code != 206 || w.Header().Get("Content-Range") != "bytes 0-99/500" || !bytes.Equal(w.Body.Bytes(), data[:100]) || len(reader.ranges) != 1 || reader.ranges[0] != [2]int64{0, 100} {
 		t.Fatal(w.Code, w.Header(), reader.ranges)
+	}
+}
+
+func TestOpenFile(t *testing.T) {
+	a := newTestAPI(t)
+	b := a.imports(t, draft("ab"))
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(a.conn, a.svc.dialect, storage.NewRegistry(local))
+	if err = local.Put(t.Context(), b.StorageKey, bytes.NewBufferString("file"), 4); err != nil {
+		t.Fatal(err)
+	}
+	f, info, err := svc.OpenFile(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if info.Size != 4 || info.Book.ID != b.ID {
+		t.Fatal(info)
 	}
 }

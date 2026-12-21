@@ -5,12 +5,14 @@ import (
 	"database/sql"
 
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/storage"
 )
 
 // Service gives access to each kind of thing in the library, and implements
 // api.Catalog for the other modules. It holds no
 // per-request state, so one Service can be shared between goroutines.
 type Service struct {
+	stores     *storage.Registry
 	Authors    *Catalog[Author, AuthorInput]
 	Genres     *Catalog[Genre, GenreInput]
 	Publishers *Catalog[Publisher, PublisherInput]
@@ -23,8 +25,9 @@ type Service struct {
 
 // NewService returns a Service that uses conn. dialect must match the database
 // behind conn; db.Open returns the two together.
-func NewService(conn *sql.DB, dialect db.Dialect) *Service {
+func NewService(conn *sql.DB, dialect db.Dialect, stores *storage.Registry) *Service {
 	return &Service{
+		stores:     stores,
 		Authors:    newCatalog(conn, dialect, authorsTable, buildAuthor),
 		Genres:     newCatalog(conn, dialect, genresTable, buildGenre),
 		Publishers: newCatalog(conn, dialect, publishersTable, buildPublisher),

@@ -29,8 +29,12 @@ func (f *bookFilter) add(clause string, arg any) {
 	f.args = append(f.args, arg)
 }
 
-func parseFilter(q url.Values, d db.Dialect) (bookFilter, error) {
+func parseFilter(raw string, d db.Dialect) (bookFilter, error) {
 	var f bookFilter
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return f, &InputError{Field: "query", Reason: "invalid URL encoding"}
+	}
 	if err := f.ids(q); err != nil {
 		return f, err
 	}

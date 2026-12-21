@@ -130,3 +130,16 @@ func TestLoadRejectsBadIngestSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestTrustedProxies(t *testing.T) {
+	chdirWith(t, nil)
+	t.Setenv("TRUSTED_PROXIES", "127.0.0.1/32, ::1/128")
+	cfg, err := Load()
+	if err != nil || len(cfg.TrustedProxies) != 2 || cfg.TrustedProxies[1].String() != "::1/128" {
+		t.Fatal(cfg.TrustedProxies, err)
+	}
+	t.Setenv("TRUSTED_PROXIES", "invalid")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid proxy network accepted")
+	}
+}

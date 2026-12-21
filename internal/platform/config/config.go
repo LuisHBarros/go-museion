@@ -24,7 +24,7 @@ const (
 	minScanInterval    = time.Minute
 )
 
-// Config holds the settings as they were read: except for the ingest settings,
+// Config holds the settings as they were read: except for the ingest settings and trusted proxies,
 // nothing is validated and no defaults are applied, so an unset variable is an
 // empty field. Port is the HTTP port. The DB fields are described in db.Options;
 // for SQLite, DBName is the file path and the host, port, user and password are
@@ -51,7 +51,8 @@ type Config struct {
 	ScanInterval time.Duration
 }
 
-// Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS, DATA_DIR,
+// Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS,
+// TRUSTED_PROXIES, DATA_DIR,
 // UPLOAD_MAX_MB, LIBRARY_PATHS and SCAN_INTERVAL, after loading .env from the
 // working directory, or .env.example if there is no .env. Variables already set in
 // the environment win over the file. Having neither file is fine; an unreadable or

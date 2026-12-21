@@ -58,7 +58,7 @@ func (c *pageCache) put(key pageKey, pages []comic.Page) {
 	}
 }
 
-func (r *Reader) pages(w http.ResponseWriter, req *http.Request) {
+func (h *Handler) pages(w http.ResponseWriter, req *http.Request) {
 	id, ok := pathID(w, req)
 	if !ok {
 		return
@@ -66,24 +66,24 @@ func (r *Reader) pages(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), time.Minute)
 	defer cancel()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-	b, err := r.svc.Books.Get(ctx, id)
+	b, err := h.svc.readerBook(ctx, id)
 	if err != nil {
-		r.fail(w, req, err)
+		h.fail(w, req, err)
 		return
 	}
 	if b.Format != FormatCBZ && b.Format != FormatCBR {
 		httpjson.Error(w, 400, "not a comic")
 		return
 	}
-	f, info, err := r.open(ctx, b, b.StorageBackend, b.StorageKey)
+	f, info, err := h.svc.open(ctx, b, b.StorageBackend, b.StorageKey)
 	if err != nil {
-		r.fail(w, req, err)
+		h.fail(w, req, err)
 		return
 	}
 	defer f.Close()
 	src := comic.ReaderAt(f)
 	key := pageKey{id, b.SHA256}
-	pages := r.indexes.get(key)
+	pages := h.indexes.get(key)
 	if pages == nil {
 		pages, err = comic.Index(ctx, src, info.Size, string(b.Format))
 		if err != nil {
@@ -91,7 +91,7 @@ func (r *Reader) pages(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		if key.hash != "" {
-			r.indexes.put(key, pages)
+			h.indexes.put(key, pages)
 		}
 	}
 	if req.PathValue("n") == "" {

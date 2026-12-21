@@ -136,7 +136,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not load the server options: %w", err)
 	}
-	libraryService := library.NewService(conn, dialect)
+	libraryService := library.NewService(conn, dialect, stores)
 	if err := libraryService.BackfillSearch(ctx); err != nil {
 		return nil, nil, fmt.Errorf("backfill book search: %w", err)
 	}
@@ -174,7 +174,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	}
 	libraryHandler := library.NewHandler(libraryService, logger)
 	libraryHandler.Routes(mux, authHandler.RequireLibrary, requireSudo)
-	libraryHandler.ReaderRoutes(mux, stores, authHandler.RequireReader)
+	libraryHandler.ReaderRoutes(mux, authHandler.RequireReader)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 	settings.NewServerHandler(serverOptions, authService, logger).Routes(mux, requireSudo)

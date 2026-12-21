@@ -17,6 +17,8 @@ import (
 	"go-museion/internal/platform/db"
 )
 
+const readerLifetime = time.Hour
+
 // InitReaderKey ensures all instances use the same persistent key.
 func (s *Service) InitReaderKey(ctx context.Context) error {
 	_, err := s.readerKey(ctx)
@@ -67,7 +69,7 @@ func (h *Handler) RequireLibrary(next http.Handler) http.Handler {
 			return
 		}
 		user, _ := UserFromContext(r.Context())
-		exp := time.Now().Add(time.Hour).Unix()
+		exp := time.Now().Add(readerLifetime).Unix()
 		ctx := api.WithReaderSigner(r.Context(), func(id int64, kind string) string {
 			path := kind
 			if kind == "page" {
@@ -119,7 +121,7 @@ func (h *Handler) signedUser(r *http.Request, kind string) (*User, error) {
 	}
 	user, err := NewRepository(h.svc.conn, h.svc.dialect).GetUserByID(r.Context(), uid)
 	// SQLite can reuse a deleted user's row ID.
-	if err == nil && user.CreatedAt.Unix() > exp-3600 {
+	if err == nil && user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
 		return nil, ErrUserNotFound
 	}
 	return user, err

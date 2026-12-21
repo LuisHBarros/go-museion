@@ -49,7 +49,7 @@ func TestBookSearch(t *testing.T) {
 	a.do(t, "PUT", "books/1", `{"title":"New","format":"pdf","storage_key":"a"}`, 200, nil)
 	check("q=pratchett", 0)
 	check("q=new", 1, 1)
-	for _, q := range []string{"q=x", "q=" + strings.Repeat("x", 101), "format=mobi", "sort=series", "sort=other", "genre_id=0", "author_id=1&author_id=2", "publisher_id=abc"} {
+	for _, q := range []string{"q=100%", "q=x", "q=" + strings.Repeat("x", 101), "format=mobi", "sort=series", "sort=other", "genre_id=0", "author_id=1&author_id=2", "publisher_id=abc"} {
 		a.do(t, "GET", "books?"+q, "", 400, nil)
 	}
 }

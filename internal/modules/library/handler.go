@@ -17,8 +17,9 @@ const (
 
 // Handler exposes the library service over HTTP.
 type Handler struct {
-	svc *Service
-	log *slog.Logger
+	indexes pageCache
+	svc     *Service
+	log     *slog.Logger
 }
 
 // NewHandler returns a Handler for svc. Clients only see a generic message for
@@ -95,7 +96,7 @@ func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
 	}
 	var filter bookFilter
 	if res.catalog.table.name == "books" {
-		parsed, err := parseFilter(r.URL.Query(), res.catalog.dialect)
+		parsed, err := parseFilter(r.URL.RawQuery, res.catalog.dialect)
 		if err != nil {
 			res.fail(w, r, err)
 			return

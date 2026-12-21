@@ -84,3 +84,23 @@ func checkSignedCover(t *testing.T, s *testServer, cover, token string) {
 	}
 	s.do(t, jsonRequest(t, "GET", links.Cover, ""), "", 401, nil)
 }
+
+func TestFileHeaders(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	data := testPDF(t)
+	s.do(t, uploadRequest(t, "", testFile{"original.pdf", data}), token, 201, nil)
+	path := "/library/books/1/file"
+	req := jsonRequest(t, "HEAD", path, "")
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	s.handler.ServeHTTP(w, req)
+	h := w.Header()
+	if w.Code != 200 || w.Body.Len() != 0 || h.Get("Content-Type") != "application/pdf" || h.Get("Content-Disposition") != "inline" || h.Get("Content-Security-Policy") != "sandbox" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Length") != fmt.Sprint(len(data)) {
+		t.Fatal(w.Code, h)
+	}
+	w = s.read(t, path+"?download=1", token, nil)
+	if w.Header().Get("Content-Disposition") != `attachment; filename="original.pdf"` {
+		t.Fatal(w.Header())
+	}
+}

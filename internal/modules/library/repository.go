@@ -98,6 +98,17 @@ func (r *Repository[T]) Delete(ctx context.Context, id int64) error {
 
 // Get returns the row with this id, or ErrNotFound.
 func (r *Repository[T]) Get(ctx context.Context, id int64) (*T, error) {
+	item, err := r.getRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.loadLinks(ctx, []*T{item}); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (r *Repository[T]) getRow(ctx context.Context, id int64) (*T, error) {
 	item := new(T)
 	err := r.db.QueryRowContext(ctx, r.d.Rebind(r.selectFrom()+" WHERE id = ?"), id).Scan(r.t.dests(item)...)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -105,9 +116,6 @@ func (r *Repository[T]) Get(ctx context.Context, id int64) (*T, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("query %s by id: %w", r.t.name, err)
-	}
-	if err := r.loadLinks(ctx, []*T{item}); err != nil {
-		return nil, err
 	}
 	return item, nil
 }
