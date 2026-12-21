@@ -10,7 +10,6 @@ import (
 	"image/jpeg"
 	_ "image/png" // decodes PNG covers
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -22,9 +21,7 @@ import (
 )
 
 const (
-	coverSmallWidth = 300
-	coverLargeWidth = 600
-	coverQuality    = 80
+	coverQuality = 80
 
 	// Limits of the images to decode. Scaling needs 19 KB for every row, so the
 	// height is limited too.
@@ -147,8 +144,8 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 	if err != nil {
 		return err
 	}
-	large := scaleCover(source, coverLargeWidth)
-	small := scaleCover(large, coverSmallWidth)
+	large := scaleCover(source, api.CoverLargeWidth)
+	small := scaleCover(large, api.CoverSmallWidth)
 
 	// The book may have been deleted meanwhile. SQLite then gives its id to the
 	// next book, which must not get this cover.
@@ -165,7 +162,7 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 		return fmt.Errorf("look up cover: %w", err)
 	}
 	backend, store := q.stores.Active()
-	smallKey, largeKey := coverKey(job.bookID, coverSmallWidth), coverKey(job.bookID, coverLargeWidth)
+	smallKey, largeKey := api.CoverKey(job.bookID, api.CoverSmallWidth), api.CoverKey(job.bookID, api.CoverLargeWidth)
 	err = putCover(ctx, store, smallKey, small)
 	if err == nil {
 		err = putCover(ctx, store, largeKey, large)
@@ -207,11 +204,6 @@ func putCover(ctx context.Context, store storage.Storage, key string, img image.
 		return fmt.Errorf("encode cover: %w", err)
 	}
 	return store.Put(ctx, key, &buf, int64(buf.Len()))
-}
-
-// coverKey returns the storage key of the cover of a book in one width.
-func coverKey(bookID int64, width int) string {
-	return "covers/" + strconv.FormatInt(bookID, 10) + "/" + strconv.Itoa(width) + ".jpg"
 }
 
 // decodeCover decodes an image after checking its size, which a small file can

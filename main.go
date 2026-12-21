@@ -20,6 +20,7 @@ import (
 	"go-museion/internal/modules/auth"
 	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library"
+	"go-museion/internal/modules/settings"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
@@ -136,6 +137,12 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return nil, nil, err
 	}
 	scanner := ingest.NewScanner(ingestService, cfg.LibraryPaths, logger)
+	// Sudo picks the active backend and moves files between backends. The saved
+	// choice is applied now; an S3 that cannot be reached is logged, not fatal.
+	settingsService := settings.NewService(conn, dialect, stores, libraryService, logger)
+	if err := settingsService.Apply(ctx); err != nil {
+		return nil, nil, fmt.Errorf("could not load the storage settings: %w", err)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -153,6 +160,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	}
 	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
+	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 
@@ -163,6 +171,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		coverJobs.Go(func() { covers.Run(coversCtx) })
 		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
 		jobs.Go(func() { scanner.Run(ctx, cfg.ScanInterval) })
+		jobs.Go(func() { settingsService.Run(ctx) }) // cancels a running move
 
 		<-ctx.Done()
 		scanner.Stop()

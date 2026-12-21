@@ -1,0 +1,403 @@
+package settings
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/storage"
+)
+
+// The states of a move.
+const (
+	MoveIdle      = "idle"
+	MoveRunning   = "running"
+	MoveDone      = "done" // all books were tried; Failed says how many are left
+	MoveFailed    = "failed"
+	MoveCancelled = "cancelled"
+)
+
+// moveBatch is how many books are read from the library at once.
+const moveBatch = 100
+
+// coverWidths are the widths of the cover files the ingest module makes for a
+// book. The book records the largest one.
+var coverWidths = []int{api.CoverSmallWidth, api.CoverLargeWidth}
+
+// errBookGone means the book was deleted while its files were moved.
+var errBookGone = errors.New("the book was deleted")
+
+// MoveStatus is the progress of a move. Total is the number of books that had a
+// file or cover elsewhere than on Target when it started; Moved and Failed count
+// those done so far. A book deleted meanwhile counts in neither.
+type MoveStatus struct {
+	State      string     `json:"state"`
+	Target     string     `json:"target,omitempty"`
+	Total      int64      `json:"total"`
+	Moved      int64      `json:"moved"`
+	Failed     int64      `json:"failed"`
+	LastError  string     `json:"last_error,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// Mover moves the files and covers of every book to one backend, one move at a
+// time, in the background. A file is copied, checked, recorded on the target, and
+// only then deleted from where it was. A move that stops halfway, for whatever
+// reason, leaves each book on one backend or the other; starting it again goes on
+// where it stopped. It is safe for concurrent use.
+type Mover struct {
+	registry *storage.Registry
+	catalog  api.Catalog
+	log      *slog.Logger
+	batch    int
+
+	mu      sync.Mutex
+	status  MoveStatus
+	cancel  chan struct{} // closed to cancel the running move; nil once closed
+	done    chan struct{} // closed when the last move returns
+	stopped bool
+}
+
+// NewMover returns a Mover that moves files between the backends of registry, and
+// records where they are in catalog.
+func NewMover(registry *storage.Registry, catalog api.Catalog, log *slog.Logger) *Mover {
+	return &Mover{registry: registry, catalog: catalog, log: log, batch: moveBatch, status: MoveStatus{State: MoveIdle}}
+}
+
+// Status returns the progress of the running move, or of the last one.
+func (m *Mover) Status() MoveStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.status
+}
+
+// Running reports whether a move is running.
+func (m *Mover) Running() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.status.State == MoveRunning
+}
+
+// Start starts moving the files to target in the background and returns at once.
+// ctx is only used to count the books to move. It returns ErrMoveRunning if a move
+// is running, ErrMoverStopped after Stop, and an error wrapping
+// storage.ErrUnknownBackend if target is not configured.
+func (m *Mover) Start(ctx context.Context, target string) (MoveStatus, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.stopped:
+		return MoveStatus{}, ErrMoverStopped
+	case m.status.State == MoveRunning:
+		return MoveStatus{}, ErrMoveRunning
+	}
+	if _, err := m.registry.Get(target); err != nil {
+		return MoveStatus{}, err
+	}
+	total, err := m.catalog.CountFilesToMove(ctx, target)
+	if err != nil {
+		return MoveStatus{}, fmt.Errorf("count files to move: %w", err)
+	}
+	now := time.Now().UTC()
+	m.status = MoveStatus{State: MoveRunning, Target: target, Total: total, StartedAt: &now}
+	m.cancel, m.done = make(chan struct{}), make(chan struct{})
+	// Not cancelled when the request that started the move ends.
+	go m.run(context.WithoutCancel(ctx), target, m.cancel, m.done)
+	m.log.Info("moving files", "target", target, "books", total)
+	return m.status, nil
+}
+
+// Cancel stops the running move and returns its status once it has stopped, or
+// ErrNoMove.
+func (m *Mover) Cancel() (MoveStatus, error) {
+	m.mu.Lock()
+	if m.status.State != MoveRunning {
+		defer m.mu.Unlock()
+		return m.status, ErrNoMove
+	}
+	done := m.stopRunning()
+	m.mu.Unlock()
+	<-done
+	return m.Status(), nil
+}
+
+// Stop cancels the running move, waits for it to stop and refuses new ones. It can
+// be called more than once.
+func (m *Mover) Stop() {
+	m.mu.Lock()
+	m.stopped = true
+	done := m.stopRunning()
+	m.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+// Run waits for ctx to be cancelled, then calls Stop.
+func (m *Mover) Run(ctx context.Context) {
+	<-ctx.Done()
+	m.Stop()
+}
+
+// stopRunning cancels the running move, if any, and returns the channel closed
+// when the last move returns, or nil. m.mu must be held.
+func (m *Mover) stopRunning() chan struct{} {
+	if m.cancel != nil {
+		close(m.cancel)
+		m.cancel = nil
+	}
+	return m.done
+}
+
+func (m *Mover) run(parent context.Context, target string, cancel, done chan struct{}) {
+	defer close(done)
+	ctx, stop := context.WithCancel(parent)
+	defer stop()
+	go func() {
+		select {
+		case <-cancel:
+			stop()
+		case <-ctx.Done():
+		}
+	}()
+	err := m.moveAll(ctx, target)
+	m.finish(ctx, err)
+}
+
+// moveAll moves the books in batches, by id. A book that fails is left where it is
+// and counted; the move goes on with the next one.
+func (m *Mover) moveAll(ctx context.Context, target string) error {
+	var after int64
+	for {
+		books, err := m.catalog.FilesToMove(ctx, target, after, m.batch)
+		if err != nil {
+			return fmt.Errorf("list files to move: %w", err)
+		}
+		if len(books) == 0 {
+			return nil
+		}
+		for _, b := range books {
+			err := m.moveBook(ctx, target, b)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			m.record(ctx, b.BookID, err)
+		}
+		after = books[len(books)-1].BookID
+	}
+}
+
+func (m *Mover) record(ctx context.Context, bookID int64, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case err == nil:
+		m.status.Moved++
+	case errors.Is(err, errBookGone):
+	default:
+		m.status.Failed++
+		m.status.LastError = fmt.Sprintf("book %d: %v", bookID, err)
+		m.log.WarnContext(ctx, "could not move the files of a book", "book_id", bookID, "err", err)
+	}
+}
+
+func (m *Mover) finish(ctx context.Context, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	m.status.FinishedAt = &now
+	switch {
+	case ctx.Err() != nil:
+		m.status.State = MoveCancelled
+	case err != nil:
+		m.status.State = MoveFailed
+		m.status.LastError = err.Error()
+	default:
+		m.status.State = MoveDone
+	}
+	m.log.Info("stopped moving files", "state", m.status.State, "target", m.status.Target,
+		"moved", m.status.Moved, "failed", m.status.Failed, "err", err)
+}
+
+// moveBook moves the file and the covers of the book that are not on target.
+func (m *Mover) moveBook(ctx context.Context, target string, b api.StoredFiles) error {
+	var errs []error
+	if b.StorageBackend != target {
+		err := m.moveObjects(ctx, b.BookID, b.StorageBackend, target,
+			[]object{{key: b.StorageKey, required: true, verifyHash: true}},
+			func() error { return m.catalog.SetStorageBackend(ctx, b.BookID, target) },
+			func(f api.StoredFiles) bool { return f.StorageBackend == target && f.StorageKey == b.StorageKey })
+		if errors.Is(err, errBookGone) {
+			return err
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("file: %w", err))
+		}
+	}
+	if b.CoverKey != "" && b.CoverBackend != target {
+		err := m.moveObjects(ctx, b.BookID, b.CoverBackend, target, coverObjects(b),
+			func() error { return m.catalog.SetCoverBackend(ctx, b.BookID, target) },
+			func(f api.StoredFiles) bool { return f.CoverBackend == target && f.CoverKey == b.CoverKey })
+		if errors.Is(err, errBookGone) {
+			return err
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cover: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// object is a stored object to move. One that is not required, such as a smaller
+// cover, may be missing.
+type object struct {
+	key        string
+	required   bool
+	verifyHash bool
+}
+
+// coverObjects returns the cover files of the book: the one it records and, if
+// that is one the ingest module made, the other widths.
+func coverObjects(b api.StoredFiles) []object {
+	objects := []object{{key: b.CoverKey, required: true}}
+	if b.CoverKey != api.CoverKey(b.BookID, api.CoverLargeWidth) {
+		return objects
+	}
+	for _, w := range coverWidths {
+		if key := api.CoverKey(b.BookID, w); key != b.CoverKey {
+			objects = append(objects, object{key: key})
+		}
+	}
+	return objects
+}
+
+// moveObjects copies the objects from source to target, records them on target
+// with setBackend, and deletes them from source once onTarget confirms the book
+// still says they are on target: a cover written meanwhile may have changed it.
+func (m *Mover) moveObjects(ctx context.Context, bookID int64, source, target string, objects []object,
+	setBackend func() error, onTarget func(api.StoredFiles) bool,
+) error {
+	src, err := m.registry.Get(source)
+	if err != nil {
+		return err
+	}
+	dst, err := m.registry.Get(target)
+	if err != nil {
+		return err
+	}
+	var copied []string
+	for _, o := range objects {
+		found, err := copyObject(ctx, src, dst, o)
+		if err != nil {
+			return err
+		}
+		if found {
+			copied = append(copied, o.key)
+		}
+	}
+	if err := setBackend(); errors.Is(err, api.ErrNotFound) {
+		m.deleteAll(ctx, dst, target, copied)
+		return errBookGone
+	} else if err != nil {
+		return fmt.Errorf("record the move: %w", err)
+	}
+	f, err := m.catalog.BookFiles(ctx, bookID)
+	if errors.Is(err, api.ErrNotFound) {
+		return errBookGone
+	}
+	if err != nil {
+		return fmt.Errorf("read the book back: %w", err)
+	}
+	if !onTarget(f) {
+		return fmt.Errorf("changed while it was moved; the copies on %s and %s are both kept", source, target)
+	}
+	m.deleteAll(ctx, src, source, copied)
+	return nil
+}
+
+// deleteAll deletes the keys from s. The book no longer points to them, so a
+// failure only leaves a file behind, which is logged.
+func (m *Mover) deleteAll(ctx context.Context, s storage.Storage, backend string, keys []string) {
+	for _, key := range keys {
+		if err := s.Delete(ctx, key); err != nil {
+			m.log.WarnContext(ctx, "could not delete a moved file", "backend", backend, "key", key, "err", err)
+		}
+	}
+}
+
+// copyObject copies o from src to dst and checks the copy has the same size and,
+// if o.verifyHash, the same SHA-256. It reports whether o was found on src. If it
+// is not there but already on dst, it returns false and no error; if it is on
+// neither and required, an error.
+func copyObject(ctx context.Context, src, dst storage.Storage, o object) (bool, error) {
+	r, info, err := src.Open(ctx, o.key)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, checkMissing(ctx, dst, o)
+	}
+	if err != nil {
+		return false, fmt.Errorf("open %q: %w", o.key, err)
+	}
+	defer r.Close()
+	var sum hash.Hash
+	var body io.Reader = r
+	if o.verifyHash {
+		sum = sha256.New()
+		body = io.TeeReader(r, sum)
+	}
+	if err := dst.Put(ctx, o.key, body, info.Size); err != nil {
+		return false, fmt.Errorf("copy %q: %w", o.key, err)
+	}
+	if err := verifyCopy(ctx, dst, o.key, info.Size, sum); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// checkMissing returns an error if o, missing from the source, is required and is
+// not on dst either.
+func checkMissing(ctx context.Context, dst storage.Storage, o object) error {
+	if !o.required {
+		return nil
+	}
+	ok, err := dst.Exists(ctx, o.key)
+	if err != nil {
+		return fmt.Errorf("look for %q: %w", o.key, err)
+	}
+	if !ok {
+		return fmt.Errorf("%q is on neither backend", o.key)
+	}
+	return nil
+}
+
+// verifyCopy checks that the object at key in s has size bytes and, if sum is not
+// nil, the same SHA-256.
+func verifyCopy(ctx context.Context, s storage.Storage, key string, size int64, sum hash.Hash) error {
+	r, info, err := s.Open(ctx, key)
+	if err != nil {
+		return fmt.Errorf("verify %q: %w", key, err)
+	}
+	defer r.Close()
+	if info.Size != size {
+		return fmt.Errorf("verify %q: the copy has %d bytes, not %d", key, info.Size, size)
+	}
+	if sum == nil {
+		return nil
+	}
+	got := sha256.New()
+	if _, err := io.Copy(got, r); err != nil {
+		return fmt.Errorf("verify %q: %w", key, err)
+	}
+	if !bytes.Equal(got.Sum(nil), sum.Sum(nil)) {
+		return fmt.Errorf("verify %q: the copy has another SHA-256", key)
+	}
+	return nil
+}
