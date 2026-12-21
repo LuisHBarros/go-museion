@@ -39,6 +39,11 @@ func (d Dialect) Rebind(q string) string {
 	return b.String()
 }
 
+// Query runs a query that returns rows. The caller must close them.
+func (d Dialect) Query(ctx context.Context, conn Querier, q string, args ...any) (*sql.Rows, error) {
+	return conn.QueryContext(ctx, d.Rebind(q), args...)
+}
+
 // QueryRow runs a query with ? placeholders that returns at most one row.
 func (d Dialect) QueryRow(ctx context.Context, conn Querier, q string, args ...any) *sql.Row {
 	return conn.QueryRowContext(ctx, d.Rebind(q), args...)

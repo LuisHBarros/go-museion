@@ -116,8 +116,8 @@ func (s *Service) FilesToMove(ctx context.Context, target string, afterID int64,
 		return nil, nil
 	}
 	other := otherBackend(target)
-	q := s.dialect.Rebind(storedFilesColumns + " WHERE id > ? AND " + notOnBackend + " ORDER BY id LIMIT ?")
-	rows, err := s.conn.QueryContext(ctx, q, afterID, other, other, limit)
+	const filesToMoveSQL = storedFilesColumns + " WHERE id > ? AND " + notOnBackend + " ORDER BY id LIMIT ?"
+	rows, err := s.dialect.Query(ctx, s.conn, filesToMoveSQL, afterID, other, other, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list files to move: %w", err)
 	}

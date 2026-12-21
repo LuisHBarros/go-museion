@@ -104,7 +104,7 @@ func run() error {
 	case <-ctx.Done():
 		log.Println("Shutting down")
 		stop() // a second Ctrl-C now kills the process immediately
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(jobsCtx, 10*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			log.Printf("graceful shutdown failed: %v", err)

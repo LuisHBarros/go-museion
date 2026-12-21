@@ -140,7 +140,7 @@ func TestLimiterLocksAtMaxAttempts(t *testing.T) {
 		t.Errorf("after the oldest failure left the window: wait = %v, want 0", w)
 	}
 	l.fail(testMaxAttempts, testLockout, "k")
-	if w := l.check(testMaxAttempts, "k"); w == 0 {
+	if l.check(testMaxAttempts, "k") == 0 {
 		t.Error("one more failure within the window should lock again")
 	}
 }
@@ -401,7 +401,7 @@ func TestLimiterRelease(t *testing.T) {
 	if wait != 0 || at.IsZero() {
 		t.Fatalf("reserve = %v, %v; want a reservation", wait, at)
 	}
-	if w := l.check(testMaxAttempts, "k"); w == 0 {
+	if l.check(testMaxAttempts, "k") == 0 {
 		t.Fatal("the reservation did not count")
 	}
 	l.release(at, "k")

@@ -107,7 +107,13 @@ func openPDF(ctx context.Context, src *pdfSource) (*pdfDoc, error) {
 }
 
 func emptyPDF(src *pdfSource) *pdfDoc {
-	return &pdfDoc{src: src, fetch: func(int) types.Object { return nil }, close: func() {}}
+	return &pdfDoc{
+		src:   src,
+		fetch: func(int) types.Object { return nil },
+		close: func() {
+			// Empty and lazy documents hold no whole-file decoding slot to release.
+		},
+	}
 }
 
 func openPDFLazily(ctx context.Context, src *pdfSource, base int64) (*pdfDoc, error) {

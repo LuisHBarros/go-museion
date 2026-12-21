@@ -6,7 +6,7 @@
 -- storage_settings has exactly one row, id 1. The S3 credentials are never
 -- stored: they come from the environment. Booleans are 0 or 1.
 
-ALTER TABLE books ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'local'
+ALTER TABLE books ADD COLUMN storage_backend TEXT NOT NULL DEFAULT 'local' -- NOSONAR: standalone DDL requires literal backend defaults and checks.
     CONSTRAINT books_storage_backend_check CHECK (storage_backend IN ('local', 's3'));
 ALTER TABLE books ADD COLUMN cover_backend TEXT NOT NULL DEFAULT 'local'
     CONSTRAINT books_cover_backend_check CHECK (cover_backend IN ('local', 's3'));
