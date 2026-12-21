@@ -80,7 +80,7 @@ func (h *Handler) pages(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, req, err)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	src := comic.ReaderAt(f)
 	key := pageKey{id, b.SHA256}
 	pages := h.indexes.get(key)
@@ -115,7 +115,7 @@ func servePage(w http.ResponseWriter, req *http.Request, src io.ReaderAt, info F
 		httpjson.Error(w, 422, "invalid comic page")
 		return
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	data, err := comic.ReadPage(rc)
 	if err != nil {
 		httpjson.Error(w, 422, "invalid or oversized page")

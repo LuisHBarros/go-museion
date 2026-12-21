@@ -71,7 +71,7 @@ func Open(ctx context.Context, o Options) (*sql.DB, Dialect, error) {
 		return nil, "", fmt.Errorf("db: unknown DB_DRIVER %q (want sqlite, postgres or mysql)", o.Driver)
 	}
 
-	conn, err := sql.Open(driver, dsn)
+	conn, err := sql.Open(driver, dsn) //nolint:gocritic // returned open, or closed below if the ping fails
 	if err != nil {
 		return nil, "", fmt.Errorf("db: open %s: %w", dialect, err)
 	}

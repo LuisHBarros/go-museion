@@ -67,7 +67,7 @@ func TestCachedZipIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	data, err := ReadPage(rc)
 	if err != nil || !bytes.Equal(data, bytes.Repeat([]byte("2.jpg"), 800)) {
 		t.Fatal(len(data), err)

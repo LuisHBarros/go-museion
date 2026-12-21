@@ -121,7 +121,7 @@ func (s *Service) FilesToMove(ctx context.Context, target string, afterID int64,
 	if err != nil {
 		return nil, fmt.Errorf("list files to move: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var files []api.StoredFiles
 	for rows.Next() {
 		var f api.StoredFiles

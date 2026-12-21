@@ -61,7 +61,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("could not connect to database: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			log.Printf("could not close database: %v", err)
+		}
+	}()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
@@ -157,7 +161,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "OK")
+		_, _ = fmt.Fprintln(w, "OK")
 	})
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
@@ -211,6 +215,6 @@ func dbHealth(conn *sql.DB, logger *slog.Logger) http.HandlerFunc {
 			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprintln(w, "OK")
+		_, _ = fmt.Fprintln(w, "OK")
 	}
 }

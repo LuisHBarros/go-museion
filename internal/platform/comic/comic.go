@@ -117,7 +117,7 @@ func indexZip(ctx context.Context, r io.ReaderAt, size int64) ([]Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	pages := []Page{}
+	pages := make([]Page, 0) // never nil: callers take nil for not indexed
 	for pos, f := range z.File {
 		if !IsImage(f.Name) || f.FileInfo().IsDir() {
 			continue

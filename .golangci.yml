@@ -51,9 +51,8 @@ linters:
     gocognit:
       min-complexity: 15 # same limit as SonarCloud
   exclusions:
-    # Keep v1's defaults: don't flag unchecked Close() and fmt.Fprint* errors.
-    presets:
-      - std-error-handling
+    # No std-error-handling preset: it hides unchecked Close() errors, which GoLand
+    # and Qodana report. What errcheck itself skips is in uncheckedError, lint/rules.go.
     rules:
       - path: _test\.go
         linters: [containedctx, dupl, gosec]
