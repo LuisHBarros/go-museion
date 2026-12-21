@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -33,6 +34,7 @@ const testPassword = "Correct-Horse-9-Battery"
 
 // testServer is the whole application on an empty SQLite database.
 type testServer struct {
+	conn    *sql.DB
 	handler http.Handler
 	dataDir string
 	stop    func() // waits for the background jobs
@@ -67,7 +69,7 @@ func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{conn: conn, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
 }

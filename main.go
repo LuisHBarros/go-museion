@@ -166,7 +166,12 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	requireSudo := func(next http.Handler) http.Handler {
 		return authHandler.RequireRole(auth.RoleSudo, next)
 	}
-	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
+	if err := authService.InitReaderKey(ctx); err != nil {
+		return nil, nil, fmt.Errorf("initialize reader links: %w", err)
+	}
+	libraryHandler := library.NewHandler(libraryService, logger)
+	libraryHandler.Routes(mux, authHandler.RequireLibrary, requireSudo)
+	libraryHandler.ReaderRoutes(mux, stores, authHandler.RequireReader)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 	settings.NewServerHandler(serverOptions, authService, logger).Routes(mux, requireSudo)

@@ -82,7 +82,7 @@ func (r *Repository) UserExists(ctx context.Context, username, email string) (bo
 // The username is expected to be normalized (trimmed, lowercased) by the caller.
 func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
-	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE username = ?`)
+	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE username = ? AND disabled = FALSE`)
 	err := r.db.QueryRowContext(ctx, q, username).
 		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -97,7 +97,7 @@ func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*U
 // GetUserByID returns the user with this id, or ErrUserNotFound.
 func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 	var u User
-	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE id = ?`)
+	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE id = ? AND disabled = FALSE`)
 	err := r.db.QueryRowContext(ctx, q, id).
 		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

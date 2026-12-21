@@ -442,3 +442,17 @@ proxy CIDRs (for example `127.0.0.1/32,::1/128`). Only list proxies that set
 or append the connecting address to `X-Forwarded-For`. The server trusts this
 header only from those networks and uses the first untrusted IP from the right.
 An empty list (default) uses the connection address.
+
+### Reader
+
+Run `make migrate-up` before starting the upgraded server. Book list and detail
+responses include relative `file_url` and `cover_url` links valid for one hour.
+Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
+Anyone with a link can read that resource until expiry. Keep query strings out
+of access logs. Deleting the row in `server_secrets` rotates the signing key on
+next use. Disabling an account (`users.disabled`) also blocks its links.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET, HEAD | `/library/books/{id}/file` | Original file with byte ranges. Add `download=1` for an attachment. |
+| GET, HEAD | `/library/books/{id}/cover` | JPEG at `size=300` (default) or `size=600`, or 404 if absent. |

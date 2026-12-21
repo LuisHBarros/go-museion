@@ -1,6 +1,11 @@
 package library
 
-import "time"
+import (
+	"context"
+	"time"
+
+	authapi "go-museion/internal/modules/auth/api"
+)
 
 type authorResponse struct {
 	ID          int64     `json:"id"`
@@ -12,7 +17,7 @@ type authorResponse struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-func toAuthorResponse(a *Author) authorResponse { return authorResponse(*a) }
+func toAuthorResponse(_ context.Context, a *Author) authorResponse { return authorResponse(*a) }
 
 type genreResponse struct {
 	ID          int64     `json:"id"`
@@ -23,7 +28,7 @@ type genreResponse struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
-func toGenreResponse(g *Genre) genreResponse { return genreResponse(*g) }
+func toGenreResponse(_ context.Context, g *Genre) genreResponse { return genreResponse(*g) }
 
 type publisherResponse struct {
 	ID        int64     `json:"id"`
@@ -34,7 +39,9 @@ type publisherResponse struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func toPublisherResponse(p *Publisher) publisherResponse { return publisherResponse(*p) }
+func toPublisherResponse(_ context.Context, p *Publisher) publisherResponse {
+	return publisherResponse(*p)
+}
 
 type seriesResponse struct {
 	ID        int64     `json:"id"`
@@ -44,10 +51,13 @@ type seriesResponse struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func toSeriesResponse(s *Series) seriesResponse { return seriesResponse(*s) }
+func toSeriesResponse(_ context.Context, s *Series) seriesResponse { return seriesResponse(*s) }
 
 // bookResponse has null for a series, publisher or date the book does not have.
 type bookResponse struct {
+	FileURL     string `json:"file_url,omitempty"`
+	CoverURL    string `json:"cover_url,omitempty"`
+	PagesURL    string `json:"pages_url,omitempty"`
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`
 	SortTitle   string `json:"sort_title"`
@@ -69,13 +79,22 @@ type bookResponse struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-func toBookResponse(b *Book) bookResponse {
+func toBookResponse(ctx context.Context, b *Book) bookResponse {
 	var published *string
 	if b.PublishedAt != nil {
 		s := b.PublishedAt.Format(time.DateOnly)
 		published = &s
 	}
+	var file, cover, pages string
+	if sign := authapi.ReaderSigner(ctx); sign != nil {
+		file = sign(b.ID, "file")
+		cover = sign(b.ID, "cover")
+		if b.Format == FormatCBZ || b.Format == FormatCBR {
+			pages = sign(b.ID, "page")
+		}
+	}
 	return bookResponse{
+		FileURL: file, CoverURL: cover, PagesURL: pages,
 		ID:             b.ID,
 		Title:          b.Title,
 		SortTitle:      b.SortTitle,
