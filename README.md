@@ -110,7 +110,10 @@ migration folder; `cmd/migrate` picks the one that matches the driver.
 Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 
 - **Session cleanup** — deletes expired sessions every 30 minutes.
-- **Folder scan** — scans `LIBRARY_PATHS` every `SCAN_INTERVAL` (off when `0`).
+- **Session cleanup** also forgets failed logins older than the lockout window.
+- **Folder scan** — checks every minute and scans `LIBRARY_PATHS` once the scan
+  interval has passed since the last scan (off when `0`). The interval comes from
+  the [server options](#server-options), so a change applies within a minute.
 - **Cover queue** — makes cover images after a book is added (1 worker, to keep
   memory low). On shutdown it finishes the covers already queued.
 - **File move** — moves book files and covers to another storage backend when
@@ -124,8 +127,17 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - Usernames are lowercased and trimmed; no accents or special characters.
 - Passwords: 6–256 characters, with a letter, a digit and a symbol. Hashed with
   argon2id (tuned for small machines).
-- Login returns a random opaque token valid for **3 hours**. Only its SHA-256
-  is stored.
+- Login returns a random opaque token, valid for the session length in the
+  [server options](#server-options) (**3 hours** by default). Only its SHA-256
+  is stored. Changing the length affects new sessions only.
+- After `login_max_attempts` failed logins (default 5) within
+  `login_lockout_minutes` (default 15), login answers `429` with `Retry-After`,
+  even with the right password. Failures are counted per username and per
+  client IP (the connection address; `X-Forwarded-For` is ignored). A
+  successful login resets the username's count.
+- Registration is closed by default. The first account can always register;
+  after that, `POST /auth/register` answers `403` unless sudo sets
+  `registration_mode` to `open`.
 - Login spends the same hashing work on unknown usernames, so they can't be
   discovered by timing.
 - Changing the password ends every other session of the user.
@@ -205,6 +217,10 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 |--------|--------------|------|-------------------------------|
 | GET    | `/health`    | 🌐   | `200 OK`                      |
 | GET    | `/health/db` | 🌐   | `200 OK`, or `503` if DB down |
+| GET    | `/setup`     | 🌐   | `200 {needs_setup, server_name, registration_open}` |
+
+`needs_setup` is true until the first account exists; `registration_open` is
+always true then.
 
 ### Auth
 
@@ -279,6 +295,8 @@ first time). `409` if a scan is already running, `503` during shutdown.
 | POST   | `/settings/storage/migrate`  | 🛡️   | `{target}`                  | `202` move status            |
 | GET    | `/settings/storage/migrate`  | 🛡️   | —                           | `200` move status            |
 | DELETE | `/settings/storage/migrate`  | 🛡️   | —                           | `200` move status, once cancelled |
+| GET    | `/settings/server`           | 🛡️   | —                           | `200` server options         |
+| PUT    | `/settings/server`           | 🛡️   | all server options          | `200` server options         |
 
 `active_backend` and `target` are `local` or `s3`. `s3` is
 `{bucket, region, endpoint, prefix, path_style}`; all empty means S3 is not
@@ -311,6 +329,37 @@ curl localhost:8000/settings/storage/migrate -H "Authorization: Bearer $TOKEN"
 Back to the local disk: `PUT` with `"active_backend":"local"` (keep the same
 `s3` so the files there stay readable), then `POST` `{"target":"local"}`.
 
+#### Server options
+
+Options sudo can change at runtime, without a restart:
+
+| Field                   | Default  | Range                                 |
+|-------------------------|----------|---------------------------------------|
+| `server_name`           | `Museion`| 1–60 characters                       |
+| `registration_mode`     | `closed` | `open` or `closed`                    |
+| `upload_max_mb`         | `null`   | `null` (use `UPLOAD_MAX_MB`) or 1 to `UPLOAD_MAX_MB` |
+| `scan_interval_minutes` | `null`   | `null` (use `SCAN_INTERVAL`), `0` (off) or 15–10080 |
+| `session_ttl_hours`     | `3`      | 1–720                                 |
+| `login_max_attempts`    | `5`      | 3–50                                  |
+| `login_lockout_minutes` | `15`     | 1–1440                                |
+
+`PUT` replaces every field, so send the whole form; an omitted nullable field
+counts as `null`. `GET` and `PUT` also return `upload_max_mb_effective`,
+`scan_interval_minutes_effective`, `upload_max_mb_ceiling` and `updated_at`.
+Errors: `400` naming the invalid field. If `UPLOAD_MAX_MB` is later lowered
+below a saved `upload_max_mb`, the lower value applies.
+
+```sh
+curl -X PUT localhost:8000/settings/server -H "Authorization: Bearer $TOKEN" \
+  -d '{"server_name":"Home library","registration_mode":"open","upload_max_mb":null,
+       "scan_interval_minutes":360,"session_ttl_hours":24,
+       "login_max_attempts":5,"login_lockout_minutes":15}'
+```
+
+> **Upgrading:** the `0005_server_options` migration creates the options with
+> `registration_mode` set to `closed`, so a server that already has users stops
+> accepting sign-ups until sudo opens them.
+
 ## Configuration
 
 Read from the environment and `.env` (or `.env.example` when there is no
@@ -327,15 +376,20 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `DB_PASSWORD`   | —        | Database password (not for SQLite)                     |
 | `CORS_ORIGINS`  | empty    | Allowed browser origins, comma-separated; empty = off  |
 | `DATA_DIR`      | `./data` | Local backend, and temp files (always needed)          |
-| `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file                          |
+| `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file; default and ceiling of `upload_max_mb` |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
-| `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables, min `1m`  |
+| `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables; default of `scan_interval_minutes` |
 
 For S3, the server reads the standard AWS variables (also from `.env`):
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_PROFILE`, or
 an IAM role. The bucket, endpoint and prefix are not variables: `sudo` sets them
 through [`/settings/storage`](#settings). `DATA_DIR` is needed with S3 too:
 uploads are staged in `DATA_DIR/tmp`.
+
+Everything else that can change at runtime is in the
+[server options](#server-options). Database settings, `CORS_ORIGINS`, S3
+credentials, `DATA_DIR` and `LIBRARY_PATHS` stay in the environment only:
+they are needed before the database opens, are secret, or are host paths.
 
 ## Development
 
