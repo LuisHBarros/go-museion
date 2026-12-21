@@ -52,6 +52,7 @@ internal/
     ingest/                 turns files into books: upload, folder scan, covers
       metadata/             EPUB, PDF, CBZ, CBR and ComicInfo parsers
     collections/            personal, ordered lists of books
+    reading/                where each user is in each book
     settings/               sudo settings: storage backend, moving files between backends
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
@@ -82,15 +83,19 @@ flowchart LR
     main --> ingest
     main --> settings
     main --> collections
+    main --> reading
     ingest -->|library/api.Catalog| library
     settings -->|library/api.Catalog| library
     collections -->|library/api.Books| library
     collections -->|auth/api| auth
+    reading -->|library/api.Books| library
+    reading -->|auth/api| auth
     ingest --> storage[(platform/storage)]
     settings --> storage
     auth --> db[(platform/db)]
     library --> db
     collections --> db
+    reading --> db
 ```
 
 ### Layers inside a module
@@ -151,6 +156,15 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - Roles: `user` and `sudo`. The first registered user is `sudo` (guarded by a
   serializable transaction, so two concurrent first registrations can't both
   win).
+- `sudo` manages the accounts under [`/admin/users`](#user-management): adds
+  people while registration is closed, changes roles, resets passwords, and
+  disables or deletes users. These actions are logged, without passwords.
+- **There is always at least one active sudo.** There can be several, but
+  demoting, disabling or deleting the last one answers `409`. No sudo can disable
+  or delete their own account.
+- A disabled user can't log in and loses their sessions at once; enabling the
+  account undoes it. Deleting a user also deletes their collections and reading
+  progress.
 
 ### Library
 
@@ -173,6 +187,26 @@ change it: for anyone else, `sudo` included, it answers `404`.
 - Deleting a book removes it from every collection; deleting a user removes
   their collections.
 - Limits: 500 collections per user and 10,000 books per collection.
+
+### Reading progress
+
+Where each user is in each book, for "Continue reading" and for marking books
+finished. Progress is private to its user, and goes away with the user or the
+book.
+
+- `locator` is the exact place, at most 1,024 characters. Its form depends on the
+  format of the book:
+
+  | Format   | Locator                                  | Example                      |
+  |----------|------------------------------------------|------------------------------|
+  | epub     | `cfi:` and the EPUB CFI (not parsed)     | `cfi:epubcfi(/6/14!/4/2/1:10)` |
+  | pdf      | `page:` and the page, from 1             | `page:42`                    |
+  | cbz, cbr | `page:` and the page, from 0             | `page:17`                    |
+
+- `percent` goes from 0 to 1. From 0.99 the book is marked finished.
+- The last save wins, also between devices.
+- Each user can save twice a second; more answers `429`. Clients should save at
+  most every 5 seconds.
 
 ### Ingest
 
@@ -254,6 +288,23 @@ always true then.
 
 A user is `{id, username, email, role, created_at}`.
 
+### User management
+
+| Method | Path                         | Auth | Body                                | Response             |
+|--------|------------------------------|------|-------------------------------------|----------------------|
+| GET    | `/admin/users`               | 🛡️   | —                                   | `200 {items, total}` (`?q=&limit=50&offset=0`; `q` searches usernames and emails) |
+| POST   | `/admin/users`               | 🛡️   | `{username, email, password, role}` | `201` user           |
+| PUT    | `/admin/users/{id}/role`     | 🛡️   | `{role}`                            | `200` user           |
+| PUT    | `/admin/users/{id}/disabled` | 🛡️   | `{disabled}`                        | `200` user; disabling ends their sessions |
+| POST   | `/admin/users/{id}/password` | 🛡️   | `{password}`                        | `204`; ends their sessions |
+| DELETE | `/admin/users/{id}`          | 🛡️   | —                                   | `204`                |
+
+Here a user is `{id, username, email, role, created_at, last_login_at, disabled}`,
+and `role` is `user` or `sudo`.
+
+Errors: `400` invalid input, `404` no such user, `409` username or email taken, the
+last active sudo, or your own account.
+
 ### Library
 
 The same five routes exist for `authors`, `genres`, `publishers`, `series` and
@@ -286,7 +337,7 @@ responses include relative `file_url` and `cover_url` links valid for one hour.
 Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
 Anyone with a link can read that resource until expiry. Keep query strings out
 of access logs. Deleting the row in `server_secrets` rotates the signing key on
-next use. Disabling an account (`users.disabled`) also blocks its links.
+next use. Disabling an account also blocks its links.
 
 | Method | Path | Result |
 | --- | --- | --- |
@@ -335,6 +386,20 @@ if the book has no cover.
 
 Errors: `400` invalid input, `404` no such collection or book, `409` name taken,
 `422` a limit is reached.
+
+### Reading progress
+
+| Method | Path                           | Auth | Body                           | Response             |
+|--------|--------------------------------|------|--------------------------------|----------------------|
+| PUT    | `/library/books/{id}/progress` | 🔑   | `{locator, percent, finished}` | `204`                |
+| GET    | `/library/books/{id}/progress` | 🔑   | —                              | `200` progress, or `404` if there is none |
+| DELETE | `/library/books/{id}/progress` | 🔑   | —                              | `204` (mark as unread) |
+| GET    | `/me/reading`                  | 🔑   | —                              | `200 {items, total}`, last read first (`?status=in_progress&limit=20&offset=0`) |
+
+Progress is `{book_id, locator, percent, finished, updated_at}`. In `/me/reading`
+each item also has `book`, its summary; `status` is `in_progress` or `finished`.
+
+Errors: `400` invalid percent or locator, `404` no such book, `429` too many saves.
 
 ### Ingest
 

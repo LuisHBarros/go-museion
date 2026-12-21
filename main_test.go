@@ -446,3 +446,73 @@ func TestSetupAndServerOptions(t *testing.T) {
 	s.do(t, jsonRequest(t, "GET", "/settings/server", ""), user, 403, nil)
 	s.do(t, jsonRequest(t, "PUT", "/settings/server", body), user, 403, nil)
 }
+
+// Sudo adds a user while registration is closed; deleting that user also removes
+// their collections and progress, which belong to other modules.
+func TestUserLifeAcrossModules(t *testing.T) {
+	s := newTestServer(t)
+	sudo := s.login(t, "owner")
+	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), sudo, 201, nil)
+	s.stop() // finishes the cover
+	s.do(t, jsonRequest(t, "POST", "/admin/users",
+		`{"username":"reader","email":"reader@example.com","password":"`+testPassword+`","role":"user"}`), sudo, 201, nil)
+	var session struct {
+		Token string `json:"token"`
+	}
+	s.do(t, jsonRequest(t, "POST", "/auth/login", `{"username":"reader","password":"`+testPassword+`"}`), "", 200, &session)
+	reader := session.Token
+	s.do(t, jsonRequest(t, "GET", "/admin/users", ""), reader, 403, nil)
+
+	for _, path := range []string{"/collections", "/me/reading", "/library/books/1/progress"} {
+		s.do(t, jsonRequest(t, "GET", path, ""), "", 401, nil)
+	}
+	s.do(t, jsonRequest(t, "POST", "/collections", `{"name":"To read"}`), reader, 201, nil)
+	s.do(t, jsonRequest(t, "PUT", "/collections/1/books/1", ""), reader, 204, nil)
+	s.do(t, jsonRequest(t, "PUT", "/library/books/1/progress", `{"locator":"cfi:epubcfi(/6/2)","percent":0.2}`), reader, 204, nil)
+
+	type books struct {
+		Items []struct {
+			Title   string   `json:"title"`
+			Authors []string `json:"authors"`
+			Cover   string   `json:"cover_url"`
+		} `json:"items"`
+	}
+	var collection struct {
+		Books books `json:"books"`
+	}
+	s.do(t, jsonRequest(t, "GET", "/collections/1", ""), reader, 200, &collection)
+	if b := collection.Books.Items; len(b) != 1 || b[0].Title != "The Hobbit" || len(b[0].Authors) != 1 {
+		t.Fatalf("books of the collection = %+v", b)
+	}
+	s.do(t, jsonRequest(t, "GET", "/collections/1", ""), sudo, 404, nil)
+	var progress struct {
+		Items []struct {
+			Book struct {
+				Cover string `json:"cover_url"`
+			} `json:"book"`
+		} `json:"items"`
+	}
+	s.do(t, jsonRequest(t, "GET", "/me/reading", ""), reader, 200, &progress)
+	if len(progress.Items) != 1 {
+		t.Fatalf("reading = %+v", progress)
+	}
+	covers := []string{collection.Books.Items[0].Cover, progress.Items[0].Book.Cover}
+	for _, url := range covers { // signed, so without a token
+		s.do(t, jsonRequest(t, "GET", url, ""), "", 200, nil)
+	}
+	s.do(t, jsonRequest(t, "PUT", "/admin/users/2/disabled", `{"disabled":true}`), sudo, 200, nil)
+	for _, url := range covers {
+		s.do(t, jsonRequest(t, "GET", url, ""), "", 401, nil)
+	}
+	s.do(t, jsonRequest(t, "PUT", "/admin/users/2/disabled", `{"disabled":false}`), sudo, 200, nil)
+	s.do(t, jsonRequest(t, "GET", covers[0], ""), "", 200, nil)
+
+	s.do(t, jsonRequest(t, "DELETE", "/admin/users/2", ""), sudo, 204, nil)
+	s.do(t, jsonRequest(t, "GET", "/collections", ""), reader, 401, nil)
+	for _, table := range []string{"collections", "collection_books", "reading_progress"} {
+		var n int
+		if err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%d rows left in %s, %v", n, table, err)
+		}
+	}
+}
