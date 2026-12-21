@@ -107,6 +107,14 @@ func (s *testServer) login(t *testing.T, name string) string {
 	return got.Token
 }
 
+// openRegistration lets new accounts sign up; sudo is the sudo user's token.
+func (s *testServer) openRegistration(t *testing.T, sudo string) {
+	t.Helper()
+	s.do(t, jsonRequest(t, "PUT", "/settings/server", `{"server_name":"Museion","registration_mode":"open",
+		"upload_max_mb":null,"scan_interval_minutes":null,"session_ttl_hours":3,"login_max_attempts":5,
+		"login_lockout_minutes":15}`), sudo, 200, nil)
+}
+
 type testFile struct {
 	name string
 	body []byte
@@ -319,7 +327,7 @@ func TestUploadEndToEnd(t *testing.T) {
 
 func TestIngestNeedsSudo(t *testing.T) {
 	s := newTestServer(t)
-	s.login(t, "owner")
+	s.openRegistration(t, s.login(t, "owner"))
 	user := s.login(t, "reader")
 	for _, path := range []string{"/library/books/upload", "/library/scan"} {
 		s.do(t, jsonRequest(t, "POST", path, ""), "", 401, nil)
@@ -393,4 +401,42 @@ func TestUploadOutlivesServerTimeouts(t *testing.T) {
 	if res.StatusCode != http.StatusCreated {
 		t.Errorf("status = %d, want 201", res.StatusCode)
 	}
+}
+
+func TestSetupAndServerOptions(t *testing.T) {
+	s := newTestServer(t)
+	type setup struct {
+		NeedsSetup       bool   `json:"needs_setup"`
+		ServerName       string `json:"server_name"`
+		RegistrationOpen bool   `json:"registration_open"`
+	}
+	var got setup
+	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
+	if got != (setup{NeedsSetup: true, ServerName: "Museion", RegistrationOpen: true}) {
+		t.Errorf("fresh database: %+v", got)
+	}
+
+	owner := s.login(t, "owner")
+	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
+	if got.NeedsSetup || got.RegistrationOpen {
+		t.Errorf("after the first user: %+v", got)
+	}
+
+	reader := `{"username":"reader","email":"reader@example.com","password":"` + testPassword + `"}`
+	s.do(t, jsonRequest(t, "POST", "/auth/register", reader), "", 403, nil) // closed by default
+
+	body := `{"server_name":"Home","registration_mode":"open","upload_max_mb":1,"scan_interval_minutes":null,
+		"session_ttl_hours":3,"login_max_attempts":5,"login_lockout_minutes":15}`
+	s.do(t, jsonRequest(t, "PUT", "/settings/server", body), "", 401, nil)
+	s.do(t, jsonRequest(t, "PUT", "/settings/server", strings.Replace(body, `"upload_max_mb":1`, `"upload_max_mb":2`, 1)),
+		owner, 400, nil) // above UPLOAD_MAX_MB
+	s.do(t, jsonRequest(t, "PUT", "/settings/server", body), owner, 200, nil)
+	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
+	if got != (setup{NeedsSetup: false, ServerName: "Home", RegistrationOpen: true}) {
+		t.Errorf("after opening: %+v", got)
+	}
+
+	user := s.login(t, "reader")
+	s.do(t, jsonRequest(t, "GET", "/settings/server", ""), user, 403, nil)
+	s.do(t, jsonRequest(t, "PUT", "/settings/server", body), user, 403, nil)
 }

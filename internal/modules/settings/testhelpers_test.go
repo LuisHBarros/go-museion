@@ -32,7 +32,7 @@ func newTestDB(t *testing.T) (*sql.DB, db.Dialect) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	for _, f := range []string{"0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql"} {
+	for _, f := range []string{"0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql", "0005_server_options.up.sql"} {
 		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
 		if err != nil {
 			t.Fatal(err)

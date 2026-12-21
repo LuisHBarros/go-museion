@@ -13,7 +13,7 @@ func TestChangePasswordEndsOtherSessions(t *testing.T) {
 
 	login := func(username string) string {
 		t.Helper()
-		token, _, err := svc.Login(ctx, username, oldPassword)
+		token, _, err := svc.Login(ctx, username, oldPassword, testIP)
 		if err != nil {
 			t.Fatalf("login %s: %v", username, err)
 		}
@@ -53,10 +53,10 @@ func TestChangePasswordEndsOtherSessions(t *testing.T) {
 	if _, err := svc.Authenticate(ctx, bobby); err != nil {
 		t.Errorf("another user's session was ended: %v", err)
 	}
-	if _, _, err := svc.Login(ctx, "alice", oldPassword); !errors.Is(err, ErrInvalidCredentials) {
+	if _, _, err := svc.Login(ctx, "alice", oldPassword, testIP); !errors.Is(err, ErrInvalidCredentials) {
 		t.Errorf("login with old password: got %v, want ErrInvalidCredentials", err)
 	}
-	if _, _, err := svc.Login(ctx, "alice", newPassword); err != nil {
+	if _, _, err := svc.Login(ctx, "alice", newPassword, testIP); err != nil {
 		t.Errorf("login with new password: %v", err)
 	}
 }

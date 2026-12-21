@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
 )
 
@@ -22,13 +23,21 @@ import (
 type Service struct {
 	conn    *sql.DB
 	dialect db.Dialect
+	opts    settingsapi.Options
+	limiter *loginLimiter
 }
 
 // NewService returns a Service that uses conn. dialect must match the database
-// behind conn; db.Open returns the two together.
-func NewService(conn *sql.DB, dialect db.Dialect) *Service {
-	return &Service{conn: conn, dialect: dialect}
+// behind conn; db.Open returns the two together. opts gives the server options
+// in effect: whether registration is open, the session lifetime and the login
+// lockout. They are read on every call, so changes apply at once.
+func NewService(conn *sql.DB, dialect db.Dialect, opts settingsapi.Options) *Service {
+	return &Service{conn: conn, dialect: dialect, opts: opts, limiter: newLoginLimiter()}
 }
+
+// ErrRegistrationClosed is returned by Register when users exist and the
+// server options do not allow new accounts.
+var ErrRegistrationClosed = errors.New("auth: registration is closed")
 
 // ErrInvalidCredentials is returned by Login when the username or password is
 // wrong, without saying which, and by ChangePassword when the current password
@@ -46,11 +55,24 @@ var dummyHash = sync.OnceValue(func() string {
 })
 
 // Register validates the input, hashes the password and stores a new user. The
-// first user of an empty database gets RoleSudo, all later ones RoleUser. It
-// returns ErrUserExists when the username or email is taken, ErrWeakPassword or
+// first user of an empty database gets RoleSudo, all later ones RoleUser. Once
+// a user exists, it returns ErrRegistrationClosed unless the server options
+// allow registration. It returns ErrUserExists when the username or email is taken, ErrWeakPassword or
 // ErrPasswordTooLong for a rejected password, and the errors listed in user.go
 // for an invalid username or email.
 func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
+	// Refuse a closed registration before anything else, so it costs no
+	// hashing and does not reveal whether the username or email is taken.
+	// createUser checks again inside the transaction.
+	if !s.opts.Current().RegistrationOpen {
+		hasUsers, err := s.HasUsers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if hasUsers {
+			return nil, ErrRegistrationClosed
+		}
+	}
 	username, err := validateUsername(username)
 	if err != nil {
 		return nil, err
@@ -87,9 +109,25 @@ func (s *Service) Register(ctx context.Context, username, email, password string
 
 const maxRegisterAttempts = 3
 
+// HasUsers reports whether at least one account exists. Until one does, the
+// server needs setup and anyone may register.
+func (s *Service) HasUsers(ctx context.Context) (bool, error) {
+	return NewRepository(s.conn, s.dialect).HasUsers(ctx)
+}
+
 // createUser is Register's transaction body.
 func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email, hash string) (*User, error) {
 	repo := NewRepository(tx, s.dialect)
+	hasUsers, err := repo.HasUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The first account is always allowed, so a fresh install can be set up.
+	// Checked before UserExists, so a closed registration never says which
+	// usernames or emails are taken.
+	if hasUsers && !s.opts.Current().RegistrationOpen {
+		return nil, ErrRegistrationClosed
+	}
 	// Friendly early check. Concurrent registrations can still race past
 	// it; the UNIQUE constraints (mapped to ErrUserExists in CreateUser)
 	// are what actually guarantee uniqueness.
@@ -99,10 +137,6 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 	}
 	if exists {
 		return nil, ErrUserExists
-	}
-	hasUsers, err := repo.HasUsers(ctx)
-	if err != nil {
-		return nil, err
 	}
 	role := RoleUser
 	if !hasUsers {
@@ -118,12 +152,45 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 	return user, nil
 }
 
-// Login checks the credentials and opens a session. It returns the raw
-// session token, which the caller hands to the client once: only its hash
-// is stored, so it cannot be recovered later. The client sends it back to
-// authenticate and to Logout.
-func (s *Service) Login(ctx context.Context, username, password string) (token string, session *Session, err error) {
+// Login checks the credentials and opens a session that lasts the SessionTTL
+// of the server options. It returns the raw session token, which the caller
+// hands to the client once: only its hash is stored, so it cannot be recovered
+// later. The client sends it back to authenticate and to Logout.
+//
+// clientIP is the address the request came from. Once the username or the IP
+// has LoginMaxAttempts failed logins within LoginLockout, Login returns a
+// *LockedOutError (matching ErrTooManyAttempts) without checking the password,
+// until the oldest of those failures leaves the window. A successful login
+// clears the username's failures, not the IP's.
+func (s *Service) Login(ctx context.Context, username, password, clientIP string) (token string, session *Session, err error) {
 	username = normalize(username)
+	opts := s.opts.Current()
+	keys := []string{ipKey(clientIP)}
+	if username != "" {
+		keys = append(keys, usernameKey(username))
+	}
+	// The attempt is counted as a failure before the password is checked, so
+	// parallel requests cannot all get past the lockout; it is given back
+	// unless the credentials turn out to be wrong.
+	wait, at := s.limiter.reserve(opts.LoginMaxAttempts, opts.LoginLockout, keys...)
+	if wait > 0 {
+		return "", nil, &LockedOutError{RetryAfter: wait}
+	}
+	token, session, err = s.login(ctx, username, password, opts.SessionTTL)
+	switch {
+	case errors.Is(err, ErrInvalidCredentials):
+		// keep the counted failure
+	case err == nil:
+		s.limiter.release(at, keys...)
+		s.limiter.reset(usernameKey(username))
+	default:
+		s.limiter.release(at, keys...) // not the client's fault
+	}
+	return token, session, err
+}
+
+// login is Login without the lockout.
+func (s *Service) login(ctx context.Context, username, password string, ttl time.Duration) (token string, session *Session, err error) {
 	if username == "" || password == "" {
 		return "", nil, ErrInvalidCredentials
 	}
@@ -147,7 +214,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (token s
 	}
 
 	token = rand.Text() // 130-bit random, opaque; only its hash is stored
-	session, err = NewSession(user.ID, hashToken(token))
+	session, err = NewSession(user.ID, hashToken(token), ttl)
 	if err != nil {
 		return "", nil, fmt.Errorf("new session: %w", err)
 	}

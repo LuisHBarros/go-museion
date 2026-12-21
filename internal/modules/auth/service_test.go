@@ -188,7 +188,7 @@ func TestLogin(t *testing.T) {
 	svc := newTestService(t)
 	alice := registerTestUser(t, svc, "alice")
 
-	token, session, err := svc.Login(ctx, " ALICE ", testPassword)
+	token, session, err := svc.Login(ctx, " ALICE ", testPassword, testIP)
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestLogin(t *testing.T) {
 	checkSessionExists(t, repo, hashToken(token), true)
 	checkSessionExists(t, repo, token, false)
 
-	second, _, err := svc.Login(ctx, "alice", testPassword)
+	second, _, err := svc.Login(ctx, "alice", testPassword, testIP)
 	if err != nil {
 		t.Fatalf("second Login: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestLoginInvalidCredentials(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			token, session, err := svc.Login(context.Background(), tt.username, tt.password)
+			token, session, err := svc.Login(context.Background(), tt.username, tt.password, testIP)
 			if token != "" || session != nil || !errors.Is(err, ErrInvalidCredentials) {
 				t.Errorf("Login = %q, %v, %v; want ErrInvalidCredentials only", token, session, err)
 			}
@@ -251,7 +251,7 @@ func TestLoginInternalErrors(t *testing.T) {
 			if _, err := svc.conn.ExecContext(t.Context(), tt.breakSQL); err != nil {
 				t.Fatal(err)
 			}
-			token, session, err := svc.Login(context.Background(), "alice", testPassword)
+			token, session, err := svc.Login(context.Background(), "alice", testPassword, testIP)
 			if err == nil || errors.Is(err, ErrInvalidCredentials) {
 				t.Errorf("error = %v, want one other than ErrInvalidCredentials", err)
 			}
@@ -327,9 +327,9 @@ func TestAuthenticateExpiry(t *testing.T) {
 		svc := newTestService(t)
 		repo := NewRepository(svc.conn, svc.dialect)
 		alice := createTestUser(t, repo, "alice", RoleUser)
-		createTestSession(t, repo, alice.ID, hashToken("token"), time.Now().UTC().Add(tokenLifetime))
+		createTestSession(t, repo, alice.ID, hashToken("token"), time.Now().UTC().Add(testSessionTTL))
 
-		time.Sleep(tokenLifetime - time.Nanosecond)
+		time.Sleep(testSessionTTL - time.Nanosecond)
 		if _, err := svc.Authenticate(ctx, "token"); err != nil {
 			t.Fatalf("just before expiry: %v", err)
 		}

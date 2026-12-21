@@ -121,6 +121,24 @@ func TestUpload(t *testing.T) {
 	}
 }
 
+// The cap is read on each request, so a change applies without a restart.
+func TestUploadFollowsUploadCap(t *testing.T) {
+	f := newFixture(t)
+	body := append([]byte("%PDF-"), make([]byte, testMaxBytes)...) // above the cap
+	if status, _ := f.upload(t, formPart{"file", "a.pdf", body}); status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("above the cap: status %d, want 413", status)
+	}
+	f.options.setUploadMaxBytes(int64(len(body)))
+	if status, got := f.upload(t, formPart{"file", "a.pdf", body}); status != http.StatusCreated {
+		t.Fatalf("after raising the cap: %d %+v", status, got)
+	}
+	f.options.setUploadMaxBytes(100)
+	small := append([]byte("%PDF-1"), make([]byte, 100)...)
+	if status, _ := f.upload(t, formPart{"file", "b.pdf", small}); status != http.StatusRequestEntityTooLarge {
+		t.Errorf("after lowering the cap: status %d, want 413", status)
+	}
+}
+
 func TestUploadGenres(t *testing.T) {
 	f := newFixture(t)
 	status, _ := f.upload(t, formPart{"genre_ids", "", []byte(" 3, 1,")}, formPart{"file", "a.cbz", comic(t, "")})

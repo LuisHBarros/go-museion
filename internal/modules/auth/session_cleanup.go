@@ -16,7 +16,8 @@ func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
 }
 
 // RunSessionCleanup purges expired sessions once right away, then every
-// interval, until ctx is cancelled. Run it in its own goroutine:
+// interval, until ctx is cancelled. Each run also forgets failed logins that
+// are older than the lockout window. Run it in its own goroutine:
 //
 //	go svc.RunSessionCleanup(ctx, auth.SessionCleanupInterval, log)
 //
@@ -25,6 +26,7 @@ func (s *Service) RunSessionCleanup(ctx context.Context, interval time.Duration,
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		s.limiter.prune(s.opts.Current().LoginLockout)
 		n, err := s.PurgeExpiredSessions(ctx)
 		switch {
 		case err != nil && ctx.Err() == nil:

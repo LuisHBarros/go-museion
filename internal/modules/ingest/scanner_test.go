@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -115,42 +116,125 @@ func TestScanHTTP(t *testing.T) {
 	}
 }
 
-func TestScannerRun(t *testing.T) {
-	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+// fakeClock drives Scanner.Run: tick wakes it up as the minute ticker would.
+type fakeClock struct {
+	mu    sync.Mutex
+	t     time.Time
+	ticks chan time.Time
+}
 
-	t.Run("off", func(t *testing.T) {
-		f := newFixture(t)
-		f.scanner(root).Run(t.Context(), 0) // returns at once
-		f.scanner().Run(t.Context(), time.Hour)
-		if f.catalog.count() != 0 {
-			t.Error("a disabled scanner scanned")
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+// tick moves the clock forward by d and wakes Run up. It returns once Run has
+// handled the tick, including the scan it may start.
+func (c *fakeClock) tick(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+	c.ticks <- c.t
+	// Run reads the next tick only after the scan of this one. The time has not
+	// moved, so this tick cannot start a scan of its own.
+	c.ticks <- c.t
+}
+
+// runScanner starts Run with a fake clock. It stops Run at the end of the test.
+func (f *fixture) runScanner(t *testing.T, paths ...string) *fakeClock {
+	t.Helper()
+	c := &fakeClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ticks: make(chan time.Time)}
+	s := f.scanner(paths...)
+	s.now = c.now
+	s.newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		if d != time.Minute {
+			t.Errorf("ticker every %v, want a minute", d)
 		}
-	})
-	t.Run("scans right away and again", func(t *testing.T) {
-		f := newFixture(t)
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { defer close(done); f.scanner(root).Run(ctx, 10*time.Millisecond) }()
-		waitFor(t, func() bool { return f.catalog.count() == 1 })
-		if err := os.WriteFile(filepath.Join(root, "2.cbz"), comic(t, "<Title>New</Title>"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, func() bool { return f.catalog.count() == 2 })
+		return c.ticks, func() {}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); s.Run(ctx) }()
+	t.Cleanup(func() {
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			t.Fatal("Run did not return")
+			t.Error("Run did not return")
 		}
 	})
+	c.ticks <- c.t // Run has made its first check
+	return c
 }
 
-func waitFor(t *testing.T, ok func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out")
-		}
+func TestScannerRunWithNothingToScan(t *testing.T) {
+	f := newFixture(t)
+	f.options.setScanInterval(time.Minute)
+	f.scanner().Run(t.Context()) // returns at once
+}
+
+func TestScannerRunOff(t *testing.T) {
+	f := newFixture(t)
+	c := f.runScanner(t, writeTree(t, map[string][]byte{"1.cbz": comic(t, "")}))
+	for range 5 {
+		c.tick(24 * time.Hour)
+	}
+	if n := f.catalog.lookupCount(); n != 0 {
+		t.Errorf("%d scans, want none", n)
+	}
+}
+
+func TestScannerRunEveryInterval(t *testing.T) {
+	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+	f := newFixture(t)
+	f.options.setScanInterval(15 * time.Minute)
+	c := f.runScanner(t, root)
+	if n := f.catalog.count(); n != 1 {
+		t.Fatalf("%d books after the first check, want 1", n)
+	}
+	first := f.catalog.lookupCount()
+	for range 14 {
+		c.tick(time.Minute)
+	}
+	if n := f.catalog.lookupCount() - first; n != 0 {
+		t.Fatalf("%d scans before the interval passed, want 0", n)
+	}
+	c.tick(time.Minute)
+	if n := f.catalog.lookupCount() - first; n != 1 {
+		t.Fatalf("%d scans once the interval passed, want 1", n)
+	}
+}
+
+// The interval is read every minute, so a change applies without a restart.
+func TestScannerRunFollowsChangedInterval(t *testing.T) {
+	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+	f := newFixture(t)
+	f.options.setScanInterval(time.Hour)
+	c := f.runScanner(t, root) // the first scan, at minute 0, adds the book
+	// Each later scan looks the book up once and skips it.
+	first := f.catalog.lookupCount()
+	rescans := func() int { return f.catalog.lookupCount() - first }
+	c.tick(10 * time.Minute)
+	if n := rescans(); n != 0 {
+		t.Fatalf("%d scans before the hour, want 0", n)
+	}
+	f.options.setScanInterval(15 * time.Minute)
+	c.tick(5 * time.Minute) // minute 15
+	if n := rescans(); n != 1 {
+		t.Fatalf("%d scans after shortening the interval, want 1", n)
+	}
+	f.options.setScanInterval(0)
+	for range 4 {
+		c.tick(time.Hour)
+	}
+	if n := rescans(); n != 1 {
+		t.Fatalf("%d scans after turning scans off, want 1", n)
+	}
+	f.options.setScanInterval(30 * time.Minute)
+	c.tick(time.Minute) // long past the last scan
+	if n := rescans(); n != 2 {
+		t.Errorf("%d scans after turning scans back on, want 2", n)
 	}
 }
 

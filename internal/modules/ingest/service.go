@@ -16,6 +16,7 @@ import (
 
 	"go-museion/internal/modules/ingest/metadata"
 	"go-museion/internal/modules/library/api"
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/storage"
 )
 
@@ -40,11 +41,9 @@ type Stores interface {
 }
 
 // Options configure a Service. TempDir holds each file while it is checked; no
-// other Service may use it at the same time. MaxBytes is the maximum size of a
-// file.
+// other Service may use it at the same time.
 type Options struct {
-	TempDir  string
-	MaxBytes int64
+	TempDir string
 }
 
 // Service runs the ingest pipeline. It can be shared between goroutines.
@@ -53,6 +52,7 @@ type Service struct {
 	catalog api.Catalog
 	covers  Covers
 	opts    Options
+	server  settingsapi.Options // the upload cap and the scan interval
 	log     *slog.Logger
 	parsers map[string]metadata.Parser // by format
 	// locks are held while a file is looked up, stored and imported, picked by
@@ -62,9 +62,10 @@ type Service struct {
 }
 
 // NewService returns a Service, which stores each file on the backend active when
-// it is imported. It creates opts.TempDir if needed, and removes
-// the files a crash may have left there.
-func NewService(stores Stores, catalog api.Catalog, covers Covers, opts Options, log *slog.Logger) (*Service, error) {
+// it is imported. It reads the maximum size of a file from server on each import,
+// so a change applies to the next one. It creates opts.TempDir if needed, and
+// removes the files a crash may have left there.
+func NewService(stores Stores, catalog api.Catalog, covers Covers, server settingsapi.Options, opts Options, log *slog.Logger) (*Service, error) {
 	if err := os.MkdirAll(opts.TempDir, 0o750); err != nil {
 		return nil, fmt.Errorf("ingest: create temp dir: %w", err)
 	}
@@ -78,7 +79,7 @@ func NewService(stores Stores, catalog api.Catalog, covers Covers, opts Options,
 		}
 	}
 	return &Service{
-		stores: stores, catalog: catalog, covers: covers, opts: opts, log: log,
+		stores: stores, catalog: catalog, covers: covers, opts: opts, server: server, log: log,
 		parsers: map[string]metadata.Parser{
 			"epub": metadata.EPUB{},
 			"pdf":  metadata.PDF{},
@@ -101,7 +102,8 @@ type Source struct {
 // file already, or an *api.InputError for an unknown genre. Metadata that cannot
 // be read is not an error: the book is then named after the file.
 func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (bookID int64, err error) {
-	if src.Size > s.opts.MaxBytes {
+	maxBytes := s.maxBytes() // once, so the whole file is held to the same cap
+	if src.Size > maxBytes {
 		return 0, ErrTooLarge
 	}
 	tmp, err := os.CreateTemp(s.opts.TempDir, tempPattern)
@@ -112,7 +114,7 @@ func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (boo
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 	}()
-	f, err := s.receive(ctx, tmp, src)
+	f, err := s.receive(ctx, tmp, src, maxBytes)
 	if err != nil {
 		return 0, err
 	}
@@ -129,6 +131,9 @@ func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (boo
 	}
 	return bookID, nil
 }
+
+// maxBytes is the maximum size of a file now.
+func (s *Service) maxBytes() int64 { return s.server.Current().UploadMaxBytes }
 
 // received is a file copied to the temp folder.
 type received struct {
@@ -147,18 +152,19 @@ func (f *received) key() string {
 	return "books/" + sum[:2] + "/" + sum[2:4] + "/" + sum + "." + f.format
 }
 
-// receive copies src to tmp, hashing it on the way, and detects its format.
-func (s *Service) receive(ctx context.Context, tmp *os.File, src Source) (*received, error) {
+// receive copies src to tmp, hashing it on the way, and detects its format. It
+// returns ErrTooLarge if src has more than maxBytes.
+func (s *Service) receive(ctx context.Context, tmp *os.File, src Source, maxBytes int64) (*received, error) {
 	in := &sourceReader{cancelled: ctx.Err, r: src.Reader}
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(in, s.opts.MaxBytes+1))
+	size, err := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(in, maxBytes+1))
 	if in.err != nil {
 		return nil, fmt.Errorf("%w: %w", errReadSource, in.err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("ingest: write temp file: %w", err)
 	}
-	if size > s.opts.MaxBytes {
+	if size > maxBytes {
 		return nil, ErrTooLarge
 	}
 	head := make([]byte, min(size, headBytes))
