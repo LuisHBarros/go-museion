@@ -159,7 +159,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
 	authService := auth.NewService(conn, dialect, serverOptions)
-	authHandler := auth.NewHandler(authService, logger)
+	authHandler := auth.NewHandler(authService, logger, cfg.TrustedProxies...)
 	authHandler.Routes(mux)
 
 	// Any user can browse the library; only sudo can change it.

@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -61,6 +62,13 @@ func newLoginLimiter() *loginLimiter {
 func usernameKey(username string) string { return "user:" + normalize(username) }
 func ipKey(ip string) string             { return "ip:" + ip }
 
+func attemptLimit(key string, attempts int) int {
+	if strings.HasPrefix(key, "ip:") {
+		return attempts * 10
+	}
+	return attempts
+}
+
 // checkLocked returns how long the most locked key stays locked, or 0 when none
 // is. A key is locked once it has maxAttempts failures within window. l.mu must
 // be held.
@@ -72,11 +80,12 @@ func (l *loginLimiter) checkLocked(now time.Time, maxAttempts int, window time.D
 			continue
 		}
 		recent := l.recent(el.Value.(*lockoutEntry), now, window)
-		if len(recent) < maxAttempts {
+		limit := attemptLimit(key, maxAttempts)
+		if len(recent) < limit {
 			continue
 		}
 		// The lock lifts when the failure that reached the limit leaves the window.
-		w := recent[len(recent)-maxAttempts].Add(window).Sub(now)
+		w := recent[len(recent)-limit].Add(window).Sub(now)
 		wait = max(wait, w)
 	}
 	return wait
@@ -143,8 +152,9 @@ func (l *loginLimiter) failLocked(now time.Time, maxAttempts int, window time.Du
 		}
 		e := el.Value.(*lockoutEntry)
 		e.failures = append(l.recent(e, now, window), now)
-		if n := len(e.failures); n > maxAttempts {
-			e.failures = append(e.failures[:0], e.failures[n-maxAttempts:]...)
+		limit := attemptLimit(key, maxAttempts)
+		if n := len(e.failures); n > limit {
+			e.failures = append(e.failures[:0], e.failures[n-limit:]...)
 		}
 	}
 }

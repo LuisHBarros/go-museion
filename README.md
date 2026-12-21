@@ -133,7 +133,7 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - After `login_max_attempts` failed logins (default 5) within
   `login_lockout_minutes` (default 15), login answers `429` with `Retry-After`,
   even with the right password. Failures are counted per username and per
-  client IP (the connection address; `X-Forwarded-For` is ignored). A
+  client IP (with ten times the username limit). A
   successful login resets the username's count.
 - Registration is closed by default. The first account can always register;
   after that, `POST /auth/register` answers `403` unless sudo sets
@@ -432,3 +432,13 @@ docker run -p 8000:8000 -v museion-data:/data --env-file .env museion
 
 The image is `distroless/static`, runs as a non-root user, and keeps its data
 in the `/data` volume.
+
+### Reverse proxies
+
+With the defaults, five failures lock one username and 50 failures lock an IP
+for the same sliding window. Without configuration, clients behind a reverse
+proxy share its IP limit. Set `TRUSTED_PROXIES` to a comma-separated list of
+proxy CIDRs (for example `127.0.0.1/32,::1/128`). Only list proxies that set
+or append the connecting address to `X-Forwarded-For`. The server trusts this
+header only from those networks and uses the first untrusted IP from the right.
+An empty list (default) uses the connection address.

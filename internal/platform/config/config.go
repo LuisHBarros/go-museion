@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -38,7 +39,8 @@ type Config struct {
 	DBPassword string
 	// CORSOrigins are the browser origins allowed to call the API,
 	// from the comma-separated CORS_ORIGINS. Empty disables CORS.
-	CORSOrigins []string
+	CORSOrigins    []string
+	TrustedProxies []netip.Prefix
 	// DataDir is the folder for stored books, covers and temporary files.
 	DataDir string
 	// UploadMaxMB is the maximum size of one book file, in MiB.
@@ -74,19 +76,28 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	var trusted []netip.Prefix
+	for _, cidr := range splitList(os.Getenv("TRUSTED_PROXIES")) {
+		p, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return Config{}, fmt.Errorf("TRUSTED_PROXIES: %w", err)
+		}
+		trusted = append(trusted, p)
+	}
 	return Config{
-		Port:         os.Getenv("PORT"),
-		DBDriver:     os.Getenv("DB_DRIVER"),
-		DBPort:       os.Getenv("DB_PORT"),
-		DBHost:       os.Getenv("DB_HOST"),
-		DBName:       os.Getenv("DB_NAME"),
-		DBUser:       os.Getenv("DB_USER"),
-		DBPassword:   os.Getenv("DB_PASSWORD"),
-		CORSOrigins:  splitList(os.Getenv("CORS_ORIGINS")),
-		DataDir:      cmp.Or(os.Getenv("DATA_DIR"), defaultDataDir),
-		UploadMaxMB:  uploadMaxMB,
-		LibraryPaths: splitList(os.Getenv("LIBRARY_PATHS")),
-		ScanInterval: scanInterval,
+		TrustedProxies: trusted,
+		Port:           os.Getenv("PORT"),
+		DBDriver:       os.Getenv("DB_DRIVER"),
+		DBPort:         os.Getenv("DB_PORT"),
+		DBHost:         os.Getenv("DB_HOST"),
+		DBName:         os.Getenv("DB_NAME"),
+		DBUser:         os.Getenv("DB_USER"),
+		DBPassword:     os.Getenv("DB_PASSWORD"),
+		CORSOrigins:    splitList(os.Getenv("CORS_ORIGINS")),
+		DataDir:        cmp.Or(os.Getenv("DATA_DIR"), defaultDataDir),
+		UploadMaxMB:    uploadMaxMB,
+		LibraryPaths:   splitList(os.Getenv("LIBRARY_PATHS")),
+		ScanInterval:   scanInterval,
 	}, nil
 }
 
