@@ -9,7 +9,7 @@
 -- updated_at is in UTC, as the app writes it.
 
 ALTER TABLE books
-    ADD COLUMN storage_backend VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'local',
+    ADD COLUMN storage_backend VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'local', -- NOSONAR: standalone DDL requires literal backend defaults and checks.
     ADD COLUMN cover_backend   VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'local',
     ADD CONSTRAINT books_storage_backend_check CHECK (storage_backend IN ('local', 's3')),
     ADD CONSTRAINT books_cover_backend_check   CHECK (cover_backend IN ('local', 's3')),

@@ -15,6 +15,8 @@ import (
 	"go-museion/internal/platform/storage"
 )
 
+const cacheControlHeader = "Cache-Control"
+
 // ReaderRoutes registers downloads, pages and covers behind a resource-specific guard.
 func (h *Handler) ReaderRoutes(mux *http.ServeMux, guard func(string, http.Handler) http.Handler) {
 	mux.Handle("GET /library/books/{id}/file", guard("file", http.HandlerFunc(h.file)))
@@ -55,11 +57,11 @@ func inlineHeaders(w http.ResponseWriter, contentType string) {
 func immutable(w http.ResponseWriter, hash, suffix string) {
 	if hash == "" {
 		// Manual catalog entries have no content hash.
-		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set(cacheControlHeader, "private, no-cache")
 		return
 	}
 	w.Header().Set("ETag", `"`+hash+suffix+`"`)
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	w.Header().Set(cacheControlHeader, "private, max-age=31536000, immutable")
 }
 
 func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
@@ -112,6 +114,6 @@ func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
 	b := info.Book
 	tag := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", b.CoverKey, width, b.UpdatedAt.UnixNano())))
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, tag))
-	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set(cacheControlHeader, "private, max-age=86400")
 	http.ServeContent(w, req, "", info.ModTime, f)
 }

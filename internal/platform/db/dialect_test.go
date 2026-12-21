@@ -9,22 +9,22 @@ import (
 
 // recorder is a Querier that notes the query it gets and runs nothing.
 type recorder struct {
-	query string
-	args  []any
+	method string
+	query  string
+	args   []any
 }
 
 func (r *recorder) ExecContext(_ context.Context, query string, args ...any) (sql.Result, error) {
-	r.query, r.args = query, args
+	r.method, r.query, r.args = "Exec", query, args
 	return nil, nil
 }
 
-func (r *recorder) QueryContext(_ context.Context, query string, args ...any) (*sql.Rows, error) {
-	r.query, r.args = query, args
-	return nil, nil
+func (*recorder) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	panic("unexpected multi-row query")
 }
 
 func (r *recorder) QueryRowContext(_ context.Context, query string, args ...any) *sql.Row {
-	r.query, r.args = query, args
+	r.method, r.query, r.args = "QueryRow", query, args
 	return nil
 }
 
@@ -41,6 +41,9 @@ func TestDialectRebindsQueries(t *testing.T) {
 		} {
 			r := &recorder{}
 			run(r)
+			if r.method != name {
+				t.Errorf("%s %s called %s", dialect, name, r.method)
+			}
 			if r.query != want || !slices.Equal(r.args, []any{"x", 7}) {
 				t.Errorf("%s %s ran %q with %v, want %q", dialect, name, r.query, r.args, want)
 			}

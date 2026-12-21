@@ -124,7 +124,7 @@ func (g *gapReader) ReadAt(p []byte, off int64) (int, error) {
 	if off < int64(len(g.head)) {
 		copy(p, g.head[off:])
 	}
-	if end := off + int64(len(p)); end > tailStart {
+	if off+int64(len(p)) > tailStart {
 		skip := max(tailStart-off, 0)
 		copy(p[skip:], g.tail[max(off-tailStart, 0):])
 	}

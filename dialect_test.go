@@ -6,7 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"go-museion/internal/modules/library"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/storage"
 )
 
 // TestReaderDialect requires a dedicated empty test database. The
@@ -43,6 +45,7 @@ func TestReaderDialect(t *testing.T) {
 	if list.Total != 1 {
 		t.Fatal(list)
 	}
+	checkBackendDefaults(t, s, db.Dialect(driver))
 }
 
 func rollbackTestSchema(t *testing.T, s *testServer, driver string) {
@@ -60,5 +63,39 @@ func rollbackTestSchema(t *testing.T, s *testServer, driver string) {
 		if _, err = s.conn.ExecContext(t.Context(), string(schema)); err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
+	}
+}
+
+func TestSQLiteBackendDefaults(t *testing.T) {
+	s := newTestServer(t)
+	s.stop()
+	checkBackendDefaults(t, s, db.SQLite)
+}
+
+// Omit all backend fields so the schema supplies the values, even if the
+// application normally sets them explicitly on import.
+func checkBackendDefaults(t *testing.T, s *testServer, dialect db.Dialect) {
+	t.Helper()
+	_, err := s.conn.ExecContext(t.Context(), `INSERT INTO books
+ (title,sort_title,slug,isbn,description,language,format,storage_key,series_index,created_at,updated_at)
+ VALUES ('Example','Example','example','','','','pdf','defaults.pdf',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file, cover, active string
+	err = s.conn.QueryRowContext(t.Context(), `SELECT storage_backend,cover_backend,active_backend
+ FROM books CROSS JOIN storage_settings WHERE storage_key='defaults.pdf'`).Scan(&file, &cover, &active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file != storage.BackendLocal || cover != storage.BackendLocal || active != storage.BackendLocal {
+		t.Fatalf("expected local defaults for file, cover and active backend, got %q, %q, %q", file, cover, active)
+	}
+
+	// Exercise the paginated move query with the dialect's native placeholders.
+	svc := library.NewService(s.conn, dialect, nil)
+	files, err := svc.FilesToMove(t.Context(), storage.BackendS3, 0, 1)
+	if err != nil || len(files) != 1 || files[0].StorageBackend != storage.BackendLocal {
+		t.Fatalf("first page of files to move: %v, %v", files, err)
 	}
 }

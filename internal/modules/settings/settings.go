@@ -23,6 +23,8 @@ const (
 	MaxPrefixLength   = 512
 )
 
+const s3BucketField = "s3.bucket"
+
 // StorageSettings says which backend new files go to and where S3 keeps them.
 // There are no S3 credentials: they come from the environment.
 type StorageSettings struct {
@@ -75,7 +77,7 @@ func (s *StorageSettings) validate() error {
 		return err
 	}
 	if s.ActiveBackend == storage.BackendS3 && !s.S3.configured() {
-		return &InputError{Field: "s3.bucket", Reason: "is required when s3 is active"}
+		return &InputError{Field: s3BucketField, Reason: "is required when s3 is active"}
 	}
 	return nil
 }
@@ -83,15 +85,15 @@ func (s *StorageSettings) validate() error {
 func (s S3Settings) validate() error {
 	if !s.configured() {
 		if s != (S3Settings{}) {
-			return &InputError{Field: "s3.bucket", Reason: "is required with the other S3 settings"}
+			return &InputError{Field: s3BucketField, Reason: "is required with the other S3 settings"}
 		}
 		return nil
 	}
 	switch {
 	case utf8.RuneCountInString(s.Bucket) > MaxBucketLength:
-		return tooLong("s3.bucket", MaxBucketLength)
+		return tooLong(s3BucketField, MaxBucketLength)
 	case !plainText(s.Bucket) || strings.ContainsAny(s.Bucket, "/\\"):
-		return &InputError{Field: "s3.bucket", Reason: "must not have spaces, slashes or control characters"}
+		return &InputError{Field: s3BucketField, Reason: "must not have spaces, slashes or control characters"}
 	case utf8.RuneCountInString(s.Region) > MaxRegionLength:
 		return tooLong("s3.region", MaxRegionLength)
 	case !plainText(s.Region):

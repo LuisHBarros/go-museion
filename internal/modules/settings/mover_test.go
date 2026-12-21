@@ -49,7 +49,7 @@ func checkOn(t *testing.T, e *testEnv, id int64, target string) {
 		if got := content(t, dst, key); got != want {
 			t.Errorf("%s on %s = %q, want %q", key, target, got, want)
 		}
-		if got := content(t, src, key); got != "" {
+		if content(t, src, key) != "" {
 			t.Errorf("%s still on the source", key)
 		}
 	}

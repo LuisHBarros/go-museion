@@ -52,6 +52,7 @@ func constantSQL(m dsl.Matcher) {
 	m.Match(
 		`$_.Rebind($q)`,
 		`$_.InsertID($_, $_, $q, $*_)`,
+		`$_.Query($_, $_, $q, $*_)`,
 		`$_.QueryRow($_, $_, $q, $*_)`,
 		`$_.Exec($_, $_, $q, $*_)`,
 	).
