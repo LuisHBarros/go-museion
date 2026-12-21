@@ -137,6 +137,9 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return nil, nil, fmt.Errorf("could not load the server options: %w", err)
 	}
 	libraryService := library.NewService(conn, dialect)
+	if err := libraryService.BackfillSearch(ctx); err != nil {
+		return nil, nil, fmt.Errorf("backfill book search: %w", err)
+	}
 	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
 	ingestService, err := ingest.NewService(stores, libraryService, covers, serverOptions, ingest.Options{
 		TempDir: filepath.Join(cfg.DataDir, "tmp"),

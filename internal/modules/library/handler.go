@@ -93,7 +93,16 @@ func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusBadRequest, "offset must be a number from 0")
 		return
 	}
-	items, total, err := res.catalog.List(r.Context(), limit, offset)
+	var filter bookFilter
+	if res.catalog.table.name == "books" {
+		parsed, err := parseFilter(r.URL.Query(), res.catalog.dialect)
+		if err != nil {
+			res.fail(w, r, err)
+			return
+		}
+		filter = parsed
+	}
+	items, total, err := res.catalog.list(r.Context(), limit, offset, filter)
 	if err != nil {
 		res.fail(w, r, err)
 		return

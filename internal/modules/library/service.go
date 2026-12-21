@@ -105,7 +105,12 @@ func (c *Catalog[T, In]) Get(ctx context.Context, id int64) (*T, error) {
 // List returns one page of items in alphabetical order, and how many there are in
 // total.
 func (c *Catalog[T, In]) List(ctx context.Context, limit, offset int) (items []*T, total int64, err error) {
+	return c.list(ctx, limit, offset, bookFilter{})
+}
+
+func (c *Catalog[T, In]) list(ctx context.Context, limit, offset int, filter bookFilter) (items []*T, total int64, err error) {
 	repo := newRepository(c.conn, c.dialect, c.table)
+	repo.filter = filter
 	total, err = repo.Count(ctx)
 	if err != nil {
 		return nil, 0, err

@@ -41,14 +41,18 @@ type testServer struct {
 }
 
 func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
+	return newTestServerOn(t, db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")}, libraryPaths...)
+}
+
+func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *testServer {
 	t.Helper()
 	dir := t.TempDir()
-	conn, dialect, err := db.Open(t.Context(), db.Options{Driver: "sqlite", Name: filepath.Join(dir, "test.db")})
+	conn, dialect, err := db.Open(t.Context(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	migrations, err := filepath.Glob("migrations/sqlite/*.up.sql")
+	migrations, err := filepath.Glob(filepath.Join("migrations", string(dialect), "*.up.sql"))
 	if err != nil || len(migrations) == 0 {
 		t.Fatalf("migrations: %v, %v", migrations, err)
 	}
