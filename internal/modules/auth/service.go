@@ -73,41 +73,65 @@ func (s *Service) Register(ctx context.Context, username, email, password string
 			return nil, ErrRegistrationClosed
 		}
 	}
-	username, err := validateUsername(username)
-	if err != nil {
-		return nil, err
-	}
-	email, err = validateEmail(email)
-	if err != nil {
-		return nil, err
-	}
-	if err := verifyPasswordStrength(password); err != nil {
-		return nil, err
-	}
-	hash, err := hashPassword(password) // argon2id
+	username, email, hash, err := checkAccount(username, email, password)
 	if err != nil {
 		return nil, err
 	}
 	// Serializable, so two registrations on an empty database cannot both
 	// see HasUsers == false and both become sudo: the database aborts one of
 	// them, and the retry then sees the first user and gets RoleUser.
-	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
 	var user *User
+	err = s.serializable(ctx, func(tx db.Querier) (err error) {
+		user, err = s.createUser(ctx, tx, username, email, hash)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// checkAccount returns the normalized username and email and the hash of the
+// password, or an error if one of the three is not accepted.
+func checkAccount(username, email, password string) (name, address, hash string, err error) {
+	if name, err = validateUsername(username); err != nil {
+		return "", "", "", err
+	}
+	if address, err = validateEmail(email); err != nil {
+		return "", "", "", err
+	}
+	if err = verifyPasswordStrength(password); err != nil {
+		return "", "", "", err
+	}
+	if hash, err = hashPassword(password); err != nil { // argon2id
+		return "", "", "", err
+	}
+	return name, address, hash, nil
+}
+
+// serializable runs fn in a serializable transaction. If the database aborts it to
+// keep it serializable, fn runs again, up to maxTxAttempts times in all. It waits
+// a little longer each time: Postgres aborts the loser while the winner is still
+// committing, and a retry before that ends would only be aborted again.
+func (s *Service) serializable(ctx context.Context, fn func(tx db.Querier) error) error {
+	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
 	for attempt := 1; ; attempt++ {
-		err = db.WithTransaction(ctx, s.conn, opts, func(tx db.Querier) (err error) {
-			user, err = s.createUser(ctx, tx, username, email, hash)
+		err := db.WithTransaction(ctx, s.conn, opts, fn)
+		if err == nil || attempt == maxTxAttempts || !db.IsSerializationFailure(err) {
 			return err
-		})
-		if err == nil {
-			return user, nil
 		}
-		if attempt == maxRegisterAttempts || !db.IsSerializationFailure(err) {
-			return nil, err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(txRetryWait << (attempt - 1)):
 		}
 	}
 }
 
-const maxRegisterAttempts = 3
+const (
+	maxTxAttempts = 5
+	txRetryWait   = 10 * time.Millisecond // before the second attempt; then doubles
+)
 
 // HasUsers reports whether at least one account exists. Until one does, the
 // server needs setup and anyone may register.
@@ -209,7 +233,8 @@ func (s *Service) login(ctx context.Context, username, password string, ttl time
 	if verifyErr != nil {
 		return "", nil, fmt.Errorf("verify password: %w", verifyErr)
 	}
-	if user == nil || !ok {
+	// A disabled account gets the same answer as a wrong password.
+	if user == nil || !ok || user.Disabled() {
 		return "", nil, ErrInvalidCredentials
 	}
 
@@ -218,8 +243,15 @@ func (s *Service) login(ctx context.Context, username, password string, ttl time
 	if err != nil {
 		return "", nil, fmt.Errorf("new session: %w", err)
 	}
-	if err := repo.CreateSession(ctx, session); err != nil {
-		return "", nil, fmt.Errorf("create session: %w", err)
+	err = db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
+		repo := NewRepository(tx, s.dialect)
+		if err := repo.CreateSession(ctx, session); err != nil {
+			return fmt.Errorf("create session: %w", err)
+		}
+		return repo.SetLastLogin(ctx, user.ID, time.Now().UTC())
+	})
+	if err != nil {
+		return "", nil, err
 	}
 	return token, session, nil
 }
@@ -236,8 +268,8 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 }
 
 // Authenticate resolves a raw session token to its user. It returns
-// ErrSessionNotFound when the token is unknown or expired; an expired session
-// is deleted on the way out. Expiry is checked here, in Go, rather than in SQL,
+// ErrSessionNotFound when the token is unknown or expired, or its user is disabled;
+// an expired session is deleted on the way out. Expiry is checked here, in Go, rather than in SQL,
 // so it behaves the same on every dialect (SQLite stores times as text).
 func (s *Service) Authenticate(ctx context.Context, token string) (*User, error) {
 	if token == "" {
@@ -261,6 +293,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*User, error)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get session user: %w", err)
+	}
+	if user.Disabled() {
+		// Disabling deletes the sessions, but a login can finish just after it.
+		return nil, ErrSessionNotFound
 	}
 	return user, nil
 }

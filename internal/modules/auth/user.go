@@ -18,7 +18,12 @@ type User struct {
 	PasswordHash string
 	Role         Role
 	CreatedAt    time.Time
+	DisabledAt   *time.Time // nil while the account is active
+	LastLoginAt  *time.Time // nil if the user never logged in
 }
+
+// Disabled reports whether sudo has disabled the account: it then cannot log in.
+func (u *User) Disabled() bool { return u.DisabledAt != nil }
 
 const (
 	maxEmailLength    = 254

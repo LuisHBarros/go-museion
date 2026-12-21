@@ -34,19 +34,14 @@ func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
 	conn.SetMaxOpenConns(1) // every connection to :memory: is its own database
 	t.Cleanup(func() { _ = conn.Close() })
 
-	schema, err := os.ReadFile("../../../migrations/sqlite/0001_auth.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-		t.Fatalf("apply schema: %v", err)
-	}
-	schema, err = os.ReadFile("../../../migrations/sqlite/0006_reader.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{"0001_auth.up.sql", "0006_reader.up.sql", "0010_user_admin.up.sql"} {
+		schema, err := os.ReadFile("../../../migrations/sqlite/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
+			t.Fatalf("apply %s: %v", f, err)
+		}
 	}
 	return NewService(conn, db.SQLite, newFakeOptions())
 }

@@ -158,8 +158,8 @@ func TestRegisterRetriesSerializationFailures(t *testing.T) {
 		wantBegins int
 		wantErr    error
 	}{
-		{"succeeds on the last attempt", serialization, maxRegisterAttempts - 1, maxRegisterAttempts, nil},
-		{"gives up after the last attempt", serialization, maxRegisterAttempts, maxRegisterAttempts, serialization},
+		{"succeeds on the last attempt", serialization, maxTxAttempts - 1, maxTxAttempts, nil},
+		{"gives up after the last attempt", serialization, maxTxAttempts, maxTxAttempts, serialization},
 		{"other errors are not retried", other, 1, 1, other},
 	}
 	for _, tt := range tests {
