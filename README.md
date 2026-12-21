@@ -156,6 +156,15 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - Roles: `user` and `sudo`. The first registered user is `sudo` (guarded by a
   serializable transaction, so two concurrent first registrations can't both
   win).
+- `sudo` manages the accounts under [`/admin/users`](#user-management): adds
+  people while registration is closed, changes roles, resets passwords, and
+  disables or deletes users. These actions are logged, without passwords.
+- **There is always at least one active sudo.** There can be several, but
+  demoting, disabling or deleting the last one answers `409`. No sudo can disable
+  or delete their own account.
+- A disabled user can't log in and loses their sessions at once; enabling the
+  account undoes it. Deleting a user also deletes their collections and reading
+  progress.
 
 ### Library
 
@@ -279,6 +288,23 @@ always true then.
 
 A user is `{id, username, email, role, created_at}`.
 
+### User management
+
+| Method | Path                         | Auth | Body                                | Response             |
+|--------|------------------------------|------|-------------------------------------|----------------------|
+| GET    | `/admin/users`               | 🛡️   | —                                   | `200 {items, total}` (`?q=&limit=50&offset=0`; `q` searches usernames and emails) |
+| POST   | `/admin/users`               | 🛡️   | `{username, email, password, role}` | `201` user           |
+| PUT    | `/admin/users/{id}/role`     | 🛡️   | `{role}`                            | `200` user           |
+| PUT    | `/admin/users/{id}/disabled` | 🛡️   | `{disabled}`                        | `200` user; disabling ends their sessions |
+| POST   | `/admin/users/{id}/password` | 🛡️   | `{password}`                        | `204`; ends their sessions |
+| DELETE | `/admin/users/{id}`          | 🛡️   | —                                   | `204`                |
+
+Here a user is `{id, username, email, role, created_at, last_login_at, disabled}`,
+and `role` is `user` or `sudo`.
+
+Errors: `400` invalid input, `404` no such user, `409` username or email taken, the
+last active sudo, or your own account.
+
 ### Library
 
 The same five routes exist for `authors`, `genres`, `publishers`, `series` and
@@ -311,7 +337,7 @@ responses include relative `file_url` and `cover_url` links valid for one hour.
 Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
 Anyone with a link can read that resource until expiry. Keep query strings out
 of access logs. Deleting the row in `server_secrets` rotates the signing key on
-next use. Disabling an account (`users.disabled`) also blocks its links.
+next use. Disabling an account also blocks its links.
 
 | Method | Path | Result |
 | --- | --- | --- |

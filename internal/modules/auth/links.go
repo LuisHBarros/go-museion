@@ -129,9 +129,12 @@ func (h *Handler) signedUser(r *http.Request, kind string) (*User, error) {
 		return nil, ErrUserNotFound
 	}
 	user, err := NewRepository(h.svc.conn, h.svc.dialect).GetUserByID(r.Context(), uid)
+	if err != nil {
+		return nil, err
+	}
 	// SQLite can reuse a deleted user's row ID.
-	if err == nil && user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
+	if user.Disabled() || user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
 		return nil, ErrUserNotFound
 	}
-	return user, err
+	return user, nil
 }
