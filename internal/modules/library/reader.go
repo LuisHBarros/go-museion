@@ -19,7 +19,8 @@ import (
 // Reader opens catalog objects on the backend recorded for each object.
 type Reader struct {
 	*Handler
-	stores *storage.Registry
+	stores  *storage.Registry
+	indexes pageCache
 }
 
 // FileInfo describes the open object and its owning book.
@@ -33,6 +34,8 @@ func (h *Handler) ReaderRoutes(mux *http.ServeMux, stores *storage.Registry, gua
 	reader := &Reader{Handler: h, stores: stores}
 	mux.Handle("GET /library/books/{id}/file", guard("file", http.HandlerFunc(reader.file)))
 	mux.Handle("GET /library/books/{id}/cover", guard("cover", http.HandlerFunc(reader.cover)))
+	mux.Handle("GET /library/books/{id}/pages", guard("page", http.HandlerFunc(reader.pages)))
+	mux.Handle("GET /library/books/{id}/pages/{n}", guard("page", http.HandlerFunc(reader.pages)))
 }
 
 func (r *Reader) open(ctx context.Context, b *Book, backend, key string) (io.ReadSeekCloser, FileInfo, error) {

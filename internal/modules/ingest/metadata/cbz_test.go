@@ -90,10 +90,11 @@ func TestComicCover(t *testing.T) {
 		want  string
 	}{
 		{"natural", []string{"10.jpg", "2.jpg", "1a.txt"}, "2.jpg"},
+		{"gif", []string{"1.gif", "2.jpg"}, "1.gif"},
 		{"case", []string{"b.JPG", "A.Png"}, "A.Png"},
 		{"zeros", []string{"p010.jpg", "p2.jpg", "p0001.webp"}, "p0001.webp"},
 		{"folders", []string{"Vol 10/1.jpg", "Vol 2/5.jpg", "Vol 2 extra/1.jpg"}, "Vol 2/5.jpg"},
-		{"junk", []string{"__MACOSX/0.jpg", ".hidden.jpg", "a/._1.jpg", "0.gif", "0.jpg/", "../0.jpg", "5.jpeg"}, "5.jpeg"},
+		{"junk", []string{"__MACOSX/0.jpg", ".hidden.jpg", "a/._1.jpg", "0.bmp", "0.jpg/", "../0.jpg", "5.jpeg"}, "5.jpeg"},
 		{"huge numbers", []string{strings.Repeat("9", 40) + ".jpg", strings.Repeat("8", 40) + ".jpg"}, strings.Repeat("8", 40) + ".jpg"},
 		{"empty file", []string{"0-empty.jpg", "1.jpg"}, "1.jpg"},
 		{"none", []string{"readme.txt"}, ""},

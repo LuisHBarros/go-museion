@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	_ "image/gif" // decodes GIF covers
 	"image/jpeg"
 	_ "image/png" // decodes PNG covers
 	"log/slog"

@@ -456,3 +456,9 @@ next use. Disabling an account (`users.disabled`) also blocks its links.
 | --- | --- | --- |
 | GET, HEAD | `/library/books/{id}/file` | Original file with byte ranges. Add `download=1` for an attachment. |
 | GET, HEAD | `/library/books/{id}/cover` | JPEG at `size=300` (default) or `size=600`, or 404 if absent. |
+| GET | `/library/books/{id}/pages` | CBZ or CBR page count and ordered names. Unknown dimensions are zero. |
+| GET | `/library/books/{id}/pages/{n}` | JPEG, PNG, GIF or WebP image, numbered from zero. |
+
+Comics also have a signed `pages_url`. To read an image, append `/{n}` to its
+path and keep the query string. The reader accepts up to 5,000 images per
+archive and 50 MiB per page. Solid RAR files can take longer to seek.
