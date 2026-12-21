@@ -80,10 +80,11 @@ func (s *coverFakeStore) keys() []string {
 type coverFakeCatalog struct {
 	api.Catalog
 
-	mu     sync.Mutex
-	covers map[int64]string
-	err    error
-	gone   bool // the books were deleted, and their ids may be of other books
+	mu       sync.Mutex
+	covers   map[int64]string // keys by book
+	backends map[int64]string // of the covers
+	err      error
+	gone     bool // the books were deleted, and their ids may be of other books
 }
 
 // coverSum stands for the hash of a book.
@@ -96,18 +97,27 @@ func (c *coverFakeCatalog) BookIDBySHA256(_ context.Context, sum string) (int64,
 	return id, !c.gone, err
 }
 
-func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, key, _ string) error {
+func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, key, backend string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return c.err
 	}
 	c.covers[bookID] = key
+	c.backends[bookID] = backend
 	return ctx.Err()
 }
 
+func (c *coverFakeCatalog) BookFiles(_ context.Context, bookID int64) (api.StoredFiles, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return api.StoredFiles{BookID: bookID, CoverKey: c.covers[bookID], CoverBackend: c.backends[bookID]}, nil
+}
+
 type coverFixture struct {
-	store   *coverFakeStore
+	store   *coverFakeStore // the local backend, active at first
+	s3      *coverFakeStore
+	stores  *storage.Registry
 	catalog *coverFakeCatalog
 	logs    *bytes.Buffer // read it only after the queue has stopped
 	queue   *CoverQueue
@@ -116,10 +126,15 @@ type coverFixture struct {
 func newCoverFixture(workers int) *coverFixture {
 	f := &coverFixture{
 		store:   &coverFakeStore{objects: map[string][]byte{}},
-		catalog: &coverFakeCatalog{covers: map[int64]string{}},
+		s3:      &coverFakeStore{objects: map[string][]byte{}},
+		catalog: &coverFakeCatalog{covers: map[int64]string{}, backends: map[int64]string{}},
 		logs:    &bytes.Buffer{},
 	}
-	f.queue = NewCoverQueue(f.store, f.catalog, slog.New(slog.NewTextHandler(f.logs, nil)), workers)
+	f.stores = storage.NewRegistry(f.store)
+	if err := f.stores.Set(storage.BackendS3, f.s3); err != nil {
+		panic(err)
+	}
+	f.queue = NewCoverQueue(f.stores, f.catalog, slog.New(slog.NewTextHandler(f.logs, nil)), workers)
 	return f
 }
 
@@ -207,6 +222,9 @@ func TestCoverQueueSizes(t *testing.T) {
 			f.checkCoverSize(t, "covers/1/600.jpg", tt.large)
 			if got := f.catalog.covers[1]; got != "covers/1/600.jpg" {
 				t.Errorf("cover key = %q", got)
+			}
+			if got := f.catalog.backends[1]; got != storage.BackendLocal {
+				t.Errorf("cover backend = %q, want local", got)
 			}
 			if f.logs.Len() != 0 {
 				t.Errorf("unexpected log output:\n%s", f.logs)
@@ -492,5 +510,31 @@ func TestCoverQueueSkipsDeletedBook(t *testing.T) {
 	}
 	if len(f.catalog.covers) != 0 {
 		t.Errorf("covers = %v, want none", f.catalog.covers)
+	}
+}
+
+// A cover goes to the backend active when its job runs, which is recorded, and
+// the old cover on another backend is deleted.
+func TestCoverQueueUsesActiveBackend(t *testing.T) {
+	f := newCoverFixture(1)
+	f.store.objects["covers/1/300.jpg"] = []byte("old")
+	f.store.objects["covers/1/600.jpg"] = []byte("old")
+	f.store.objects["covers/2/600.jpg"] = []byte("of another book")
+	f.catalog.covers[1], f.catalog.backends[1] = "covers/1/600.jpg", storage.BackendLocal
+	if err := f.stores.SetActive(storage.BackendS3); err != nil {
+		t.Fatal(err)
+	}
+	f.coverRunAll(t, coverPNG(t, 10, 10, color.Black))
+	if got := f.catalog.backends[1]; got != storage.BackendS3 {
+		t.Errorf("cover backend = %q, want s3", got)
+	}
+	if got, want := f.s3.keys(), []string{"covers/1/300.jpg", "covers/1/600.jpg"}; !slices.Equal(got, want) {
+		t.Errorf("s3 has %q, want %q", got, want)
+	}
+	if got, want := f.store.keys(), []string{"covers/2/600.jpg"}; !slices.Equal(got, want) {
+		t.Errorf("local has %q, want %q", got, want)
+	}
+	if f.logs.Len() != 0 {
+		t.Errorf("unexpected log output:\n%s", f.logs)
 	}
 }

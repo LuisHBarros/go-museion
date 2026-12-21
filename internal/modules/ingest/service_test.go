@@ -20,6 +20,7 @@ import (
 
 	"go-museion/internal/modules/ingest/metadata"
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/storage"
 )
 
 func TestIngestCreatesBook(t *testing.T) {
@@ -34,7 +35,7 @@ func TestIngestCreatesBook(t *testing.T) {
 		t.Errorf("id = %d, want 1", id)
 	}
 	got := f.catalog.books[0]
-	key := bookKey(body, "cbz")
+	key := bookKey(body)
 	if got.Title != "The Start" || got.Series != "Saga" || got.SeriesIndex != 3 || got.Publisher != "Image" {
 		t.Errorf("metadata = %+v", got)
 	}
@@ -47,6 +48,9 @@ func TestIngestCreatesBook(t *testing.T) {
 	}
 	if !bytes.Equal(f.store.files[key], body) {
 		t.Error("the stored file differs from the source")
+	}
+	if got.StorageBackend != storage.BackendLocal {
+		t.Errorf("backend = %q, want local", got.StorageBackend)
 	}
 	if string(f.covers.jobs[1]) != "page one" {
 		t.Errorf("enqueued cover = %q", f.covers.jobs[1])
@@ -196,7 +200,7 @@ func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
 	t.Run("stored before", func(t *testing.T) {
 		f := newFixture(t)
 		body := comic(t, "")
-		f.store.files[bookKey(body, "cbz")] = body
+		f.store.files[bookKey(body)] = body
 		f.catalog.importErr = errors.New("db down")
 		if _, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil); err == nil {
 			t.Fatal("no error")
@@ -219,7 +223,7 @@ func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
 	t.Run("created meanwhile", func(t *testing.T) {
 		f := newFixture(t)
 		body := comic(t, "")
-		sum := strings.TrimSuffix(filepath.Base(bookKey(body, "cbz")), ".cbz")
+		sum := strings.TrimSuffix(filepath.Base(bookKey(body)), ".cbz")
 		f.catalog.importErr = api.ErrExists
 		f.catalog.onImport = func() { f.catalog.books = []api.BookDraft{{SHA256: sum}} }
 		_, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil)
@@ -267,7 +271,7 @@ func TestNewServiceRemovesOnlyItsStaleFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := NewService(&memStore{}, &memCatalog{}, &memCovers{}, Options{TempDir: dir, MaxBytes: 1}, slog.New(slog.DiscardHandler)); err != nil {
+	if _, err := NewService(storage.NewRegistry(&memStore{}), &memCatalog{}, &memCovers{}, Options{TempDir: dir, MaxBytes: 1}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -358,5 +362,62 @@ func TestBuildDraftLimitsAuthors(t *testing.T) {
 	}
 	if got := buildDraft(&metadata.Metadata{Authors: names}, "a.epub").Authors; len(got) != metadata.MaxAuthors || got[0] != names[0] {
 		t.Errorf("%d authors, want the first %d", len(got), metadata.MaxAuthors)
+	}
+}
+
+// Each import goes to the backend active when it starts, and records its name.
+func TestIngestUsesActiveBackend(t *testing.T) {
+	f := newFixture(t)
+	first, second := comic(t, "<Title>One</Title>"), comic(t, "<Title>Two</Title>")
+	if err := f.stores.SetActive(storage.BackendS3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Ingest(t.Context(), source("one.cbz", first), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.stores.SetActive(storage.BackendLocal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Ingest(t.Context(), source("two.cbz", second), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.catalog.books[0].StorageBackend; got != storage.BackendS3 {
+		t.Errorf("first book backend = %q, want s3", got)
+	}
+	if got := f.catalog.books[1].StorageBackend; got != storage.BackendLocal {
+		t.Errorf("second book backend = %q, want local", got)
+	}
+	if got, want := f.s3.keys(), []string{bookKey(first)}; !slices.Equal(got, want) {
+		t.Errorf("s3 has %q, want %q", got, want)
+	}
+	if got, want := f.store.keys(), []string{bookKey(second)}; !slices.Equal(got, want) {
+		t.Errorf("local has %q, want %q", got, want)
+	}
+}
+
+// A failed import deletes its file from the backend it went to, even if another
+// backend became active meanwhile.
+func TestIngestImportFailureRemovesFileFromItsBackend(t *testing.T) {
+	f := newFixture(t)
+	body := comic(t, "")
+	// The same key on the other backend, which must not be touched.
+	f.store.files[bookKey(body)] = body
+	if err := f.stores.SetActive(storage.BackendS3); err != nil {
+		t.Fatal(err)
+	}
+	f.catalog.importErr = errors.New("db down")
+	f.catalog.onImport = func() {
+		if err := f.stores.SetActive(storage.BackendLocal); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil); !errors.Is(err, f.catalog.importErr) {
+		t.Errorf("err = %v", err)
+	}
+	if keys := f.s3.keys(); len(keys) != 0 {
+		t.Errorf("s3 files left: %q", keys)
+	}
+	if len(f.store.keys()) != 1 {
+		t.Error("the local file was deleted")
 	}
 }

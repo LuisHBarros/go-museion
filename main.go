@@ -119,13 +119,16 @@ func run() error {
 // finishes the covers of the books already added, so cancel it after the server has
 // shut down. It must be called only once.
 func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
-	store, err := storage.NewLocal(cfg.DataDir)
+	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
 	}
+	// The backends that hold book files and covers. Local is active until sudo
+	// picks another; files stay on the backend they were stored on.
+	stores := storage.NewRegistry(local)
 	libraryService := library.NewService(conn, dialect)
-	covers := ingest.NewCoverQueue(store, libraryService, logger, coverWorkers)
-	ingestService, err := ingest.NewService(store, libraryService, covers, ingest.Options{
+	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
+	ingestService, err := ingest.NewService(stores, libraryService, covers, ingest.Options{
 		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
 		MaxBytes: cfg.UploadMaxMB << 20,
 	}, logger)
