@@ -24,6 +24,8 @@ import (
 // memCatalog is an api.Catalog in memory. importErr, if set, makes every import
 // fail after calling onImport. Like a real one, it fails if its context is done.
 type memCatalog struct {
+	api.Catalog // what is not implemented here panics
+
 	mu        sync.Mutex
 	books     []api.BookDraft // the id of a book is its index + 1
 	importErr error
@@ -65,7 +67,7 @@ func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (int64, er
 	return int64(len(c.books)), nil
 }
 
-func (c *memCatalog) SetCover(context.Context, int64, string) error { return nil }
+func (c *memCatalog) SetCover(context.Context, int64, string, string) error { return nil }
 
 func (c *memCatalog) count() int {
 	c.mu.Lock()
@@ -144,7 +146,9 @@ func (c *memCovers) Enqueue(ctx context.Context, bookID int64, sum string, image
 
 type fixture struct {
 	catalog *memCatalog
-	store   *memStore
+	store   *memStore // the local backend, active at first
+	s3      *memStore // the S3 backend
+	stores  *storage.Registry
 	covers  *memCovers
 	tmp     string
 	svc     *Service
@@ -157,10 +161,15 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		catalog: &memCatalog{},
 		store:   &memStore{files: map[string][]byte{}},
+		s3:      &memStore{files: map[string][]byte{}},
 		covers:  &memCovers{jobs: map[int64][]byte{}},
 		tmp:     filepath.Join(t.TempDir(), "tmp"),
 	}
-	svc, err := NewService(f.store, f.catalog, f.covers, Options{TempDir: f.tmp, MaxBytes: testMaxBytes}, slog.New(slog.DiscardHandler))
+	f.stores = storage.NewRegistry(f.store)
+	if err := f.stores.Set(storage.BackendS3, f.s3); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewService(f.stores, f.catalog, f.covers, Options{TempDir: f.tmp, MaxBytes: testMaxBytes}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +218,9 @@ func source(name string, body []byte) Source {
 	return Source{Name: name, Reader: bytes.NewReader(body)}
 }
 
-func bookKey(body []byte, ext string) string {
+// bookKey returns the storage key of a CBZ file.
+func bookKey(body []byte) string {
 	sum := sha256.Sum256(body)
 	s := hex.EncodeToString(sum[:])
-	return "books/" + s[:2] + "/" + s[2:4] + "/" + s + "." + ext
+	return "books/" + s[:2] + "/" + s[2:4] + "/" + s + ".cbz"
 }

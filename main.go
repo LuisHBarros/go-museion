@@ -20,6 +20,7 @@ import (
 	"go-museion/internal/modules/auth"
 	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library"
+	"go-museion/internal/modules/settings"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
@@ -119,13 +120,16 @@ func run() error {
 // finishes the covers of the books already added, so cancel it after the server has
 // shut down. It must be called only once.
 func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
-	store, err := storage.NewLocal(cfg.DataDir)
+	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
 	}
+	// The backends that hold book files and covers. Local is active until sudo
+	// picks another; files stay on the backend they were stored on.
+	stores := storage.NewRegistry(local)
 	libraryService := library.NewService(conn, dialect)
-	covers := ingest.NewCoverQueue(store, libraryService, logger, coverWorkers)
-	ingestService, err := ingest.NewService(store, libraryService, covers, ingest.Options{
+	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
+	ingestService, err := ingest.NewService(stores, libraryService, covers, ingest.Options{
 		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
 		MaxBytes: cfg.UploadMaxMB << 20,
 	}, logger)
@@ -133,6 +137,12 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return nil, nil, err
 	}
 	scanner := ingest.NewScanner(ingestService, cfg.LibraryPaths, logger)
+	// Sudo picks the active backend and moves files between backends. The saved
+	// choice is applied now; an S3 that cannot be reached is logged, not fatal.
+	settingsService := settings.NewService(conn, dialect, stores, libraryService, logger)
+	if err := settingsService.Apply(ctx); err != nil {
+		return nil, nil, fmt.Errorf("could not load the storage settings: %w", err)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
@@ -150,6 +160,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	}
 	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
+	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 
@@ -160,6 +171,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		coverJobs.Go(func() { covers.Run(coversCtx) })
 		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
 		jobs.Go(func() { scanner.Run(ctx, cfg.ScanInterval) })
+		jobs.Go(func() { settingsService.Run(ctx) }) // cancels a running move
 
 		<-ctx.Done()
 		scanner.Stop()

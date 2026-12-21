@@ -10,7 +10,6 @@ import (
 	"image/jpeg"
 	_ "image/png" // decodes PNG covers
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -22,9 +21,7 @@ import (
 )
 
 const (
-	coverSmallWidth = 300
-	coverLargeWidth = 600
-	coverQuality    = 80
+	coverQuality = 80
 
 	// Limits of the images to decode. Scaling needs 19 KB for every row, so the
 	// height is limited too.
@@ -36,9 +33,10 @@ const (
 	coverEnqueueWait = 10 * time.Second
 )
 
-// CoverQueue makes the cover files of books in the background.
+// CoverQueue makes the cover files of books in the background. Each cover goes to
+// the backend active when its job runs.
 type CoverQueue struct {
-	store       storage.Storage
+	stores      Stores
 	catalog     api.Catalog
 	log         *slog.Logger
 	workers     int
@@ -56,9 +54,9 @@ type coverJob struct {
 }
 
 // NewCoverQueue returns a queue with 1 or 2 workers, which start with Run.
-func NewCoverQueue(store storage.Storage, catalog api.Catalog, log *slog.Logger, workers int) *CoverQueue {
+func NewCoverQueue(stores Stores, catalog api.Catalog, log *slog.Logger, workers int) *CoverQueue {
 	return &CoverQueue{
-		store:       store,
+		stores:      stores,
 		catalog:     catalog,
 		log:         log,
 		workers:     min(max(workers, 1), 2),
@@ -146,8 +144,8 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 	if err != nil {
 		return err
 	}
-	large := scaleCover(source, coverLargeWidth)
-	small := scaleCover(large, coverSmallWidth)
+	large := scaleCover(source, api.CoverLargeWidth)
+	small := scaleCover(large, api.CoverSmallWidth)
 
 	// The book may have been deleted meanwhile. SQLite then gives its id to the
 	// next book, which must not get this cover.
@@ -159,31 +157,53 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 		return nil
 	}
 
-	smallKey, largeKey := coverKey(job.bookID, coverSmallWidth), coverKey(job.bookID, coverLargeWidth)
-	err = q.putCover(ctx, smallKey, small)
+	old, err := q.catalog.BookFiles(ctx, job.bookID)
+	if err != nil {
+		return fmt.Errorf("look up cover: %w", err)
+	}
+	backend, store := q.stores.Active()
+	smallKey, largeKey := api.CoverKey(job.bookID, api.CoverSmallWidth), api.CoverKey(job.bookID, api.CoverLargeWidth)
+	err = putCover(ctx, store, smallKey, small)
 	if err == nil {
-		err = q.putCover(ctx, largeKey, large)
+		err = putCover(ctx, store, largeKey, large)
 	}
 	if err == nil {
-		err = q.catalog.SetCover(ctx, job.bookID, largeKey)
+		err = q.catalog.SetCover(ctx, job.bookID, largeKey, backend)
 	}
 	if err != nil {
-		return errors.Join(err, q.store.Delete(ctx, smallKey), q.store.Delete(ctx, largeKey))
+		return errors.Join(err, store.Delete(ctx, smallKey), store.Delete(ctx, largeKey))
+	}
+	if old.CoverKey == largeKey && old.CoverBackend != backend {
+		q.deleteOldCover(ctx, job.bookID, old.CoverBackend, backend, [2]string{smallKey, largeKey})
 	}
 	return nil
 }
 
-func (q *CoverQueue) putCover(ctx context.Context, key string, img image.Image) error {
+// deleteOldCover deletes the files of a cover replaced by one on another backend,
+// unless the book's cover has moved away from newBackend since it was set. A
+// failure only leaves orphan files, so it is logged.
+func (q *CoverQueue) deleteOldCover(ctx context.Context, bookID int64, oldBackend, newBackend string, keys [2]string) {
+	files, err := q.catalog.BookFiles(ctx, bookID)
+	if err == nil && files.CoverBackend != newBackend {
+		return // moved back by the move job, which may need the old files
+	}
+	if err == nil {
+		var store storage.Storage
+		if store, err = q.stores.Get(oldBackend); err == nil {
+			err = errors.Join(store.Delete(ctx, keys[0]), store.Delete(ctx, keys[1]))
+		}
+	}
+	if err != nil {
+		q.log.WarnContext(ctx, "could not delete the old cover", "book_id", bookID, "backend", oldBackend, "err", err)
+	}
+}
+
+func putCover(ctx context.Context, store storage.Storage, key string, img image.Image) error {
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: coverQuality}); err != nil {
 		return fmt.Errorf("encode cover: %w", err)
 	}
-	return q.store.Put(ctx, key, &buf, int64(buf.Len()))
-}
-
-// coverKey returns the storage key of the cover of a book in one width.
-func coverKey(bookID int64, width int) string {
-	return "covers/" + strconv.FormatInt(bookID, 10) + "/" + strconv.Itoa(width) + ".jpg"
+	return store.Put(ctx, key, &buf, int64(buf.Len()))
 }
 
 // decodeCover decodes an image after checking its size, which a small file can

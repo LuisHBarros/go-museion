@@ -32,7 +32,7 @@ func newTestAPI(t *testing.T) *testAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	migrate(t, conn, "0002_library.up.sql", "0003_ingest.up.sql")
+	migrate(t, conn, "0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql")
 	svc := NewService(conn, dialect)
 	mux := http.NewServeMux()
 	open := func(next http.Handler) http.Handler { return next }

@@ -69,7 +69,8 @@ func TestImportBook(t *testing.T) {
 		b.ISBN != d.ISBN || b.Description != d.Description || b.Language != "en" || b.Format != FormatEPUB {
 		t.Errorf("book = %+v", b)
 	}
-	if b.StorageKey != d.StorageKey || b.SHA256 != "aa" || b.SizeBytes != 5<<30 || b.OriginalName != "hobbit.epub" || b.CoverKey != "" {
+	if b.StorageKey != d.StorageKey || b.SHA256 != "aa" || b.SizeBytes != 5<<30 || b.OriginalName != "hobbit.epub" || b.CoverKey != "" ||
+		b.StorageBackend != api.BackendLocal || b.CoverBackend != api.BackendLocal {
 		t.Errorf("file of the book = %+v", b)
 	}
 	if b.SeriesID == nil || *b.SeriesID != 1 || b.SeriesIndex != 0.5 || b.PublisherID == nil || *b.PublisherID != 1 {
@@ -161,6 +162,7 @@ func TestImportBookInvalidInput(t *testing.T) {
 		{"series index", func(d *api.BookDraft) { d.Series, d.SeriesIndex = "s", math.NaN() }, "series_index must be a finite number"},
 		{"long hash", func(d *api.BookDraft) { d.SHA256 = strings.Repeat("a", 65) }, "sha256 is too long (maximum 64 characters)"},
 		{"long file name", func(d *api.BookDraft) { d.OriginalName = strings.Repeat("a", 256) }, "original_name is too long (maximum 255 characters)"},
+		{"backend", func(d *api.BookDraft) { d.StorageBackend = "ftp" }, "storage_backend must be local or s3"},
 		{"not UTF-8", func(d *api.BookDraft) { d.OriginalName = "caf\xe9.epub" }, "original_name has an invalid character"},
 		{"date", func(d *api.BookDraft) {
 			far := time.Date(12000, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -224,12 +226,12 @@ func TestBookIDBySHA256(t *testing.T) {
 func TestUpdateKeepsFile(t *testing.T) {
 	a := newTestAPI(t)
 	before := a.imports(t, draft("aa"))
-	if err := a.svc.SetCover(t.Context(), before.ID, "covers/1/600.jpg"); err != nil {
+	if err := a.svc.SetCover(t.Context(), before.ID, "covers/1/600.jpg", api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("books/%d", before.ID)
 	body := a.do(t, "PUT", path, `{"title":"New","format":"epub","storage_key":"new"}`, http.StatusOK, nil)
-	if strings.Contains(body, "sha256") || strings.Contains(body, "cover_key") {
+	if strings.Contains(body, "sha256") || strings.Contains(body, "cover_key") || strings.Contains(body, "cover_backend") {
 		t.Errorf("response has new fields: %s", body)
 	}
 	after, err := a.svc.Books.Get(t.Context(), before.ID)
@@ -239,7 +241,8 @@ func TestUpdateKeepsFile(t *testing.T) {
 	if after.Title != "New" || after.StorageKey != "new" || !after.CreatedAt.Equal(before.CreatedAt) {
 		t.Errorf("updated = %+v", after)
 	}
-	if after.SHA256 != "aa" || after.SizeBytes != 5<<30 || after.OriginalName != "hobbit.epub" || after.CoverKey != "covers/1/600.jpg" {
+	if after.SHA256 != "aa" || after.SizeBytes != 5<<30 || after.OriginalName != "hobbit.epub" || after.CoverKey != "covers/1/600.jpg" ||
+		after.CoverBackend != api.BackendS3 {
 		t.Errorf("updated = %+v, want the file columns kept", after)
 	}
 }
@@ -248,16 +251,20 @@ func TestSetCover(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
 	for range 2 { // the same key again is not an error
-		if err := a.svc.SetCover(t.Context(), b.ID, "c.jpg"); err != nil {
+		if err := a.svc.SetCover(t.Context(), b.ID, "c.jpg", api.BackendS3); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
-	if err != nil || got.CoverKey != "c.jpg" || !got.UpdatedAt.After(b.UpdatedAt) || got.Title != b.Title {
+	if err != nil || got.CoverKey != "c.jpg" || got.CoverBackend != api.BackendS3 || !got.UpdatedAt.After(b.UpdatedAt) || got.Title != b.Title {
 		t.Errorf("book = %+v, %v; want the cover and a later updated_at", got, err)
 	}
-	if err := a.svc.SetCover(t.Context(), 99, "c.jpg"); !errors.Is(err, api.ErrNotFound) {
+	if err := a.svc.SetCover(t.Context(), 99, "c.jpg", api.BackendLocal); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("cover of an unknown book: %v, want ErrNotFound", err)
+	}
+	err = a.svc.SetCover(t.Context(), b.ID, "d.jpg", "S3")
+	if inputErr, ok := errors.AsType[*api.InputError](err); !ok || inputErr.Error() != "cover_backend must be local or s3" {
+		t.Errorf("cover on an unknown backend: %v, want an input error", err)
 	}
 }
 
@@ -302,7 +309,7 @@ func TestImportDatabaseErrors(t *testing.T) {
 	}
 	_, importErr := a.svc.ImportBook(t.Context(), draft("aa"))
 	_, _, findErr := a.svc.BookIDBySHA256(t.Context(), "aa")
-	coverErr := a.svc.SetCover(t.Context(), 1, "c.jpg")
+	coverErr := a.svc.SetCover(t.Context(), 1, "c.jpg", api.BackendLocal)
 	for _, err := range []error{importErr, findErr, coverErr} {
 		if err == nil || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrExists) {
 			t.Errorf("error = %v, want the cause", err)

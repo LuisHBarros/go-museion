@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -17,6 +18,30 @@ const (
 	MaxDescriptionLength  = 10000
 	MaxOriginalNameLength = 255
 )
+
+// The storage backends that can hold the file or the cover of a book.
+const (
+	BackendLocal = "local"
+	BackendS3    = "s3"
+)
+
+// ValidBackend reports whether name is one of the storage backends. The match is
+// exact, so "S3" is not valid.
+func ValidBackend(name string) bool {
+	return name == BackendLocal || name == BackendS3
+}
+
+// The widths, in pixels, of the cover files made for a book. A book records the
+// key of the large one; the small one sits next to it, as CoverKey names them.
+const (
+	CoverSmallWidth = 300
+	CoverLargeWidth = 600
+)
+
+// CoverKey returns the storage key of the cover of a book in one width.
+func CoverKey(bookID int64, width int) string {
+	return "covers/" + strconv.FormatInt(bookID, 10) + "/" + strconv.Itoa(width) + ".jpg"
+}
 
 // Errors callers can check for with errors.Is:
 //   - ErrNotFound: there is no book with the id.
@@ -36,26 +61,40 @@ type InputError struct {
 func (e *InputError) Error() string { return e.Field + " " + e.Reason }
 
 // BookDraft is a book to import. Its authors, publisher and series are names; an
-// empty Publisher or Series means it has none.
+// empty Publisher or Series means it has none. StorageBackend is the backend that
+// holds the file at StorageKey; empty means BackendLocal.
 type BookDraft struct {
-	Title        string
-	ISBN         string
-	Description  string
-	Language     string
-	Format       string // epub | pdf | cbz | cbr
-	StorageKey   string
-	SHA256       string // lowercase hex
-	SizeBytes    int64
-	OriginalName string
-	Authors      []string // main author first
-	Publisher    string
-	Series       string
-	SeriesIndex  float64
-	PublishedAt  *time.Time
-	GenreIDs     []int64
+	Title          string
+	ISBN           string
+	Description    string
+	Language       string
+	Format         string // epub | pdf | cbz | cbr
+	StorageKey     string
+	StorageBackend string // local | s3
+	SHA256         string // lowercase hex
+	SizeBytes      int64
+	OriginalName   string
+	Authors        []string // main author first
+	Publisher      string
+	Series         string
+	SeriesIndex    float64
+	PublishedAt    *time.Time
+	GenreIDs       []int64
 }
 
-// Catalog is the part of the library that creates books from files.
+// StoredFiles says where the file and the cover of a book are. CoverKey is empty
+// if the book has no cover; CoverBackend then has no meaning.
+type StoredFiles struct {
+	BookID         int64
+	StorageKey     string
+	StorageBackend string
+	CoverKey       string
+	CoverBackend   string
+}
+
+// Catalog is the part of the library that creates books from files and keeps
+// track of where they are stored. A backend that is not valid, as told by
+// ValidBackend, gives an *InputError.
 type Catalog interface {
 	// BookIDBySHA256 returns the book whose file has this hash, if any.
 	BookIDBySHA256(ctx context.Context, sum string) (id int64, found bool, err error)
@@ -64,7 +103,22 @@ type Catalog interface {
 	// without a letter or digit are skipped. It returns an *InputError for
 	// invalid input, such as an unknown genre, and ErrExists for a duplicate.
 	ImportBook(ctx context.Context, d BookDraft) (bookID int64, err error)
-	// SetCover records the storage key of the book's cover. It returns
-	// ErrNotFound if there is no such book.
-	SetCover(ctx context.Context, bookID int64, coverKey string) error
+	// SetCover records the storage key of the book's cover and the backend
+	// that holds it. It returns ErrNotFound if there is no such book.
+	SetCover(ctx context.Context, bookID int64, coverKey, backend string) error
+
+	// BookFiles returns where the file and cover of the book are, or
+	// ErrNotFound.
+	BookFiles(ctx context.Context, bookID int64) (StoredFiles, error)
+	// FilesToMove returns at most limit books, by id after afterID, whose file
+	// or cover is not on the target backend. Start with afterID 0 and go on
+	// from the last id returned; an empty result means there are no more.
+	FilesToMove(ctx context.Context, target string, afterID int64, limit int) ([]StoredFiles, error)
+	// CountFilesToMove returns how many books FilesToMove would return in all.
+	CountFilesToMove(ctx context.Context, target string) (int64, error)
+	// SetStorageBackend records the backend that holds the book's file, and
+	// SetCoverBackend the one that holds its cover. They return ErrNotFound if
+	// there is no such book. Neither changes the book's updated_at.
+	SetStorageBackend(ctx context.Context, bookID int64, backend string) error
+	SetCoverBackend(ctx context.Context, bookID int64, backend string) error
 }

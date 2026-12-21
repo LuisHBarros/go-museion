@@ -40,32 +40,6 @@ func (s *Service) BookIDBySHA256(ctx context.Context, sum string) (id int64, fou
 	return id, true, nil
 }
 
-// SetCover records the storage key of the book's cover. It returns ErrNotFound if
-// there is no such book.
-func (s *Service) SetCover(ctx context.Context, bookID int64, coverKey string) error {
-	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, updated_at = ? WHERE id = ?",
-		coverKey, time.Now().UTC(), bookID)
-	if err != nil {
-		return fmt.Errorf("set cover: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("set cover: %w", err)
-	}
-	if n > 0 {
-		return nil
-	}
-	// MySQL counts the rows that changed, so the book may still be there.
-	err = s.dialect.QueryRow(ctx, s.conn, "SELECT id FROM books WHERE id = ?", bookID).Scan(&bookID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("set cover: %w", err)
-	}
-	return nil
-}
-
 // ImportBook finds or creates the authors, publisher and series of d by slug and
 // creates the book with its links, all in one transaction. Names without a letter
 // or digit are skipped. It returns an *InputError for invalid input, such as an
@@ -169,7 +143,11 @@ func buildImportedBook(d api.BookDraft) (*Book, error) {
 		return nil, err
 	}
 	b.SHA256, b.SizeBytes, b.OriginalName = d.SHA256, d.SizeBytes, d.OriginalName
+	if d.StorageBackend != "" {
+		b.StorageBackend = d.StorageBackend
+	}
 	return b, firstError(
+		checkBackend("storage_backend", b.StorageBackend),
 		checkText("sha256", b.SHA256, maxSHA256Length),
 		checkText("original_name", b.OriginalName, maxOriginalNameLength),
 	)

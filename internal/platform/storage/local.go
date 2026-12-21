@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"strings"
 	"syscall"
 )
 
@@ -79,7 +78,7 @@ func (l *Local) writeFile(ctx context.Context, name string, r io.Reader, size in
 		return err
 	}
 	if size >= 0 && n != size {
-		return fmt.Errorf("content does not have the expected size of %d bytes", size)
+		return sizeError(size)
 	}
 	return f.Sync()
 }
@@ -135,31 +134,8 @@ func (l *Local) Exists(ctx context.Context, key string) (bool, error) {
 	return !info.IsDir(), nil
 }
 
-// checkCall returns an error if the key is not valid or ctx is already done.
-func checkCall(ctx context.Context, key string) error {
-	// fs.ValidPath refuses empty, absolute and unclean paths, but allows ".".
-	if !fs.ValidPath(key) || key == "." || strings.ContainsAny(key, "\\\x00") {
-		return fmt.Errorf("%w: %q", ErrInvalidKey, key)
-	}
-	return ctx.Err()
-}
-
 // isMissing reports whether err means there is no such file. ENOTDIR is returned
 // for "a/b" when "a" is a file.
 func isMissing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
-}
-
-// contextReader reads from r until cancelled, the Err method of a context, returns
-// an error.
-type contextReader struct {
-	cancelled func() error
-	r         io.Reader
-}
-
-func (c *contextReader) Read(p []byte) (int, error) {
-	if err := c.cancelled(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
 }

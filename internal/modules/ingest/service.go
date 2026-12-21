@@ -31,6 +31,14 @@ type Covers interface {
 	Enqueue(ctx context.Context, bookID int64, sha256 string, image []byte) bool
 }
 
+// Stores gives the storage backends: the active one, where new files go, and the
+// others by name, which hold files stored before the active one changed.
+// *storage.Registry implements it.
+type Stores interface {
+	Active() (name string, store storage.Storage)
+	Get(name string) (storage.Storage, error)
+}
+
 // Options configure a Service. TempDir holds each file while it is checked; no
 // other Service may use it at the same time. MaxBytes is the maximum size of a
 // file.
@@ -41,7 +49,7 @@ type Options struct {
 
 // Service runs the ingest pipeline. It can be shared between goroutines.
 type Service struct {
-	store   storage.Storage
+	stores  Stores
 	catalog api.Catalog
 	covers  Covers
 	opts    Options
@@ -53,9 +61,10 @@ type Service struct {
 	locks [256]sync.Mutex
 }
 
-// NewService returns a Service. It creates opts.TempDir if needed, and removes
+// NewService returns a Service, which stores each file on the backend active when
+// it is imported. It creates opts.TempDir if needed, and removes
 // the files a crash may have left there.
-func NewService(store storage.Storage, catalog api.Catalog, covers Covers, opts Options, log *slog.Logger) (*Service, error) {
+func NewService(stores Stores, catalog api.Catalog, covers Covers, opts Options, log *slog.Logger) (*Service, error) {
 	if err := os.MkdirAll(opts.TempDir, 0o750); err != nil {
 		return nil, fmt.Errorf("ingest: create temp dir: %w", err)
 	}
@@ -69,7 +78,7 @@ func NewService(store storage.Storage, catalog api.Catalog, covers Covers, opts 
 		}
 	}
 	return &Service{
-		store: store, catalog: catalog, covers: covers, opts: opts, log: log,
+		stores: stores, catalog: catalog, covers: covers, opts: opts, log: log,
 		parsers: map[string]metadata.Parser{
 			"epub": metadata.EPUB{},
 			"pdf":  metadata.PDF{},
@@ -216,13 +225,19 @@ func (s *Service) parse(ctx context.Context, f *received) (meta *metadata.Metada
 }
 
 // storeAndImport stores the file first: a file without a book is harmless, a
-// book without its file is not.
+// book without its file is not. It uses the backend active when it starts for
+// the whole import, so a failed one is cleaned up where its file went even if
+// the active backend changes meanwhile. A file already on that backend under
+// the key may be another book's, so it is never deleted. Files on the other
+// backends are not touched.
 func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDraft) (int64, error) {
-	existed, err := s.store.Exists(ctx, d.StorageKey)
+	backend, store := s.stores.Active()
+	d.StorageBackend = backend
+	existed, err := store.Exists(ctx, d.StorageKey)
 	if err != nil {
 		return 0, fmt.Errorf("ingest: look up file: %w", err)
 	}
-	if err := s.store.Put(ctx, d.StorageKey, io.NewSectionReader(f.file, 0, f.size), f.size); err != nil {
+	if err := store.Put(ctx, d.StorageKey, io.NewSectionReader(f.file, 0, f.size), f.size); err != nil {
 		return 0, fmt.Errorf("ingest: store file: %w", err)
 	}
 	id, err := s.catalog.ImportBook(ctx, d)
@@ -238,8 +253,8 @@ func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDra
 	}
 	// Any doubt about whether a book uses the file means it stays.
 	if !existed && newErr == nil && !errors.Is(err, api.ErrExists) {
-		if delErr := s.store.Delete(ctx, d.StorageKey); delErr != nil {
-			s.log.ErrorContext(ctx, "could not remove the file of a failed import", "key", d.StorageKey, "err", delErr)
+		if delErr := store.Delete(ctx, d.StorageKey); delErr != nil {
+			s.log.ErrorContext(ctx, "could not remove the file of a failed import", "backend", backend, "key", d.StorageKey, "err", delErr)
 		}
 	}
 	return 0, fmt.Errorf("ingest: import book: %w", err)
