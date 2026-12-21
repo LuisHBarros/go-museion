@@ -136,7 +136,10 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not load the server options: %w", err)
 	}
-	libraryService := library.NewService(conn, dialect)
+	libraryService := library.NewService(conn, dialect, stores)
+	if err := libraryService.BackfillSearch(ctx); err != nil {
+		return nil, nil, fmt.Errorf("backfill book search: %w", err)
+	}
 	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
 	ingestService, err := ingest.NewService(stores, libraryService, covers, serverOptions, ingest.Options{
 		TempDir: filepath.Join(cfg.DataDir, "tmp"),
@@ -159,14 +162,19 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
 	authService := auth.NewService(conn, dialect, serverOptions)
-	authHandler := auth.NewHandler(authService, logger)
+	authHandler := auth.NewHandler(authService, logger, cfg.TrustedProxies...)
 	authHandler.Routes(mux)
 
 	// Any user can browse the library; only sudo can change it.
 	requireSudo := func(next http.Handler) http.Handler {
 		return authHandler.RequireRole(auth.RoleSudo, next)
 	}
-	library.NewHandler(libraryService, logger).Routes(mux, authHandler.RequireAuth, requireSudo)
+	if err := authService.InitReaderKey(ctx); err != nil {
+		return nil, nil, fmt.Errorf("initialize reader links: %w", err)
+	}
+	libraryHandler := library.NewHandler(libraryService, logger)
+	libraryHandler.Routes(mux, authHandler.RequireLibrary, requireSudo)
+	libraryHandler.ReaderRoutes(mux, authHandler.RequireReader)
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 	settings.NewServerHandler(serverOptions, authService, logger).Routes(mux, requireSudo)

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -145,15 +144,6 @@ func readXML(r io.Reader) []byte {
 		data = data[:bytes.LastIndexByte(data, '>')+1] // not inside a character
 	}
 	return data
-}
-
-// isCoverFile tells whether the covers package can decode the image name.
-func isCoverFile(name string) bool {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".jpg", ".jpeg", ".png", ".webp":
-		return true
-	}
-	return false
 }
 
 var xmlEncoding = regexp.MustCompile(`^\s*<\?xml[^>]*\sencoding\s*=\s*["']([^"']*)["']`)

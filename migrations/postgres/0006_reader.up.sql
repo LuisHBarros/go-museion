@@ -1,0 +1,6 @@
+ALTER TABLE users ADD COLUMN disabled BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE server_secrets (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    signing_key BYTEA NOT NULL
+);

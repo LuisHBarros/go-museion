@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -289,12 +290,16 @@ func TestLoginSuccessResetsUsername(t *testing.T) {
 func TestLoginLockoutByIP(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newLockoutService(t)
-
-	// One failure each on many usernames, known or not, from the same IP.
-	for i := range testMaxAttempts {
+	failLogins(t, svc, "bob", testIP, testMaxAttempts)
+	_, _, err := svc.Login(ctx, "bob", testPassword, testIP)
+	checkLocked(t, err, testLockout)
+	if _, _, err := svc.Login(ctx, "alice", testPassword, testIP); err != nil {
+		t.Fatal(err)
+	}
+	for i := testMaxAttempts; i < 10*testMaxAttempts; i++ {
 		failLogins(t, svc, fmt.Sprintf("nobody%d", i), testIP, 1)
 	}
-	_, _, err := svc.Login(ctx, "alice", testPassword, testIP)
+	_, _, err = svc.Login(ctx, "alice", testPassword, testIP)
 	checkLocked(t, err, testLockout)
 	// alice herself has no failures, so another IP gets in.
 	if _, _, err := svc.Login(ctx, "alice", testPassword, "198.51.100.7"); err != nil {
@@ -424,5 +429,16 @@ func TestLoginSuccessDoesNotCountAgainstIP(t *testing.T) {
 	}
 	if svc.limiter.hasKey(ipKey(testIP)) {
 		t.Error("successful logins were counted against the IP")
+	}
+}
+
+func TestTrustedProxy(t *testing.T) {
+	h := NewHandler(nil, nil, netip.MustParsePrefix("10.0.0.0/8"))
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/", nil)
+	r.RemoteAddr = "10.0.0.2:123"
+	r.Header.Add("X-Forwarded-For", "192.0.2.1, 203.0.113.7")
+	r.Header.Add("X-Forwarded-For", "10.0.0.1")
+	if got := h.clientIP(r); got != "203.0.113.7" {
+		t.Fatal(got)
 	}
 }

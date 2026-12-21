@@ -41,6 +41,13 @@ func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
 	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
 		t.Fatalf("apply schema: %v", err)
 	}
+	schema, err = os.ReadFile("../../../migrations/sqlite/0006_reader.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
+		t.Fatal(err)
+	}
 	return NewService(conn, db.SQLite, newFakeOptions())
 }
 

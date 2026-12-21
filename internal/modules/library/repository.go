@@ -28,9 +28,10 @@ var (
 // Repository reads and writes the rows of one table. It does not validate or
 // normalize what it is given; that is up to Catalog.
 type Repository[T any] struct {
-	db db.Querier
-	d  db.Dialect
-	t  *table[T]
+	db     db.Querier
+	d      db.Dialect
+	t      *table[T]
+	filter bookFilter
 }
 
 // newRepository returns a Repository that runs its queries on conn, which is
@@ -47,7 +48,13 @@ func (r *Repository[T]) Create(ctx context.Context, item *T) (int64, error) {
 	if err != nil {
 		return 0, r.writeError("create", err)
 	}
-	return id, r.insertLinks(ctx, id, item)
+	if err := r.insertLinks(ctx, id, item); err != nil {
+		return 0, err
+	}
+	if r.t.name == "books" {
+		return id, r.refreshSearch(ctx, id)
+	}
+	return id, nil
 }
 
 // Update replaces every column of the row with this id except the fixed ones of
@@ -63,7 +70,10 @@ func (r *Repository[T]) Update(ctx context.Context, id int64, item *T) error {
 			return fmt.Errorf("clear %s: %w", l.table, err)
 		}
 	}
-	return r.insertLinks(ctx, id, item)
+	if err := r.insertLinks(ctx, id, item); err != nil {
+		return err
+	}
+	return r.refreshSearch(ctx, id)
 }
 
 // Delete removes the row with this id. It returns ErrNotFound when there is none
@@ -88,6 +98,17 @@ func (r *Repository[T]) Delete(ctx context.Context, id int64) error {
 
 // Get returns the row with this id, or ErrNotFound.
 func (r *Repository[T]) Get(ctx context.Context, id int64) (*T, error) {
+	item, err := r.getRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.loadLinks(ctx, []*T{item}); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func (r *Repository[T]) getRow(ctx context.Context, id int64) (*T, error) {
 	item := new(T)
 	err := r.db.QueryRowContext(ctx, r.d.Rebind(r.selectFrom()+" WHERE id = ?"), id).Scan(r.t.dests(item)...)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -95,9 +116,6 @@ func (r *Repository[T]) Get(ctx context.Context, id int64) (*T, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("query %s by id: %w", r.t.name, err)
-	}
-	if err := r.loadLinks(ctx, []*T{item}); err != nil {
-		return nil, err
 	}
 	return item, nil
 }
@@ -132,8 +150,12 @@ func (r *Repository[T]) List(ctx context.Context, limit, offset int) ([]*T, erro
 
 func (r *Repository[T]) listRows(ctx context.Context, limit, offset int) ([]*T, error) {
 	// LOWER, because only MySQL ignores case when sorting by default.
-	q := r.d.Rebind(r.selectFrom() + " ORDER BY LOWER(" + r.t.orderBy + "), id LIMIT ? OFFSET ?")
-	rows, err := r.db.QueryContext(ctx, q, limit, offset)
+	order := r.filter.order
+	if order == "" {
+		order = "LOWER(" + r.t.orderBy + "), id"
+	}
+	q := r.d.Rebind(r.selectFrom() + r.filter.where() + " ORDER BY " + order + " LIMIT ? OFFSET ?")
+	rows, err := r.db.QueryContext(ctx, q, append(r.filter.args, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +174,7 @@ func (r *Repository[T]) listRows(ctx context.Context, limit, offset int) ([]*T, 
 // Count returns how many rows the table has.
 func (r *Repository[T]) Count(ctx context.Context) (int64, error) {
 	var n int64
-	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+r.t.name).Scan(&n); err != nil {
+	if err := r.db.QueryRowContext(ctx, r.d.Rebind("SELECT COUNT(*) FROM "+r.t.name+r.filter.where()), r.filter.args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count %s: %w", r.t.name, err)
 	}
 	return n, nil
@@ -229,4 +251,18 @@ func (r *Repository[T]) writeError(op string, err error) error {
 // placeholders returns n question marks separated by commas.
 func placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// searchRows selects at most 500 books before joining authors so a page
+// boundary never splits the authors of a book. The predicate is internal SQL.
+func (r *Repository[T]) searchRows(ctx context.Context, where string, args ...any) (*sql.Rows, error) {
+	const query = `SELECT b.id, b.title, COALESCE(s.name,''), COALESCE(p.name,''), COALESCE(a.name,'')
+ FROM (SELECT id,title,series_id,publisher_id FROM books WHERE `
+	const joins = ` ORDER BY id LIMIT 500) b
+ LEFT JOIN series s ON b.series_id=s.id
+ LEFT JOIN publishers p ON b.publisher_id=p.id
+ LEFT JOIN book_authors ba ON b.id=ba.book_id
+ LEFT JOIN authors a ON a.id=ba.author_id
+ ORDER BY b.id,ba.position`
+	return r.db.QueryContext(ctx, r.d.Rebind(query+where+joins), args...)
 }

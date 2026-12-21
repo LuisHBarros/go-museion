@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -16,8 +17,9 @@ const (
 
 // Handler exposes the library service over HTTP.
 type Handler struct {
-	svc *Service
-	log *slog.Logger
+	indexes pageCache
+	svc     *Service
+	log     *slog.Logger
 }
 
 // NewHandler returns a Handler for svc. Clients only see a generic message for
@@ -72,7 +74,7 @@ type resource[T, In, Out any] struct {
 	path    string
 	name    string // singular, for error messages
 	catalog *Catalog[T, In]
-	respond func(*T) Out
+	respond func(context.Context, *T) Out
 	log     *slog.Logger
 }
 
@@ -92,14 +94,23 @@ func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusBadRequest, "offset must be a number from 0")
 		return
 	}
-	items, total, err := res.catalog.List(r.Context(), limit, offset)
+	var filter bookFilter
+	if res.catalog.table.name == "books" {
+		parsed, err := parseFilter(r.URL.RawQuery, res.catalog.dialect)
+		if err != nil {
+			res.fail(w, r, err)
+			return
+		}
+		filter = parsed
+	}
+	items, total, err := res.catalog.list(r.Context(), limit, offset, filter)
 	if err != nil {
 		res.fail(w, r, err)
 		return
 	}
 	out := make([]Out, len(items)) // never nil, so no items is [] and not null
 	for i, item := range items {
-		out[i] = res.respond(item)
+		out[i] = res.respond(r.Context(), item)
 	}
 	httpjson.Write(w, http.StatusOK, listResponse[Out]{Items: out, Total: total})
 }
@@ -114,7 +125,7 @@ func (res resource[T, In, Out]) get(w http.ResponseWriter, r *http.Request) {
 		res.fail(w, r, err)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, res.respond(item))
+	httpjson.Write(w, http.StatusOK, res.respond(r.Context(), item))
 }
 
 func (res resource[T, In, Out]) create(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +138,7 @@ func (res resource[T, In, Out]) create(w http.ResponseWriter, r *http.Request) {
 		res.fail(w, r, err)
 		return
 	}
-	httpjson.Write(w, http.StatusCreated, res.respond(item))
+	httpjson.Write(w, http.StatusCreated, res.respond(r.Context(), item))
 }
 
 func (res resource[T, In, Out]) update(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +155,7 @@ func (res resource[T, In, Out]) update(w http.ResponseWriter, r *http.Request) {
 		res.fail(w, r, err)
 		return
 	}
-	httpjson.Write(w, http.StatusOK, res.respond(item))
+	httpjson.Write(w, http.StatusOK, res.respond(r.Context(), item))
 }
 
 func (res resource[T, In, Out]) delete(w http.ResponseWriter, r *http.Request) {

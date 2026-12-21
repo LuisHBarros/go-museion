@@ -157,8 +157,8 @@ func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email
 // hands to the client once: only its hash is stored, so it cannot be recovered
 // later. The client sends it back to authenticate and to Logout.
 //
-// clientIP is the address the request came from. Once the username or the IP
-// has LoginMaxAttempts failed logins within LoginLockout, Login returns a
+// Login allows LoginMaxAttempts failures per username and ten times that
+// per client IP within LoginLockout. At either limit it returns a
 // *LockedOutError (matching ErrTooManyAttempts) without checking the password,
 // until the oldest of those failures leaves the window. A successful login
 // clears the username's failures, not the IP's.

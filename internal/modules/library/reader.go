@@ -1,0 +1,117 @@
+package library
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"path"
+	"strconv"
+	"time"
+
+	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/storage"
+)
+
+// ReaderRoutes registers downloads, pages and covers behind a resource-specific guard.
+func (h *Handler) ReaderRoutes(mux *http.ServeMux, guard func(string, http.Handler) http.Handler) {
+	mux.Handle("GET /library/books/{id}/file", guard("file", http.HandlerFunc(h.file)))
+	mux.Handle("GET /library/books/{id}/cover", guard("cover", http.HandlerFunc(h.cover)))
+	mux.Handle("GET /library/books/{id}/pages", guard("page", http.HandlerFunc(h.pages)))
+	mux.Handle("GET /library/books/{id}/pages/{n}", guard("page", http.HandlerFunc(h.pages)))
+}
+
+func (h *Handler) fail(w http.ResponseWriter, req *http.Request, err error) {
+	if errors.Is(err, ErrNotFound) {
+		httpjson.Error(w, 404, "not found")
+		return
+	}
+	h.log.ErrorContext(req.Context(), "read book", "book_id", req.PathValue("id"), "err", err)
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		httpjson.Error(w, 404, "file not found")
+	case errors.Is(err, storage.ErrUnknownBackend):
+		httpjson.Error(w, 503, "storage unavailable")
+	default:
+		httpjson.Error(w, 500, "could not read book")
+	}
+}
+
+var mediaTypes = map[Format]string{
+	FormatEPUB: "application/epub+zip", FormatPDF: "application/pdf",
+	FormatCBZ: "application/vnd.comicbook+zip", FormatCBR: "application/vnd.comicbook-rar",
+}
+
+func inlineHeaders(w http.ResponseWriter, contentType string) {
+	h := w.Header()
+	h.Set("Content-Type", contentType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Set("Content-Disposition", "inline")
+}
+
+func immutable(w http.ResponseWriter, hash, suffix string) {
+	if hash == "" {
+		// Manual catalog entries have no content hash.
+		w.Header().Set("Cache-Control", "private, no-cache")
+		return
+	}
+	w.Header().Set("ETag", `"`+hash+suffix+`"`)
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+}
+
+func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
+	id, ok := pathID(w, req)
+	if !ok {
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Hour))
+	f, info, err := h.svc.OpenFile(req.Context(), id)
+	if err != nil {
+		h.fail(w, req, err)
+		return
+	}
+	defer f.Close()
+	b := info.Book
+	inlineHeaders(w, mediaTypes[b.Format])
+	immutable(w, b.SHA256, "")
+	if req.URL.Query().Get("download") == "1" {
+		name := b.OriginalName
+		if name == "" {
+			name = path.Base(b.StorageKey)
+		}
+		disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name})
+		// Quote simple ASCII tokens too. Keep MIME's encoding for non-ASCII names.
+		if disposition == "attachment; filename="+name {
+			disposition = "attachment; filename=" + strconv.Quote(name)
+		}
+		w.Header().Set("Content-Disposition", disposition)
+	}
+	http.ServeContent(w, req, "", info.ModTime, f)
+}
+
+func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
+	id, ok := pathID(w, req)
+	if !ok {
+		return
+	}
+	width, ok := queryInt(req, "size", api.CoverSmallWidth)
+	if !ok || (width != api.CoverSmallWidth && width != api.CoverLargeWidth) {
+		httpjson.Error(w, 400, "size must be 300 or 600")
+		return
+	}
+	f, info, err := h.svc.OpenCover(req.Context(), id, width)
+	if err != nil {
+		h.fail(w, req, err)
+		return
+	}
+	defer f.Close()
+	inlineHeaders(w, "image/jpeg")
+	b := info.Book
+	tag := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", b.CoverKey, width, b.UpdatedAt.UnixNano())))
+	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, tag))
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeContent(w, req, "", info.ModTime, f)
+}

@@ -6,6 +6,8 @@ import (
 	"io"
 	"time"
 
+	"go-museion/internal/platform/comic"
+
 	"github.com/nwaples/rardecode/v2"
 )
 
@@ -32,13 +34,13 @@ func (CBR) Parse(ctx context.Context, r io.ReaderAt, size int64) (*Metadata, err
 	if err != nil {
 		return nil, fmt.Errorf("opening rar: %w", err)
 	}
-	var comic rarComic
-	_ = comic.read(rr) // what was read before the error is still good
+	var archive rarComic
+	_ = archive.read(rr) // what was read before the error is still good
 	if err := src.failure(ctx); err != nil {
 		return nil, err
 	}
-	m := parseComicInfo(comic.info)
-	m.Cover = comic.cover
+	m := parseComicInfo(archive.info)
+	m.Cover = archive.cover
 	return m, nil
 }
 
@@ -72,7 +74,7 @@ func (c *rarComic) read(rr *rardecode.Reader) (err error) {
 			return err
 		}
 		if !header.IsDir {
-			c.visit(comicPath(header.Name), header.UnPackedSize, rr)
+			c.visit(comic.CleanName(header.Name), header.UnPackedSize, rr)
 		}
 	}
 	return nil
@@ -82,7 +84,7 @@ func (c *rarComic) read(rr *rardecode.Reader) (err error) {
 // read, such as an encrypted one, is ignored. size is what its header claims.
 func (c *rarComic) visit(name string, size int64, r io.Reader) {
 	switch {
-	case isCoverFile(name) && size <= maxCoverBytes && (c.cover == nil || comparePages(name, c.coverName) < 0):
+	case comic.IsImage(name) && size <= maxCoverBytes && (c.cover == nil || comic.ComparePages(name, c.coverName) < 0):
 		if data, err := readCover(r); err == nil {
 			c.cover, c.coverName = data, name
 		}

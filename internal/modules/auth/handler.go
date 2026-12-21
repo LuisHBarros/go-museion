@@ -6,6 +6,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,14 +17,15 @@ import (
 
 // Handler exposes the auth service over HTTP.
 type Handler struct {
-	svc *Service
-	log *slog.Logger
+	trusted []netip.Prefix
+	svc     *Service
+	log     *slog.Logger
 }
 
 // NewHandler returns a Handler for svc. Clients only see a generic message for
 // unexpected errors; the cause goes to log.
-func NewHandler(svc *Service, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handler {
+	return &Handler{trusted: trusted, svc: svc, log: log}
 }
 
 // Routes registers the auth endpoints on mux:
@@ -99,7 +102,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password, clientIP(r))
+	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password, h.clientIP(r))
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -121,12 +124,28 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// clientIP is the host part of r.RemoteAddr. X-Forwarded-For is ignored: it
-// can be forged, and there is no trusted proxy setting yet.
-func clientIP(r *http.Request) string {
+func (h *Handler) trusts(ip netip.Addr) bool {
+	return slices.ContainsFunc(h.trusted, func(p netip.Prefix) bool { return p.Contains(ip.Unmap()) })
+}
+
+func (h *Handler) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !h.trusts(ip) {
+		return host
+	}
+	chain := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for _, part := range slices.Backward(chain) {
+		addr, err := netip.ParseAddr(strings.TrimSpace(part))
+		if err != nil || addr.Zone() != "" {
+			return host
+		}
+		if !h.trusts(addr) {
+			return addr.Unmap().String()
+		}
 	}
 	return host
 }

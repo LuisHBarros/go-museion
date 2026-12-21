@@ -57,3 +57,12 @@ func removeAccents(s string) string {
 	}
 	return out
 }
+
+// SearchText lowercases and separates words at punctuation, retaining Unicode
+// letters and numbers. Query words and stored metadata use the same rules.
+func SearchText(s string) string {
+	words := strings.FieldsFunc(strings.ToLower(removeAccents(s)), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	return strings.Join(words, " ")
+}

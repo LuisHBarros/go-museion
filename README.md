@@ -133,7 +133,7 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - After `login_max_attempts` failed logins (default 5) within
   `login_lockout_minutes` (default 15), login answers `429` with `Retry-After`,
   even with the right password. Failures are counted per username and per
-  client IP (the connection address; `X-Forwarded-For` is ignored). A
+  client IP (with ten times the username limit). A
   successful login resets the username's count.
 - Registration is closed by default. The first account can always register;
   after that, `POST /auth/register` answers `403` unless sudo sets
@@ -261,6 +261,41 @@ Request bodies:
 
 Errors: `400` invalid input, `404` not found, `409` duplicate or still in use.
 
+### Reader
+
+Run `make migrate-up` before starting the upgraded server. Book list and detail
+responses include relative `file_url` and `cover_url` links valid for one hour.
+Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
+Anyone with a link can read that resource until expiry. Keep query strings out
+of access logs. Deleting the row in `server_secrets` rotates the signing key on
+next use. Disabling an account (`users.disabled`) also blocks its links.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET, HEAD | `/library/books/{id}/file` | Original file with byte ranges. Add `download=1` for an attachment. |
+| GET, HEAD | `/library/books/{id}/cover` | JPEG at `size=300` (default) or `size=600`, or 404 if absent. |
+| GET | `/library/books/{id}/pages` | CBZ or CBR page count and ordered names. Unknown dimensions are zero. |
+| GET | `/library/books/{id}/pages/{n}` | JPEG, PNG, GIF or WebP image, numbered from zero. |
+
+Comics also have a signed `pages_url`. To read an image, append `/{n}` to its
+path and keep the query string. The reader accepts up to 5,000 images per
+archive and 50 MiB per page. Solid RAR files can take longer to seek.
+
+### Book search
+
+`GET /library/books?q=acao&genre_id=1&format=cbz&format=cbr` returns
+`{items, total}`. The total counts all matching books before pagination.
+
+- `q` takes 2–100 characters. The first eight words must all match the title,
+  authors, series or publisher, ignoring case and accents. Punctuation separates words.
+- Combine `author_id`, `series_id`, `publisher_id` and `genre_id` with one ID
+  each. Repeat `format` to include any of `epub`, `pdf`, `cbz` and `cbr`.
+- Use `sort=title` (default), `sort=newest`, or `sort=series` with `series_id`.
+  Pagination uses `limit` (1–200, default 50) and `offset` (default 0).
+
+After migration, startup fills the search text for existing books in batches
+of 500. Metadata edits update it in the same transaction.
+
 ### Ingest
 
 | Method | Path                    | Auth | Body                  | Response                                    |
@@ -375,6 +410,7 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `DB_USER`       | —        | Database user (not for SQLite)                         |
 | `DB_PASSWORD`   | —        | Database password (not for SQLite)                     |
 | `CORS_ORIGINS`  | empty    | Allowed browser origins, comma-separated; empty = off  |
+| `TRUSTED_PROXIES` | empty | Comma-separated CIDRs of trusted reverse proxies |
 | `DATA_DIR`      | `./data` | Local backend, and temp files (always needed)          |
 | `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file; default and ceiling of `upload_max_mb` |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
@@ -390,6 +426,16 @@ Everything else that can change at runtime is in the
 [server options](#server-options). Database settings, `CORS_ORIGINS`, S3
 credentials, `DATA_DIR` and `LIBRARY_PATHS` stay in the environment only:
 they are needed before the database opens, are secret, or are host paths.
+
+### Reverse proxies
+
+With the defaults, five failures lock one username and 50 failures lock an IP
+for the same sliding window. Without configuration, clients behind a reverse
+proxy share its IP limit. Set `TRUSTED_PROXIES` to a comma-separated list of
+proxy CIDRs (for example `127.0.0.1/32,::1/128`). Only list proxies that set
+or append the connecting address to `X-Forwarded-For`. The server trusts this
+header only from those networks and uses the first untrusted IP from the right.
+An empty list (default) uses the connection address.
 
 ## Development
 
@@ -419,6 +465,11 @@ AWS_ACCESS_KEY_ID=museion AWS_SECRET_ACCESS_KEY=museion-secret make test
 ```
 
 The tests create the bucket.
+
+To include the reader integration test, create an empty local database named
+`museion_test` with a user of the same name. Set `TEST_READER_DRIVER` to
+`postgres` or `mysql`, set `TEST_READER_PORT` and `TEST_READER_PASSWORD`, then
+run `make test`. The test applies the migrations and rolls them back.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
 every push and PR, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
