@@ -74,13 +74,12 @@ type uploadResponse struct {
 	Results []uploadResult `json:"results"`
 }
 
-// requestError ends an upload: the request itself is wrong, not one file.
+// requestError ends an upload: the request itself is wrong, not one file. It is the
+// answer to send, not an error value.
 type requestError struct {
 	status int
 	msg    string
 }
-
-func (e *requestError) Error() string { return e.msg }
 
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxFilesPerUpload*h.svc.maxBytes()+maxOverheadBytes)

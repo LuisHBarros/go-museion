@@ -346,7 +346,7 @@ func copyObject(ctx context.Context, src, dst storage.Storage, o object) (bool, 
 	if err != nil {
 		return false, fmt.Errorf("open %q: %w", o.key, err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	var sum hash.Hash
 	var body io.Reader = r
 	if o.verifyHash {
@@ -385,7 +385,7 @@ func verifyCopy(ctx context.Context, s storage.Storage, key string, size int64, 
 	if err != nil {
 		return fmt.Errorf("verify %q: %w", key, err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	if info.Size != size {
 		return fmt.Errorf("verify %q: the copy has %d bytes, not %d", key, info.Size, size)
 	}

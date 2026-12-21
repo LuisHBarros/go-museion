@@ -110,7 +110,7 @@ func readZipCover(f *zip.File) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	return readCover(rc)
 }
 
@@ -132,7 +132,7 @@ func readZipXML(f *zip.File) []byte {
 	if err != nil {
 		return nil
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	return readXML(rc)
 }
 

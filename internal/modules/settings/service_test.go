@@ -316,3 +316,14 @@ func TestStartMoveChecksTarget(t *testing.T) {
 		t.Errorf("cancel without a move: %v, want ErrNoMove", err)
 	}
 }
+
+func TestNewS3(t *testing.T) {
+	client, err := newS3(t.Context(), storage.S3Options{Bucket: "books", Endpoint: "http://127.0.0.1:1"})
+	if err != nil || client == nil {
+		t.Errorf("newS3 = %v, %v, want a client", client, err)
+	}
+	// A nil *storage.S3 in the interface would not be nil.
+	if client, err := newS3(t.Context(), storage.S3Options{}); err == nil || client != nil {
+		t.Errorf("newS3 without a bucket = %v, %v, want nil and an error", client, err)
+	}
+}

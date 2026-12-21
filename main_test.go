@@ -236,14 +236,14 @@ func testPDF(t *testing.T) []byte {
 		"<< /Title (Dune) /Author (Frank Herbert) >>",
 	} {
 		offsets = append(offsets, b.Len())
-		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, object)
+		_, _ = fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, object)
 	}
 	xref := b.Len()
 	b.WriteString("xref\n0 7\n0000000000 65535 f \n")
 	for _, off := range offsets {
-		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+		_, _ = fmt.Fprintf(&b, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	_, _ = fmt.Fprintf(&b, "trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
 	return b.Bytes()
 }
 
@@ -391,7 +391,7 @@ func TestUploadOutlivesServerTimeouts(t *testing.T) {
 		if err == nil {
 			_, err = io.Copy(pw, form.Body)
 		}
-		pw.CloseWithError(err)
+		_ = pw.CloseWithError(err)
 	}()
 	req, err := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/library/books/upload", pr)
 	if err != nil {
@@ -403,7 +403,7 @@ func TestUploadOutlivesServerTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusCreated {
 		t.Errorf("status = %d, want 201", res.StatusCode)
 	}

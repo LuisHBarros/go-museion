@@ -75,7 +75,7 @@ func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, req, err)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b := info.Book
 	inlineHeaders(w, mediaTypes[b.Format])
 	immutable(w, b.SHA256, "")
@@ -109,7 +109,7 @@ func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, req, err)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	inlineHeaders(w, "image/jpeg")
 	b := info.Book
 	tag := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", b.CoverKey, width, b.UpdatedAt.UnixNano())))

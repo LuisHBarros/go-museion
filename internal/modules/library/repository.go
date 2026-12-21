@@ -159,7 +159,7 @@ func (r *Repository[T]) listRows(ctx context.Context, limit, offset int) ([]*T, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var items []*T
 	for rows.Next() {
 		item := new(T)
@@ -225,7 +225,7 @@ func (r *Repository[T]) loadLink(ctx context.Context, l link[T], items []*T) err
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var owner, target int64
 		if err := rows.Scan(&owner, &target); err != nil {

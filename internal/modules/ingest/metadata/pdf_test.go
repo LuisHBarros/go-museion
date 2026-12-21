@@ -43,14 +43,14 @@ func (f *pdfFixture) bytes() []byte {
 	offsets := make([]int, len(f.objs))
 	for i, o := range f.objs {
 		offsets[i] = b.Len()
-		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+		_, _ = fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
 	}
 	xref := b.Len()
-	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(f.objs)+1)
+	_, _ = fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(f.objs)+1)
 	for _, off := range offsets {
-		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+		_, _ = fmt.Fprintf(&b, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n", len(f.objs)+1, f.trailer, xref)
+	_, _ = fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R %s >>\nstartxref\n%d\n%%%%EOF\n", len(f.objs)+1, f.trailer, xref)
 	return b.Bytes()
 }
 
@@ -66,18 +66,18 @@ func (f *pdfFixture) compressed() []byte {
 	for i, o := range f.objs {
 		if strings.Contains(o, "endstream") {
 			entries[i+1] = [3]int{1, b.Len(), 0}
-			fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+			_, _ = fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
 			continue
 		}
 		entries[i+1] = [3]int{2, objStm, index}
-		fmt.Fprintf(&head, "%d %d ", i+1, body.Len())
+		_, _ = fmt.Fprintf(&head, "%d %d ", i+1, body.Len())
 		body.WriteString(o + "\n")
 		index++
 	}
 	entries[objStm] = [3]int{1, b.Len(), 0}
 	stm := pdfStream(fmt.Sprintf("/Type /ObjStm /N %d /First %d /Filter /FlateDecode", index, head.Len()),
 		pdfDeflate(append(head.Bytes(), body.Bytes()...)))
-	fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", objStm, stm)
+	_, _ = fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", objStm, stm)
 
 	xref := b.Len()
 	entries[xrefNum] = [3]int{1, xref, 0}
@@ -90,7 +90,7 @@ func (f *pdfFixture) compressed() []byte {
 	}
 	dict := fmt.Sprintf("/Type /XRef /Size %d /W [1 4 1] /Root 1 0 R %s /Filter /FlateDecode "+
 		"/DecodeParms << /Predictor 12 /Columns 6 >>", xrefNum+1, f.trailer)
-	fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n", xrefNum, pdfStream(dict, pdfDeflate(rows)), xref)
+	_, _ = fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\nstartxref\n%d\n%%%%EOF\n", xrefNum, pdfStream(dict, pdfDeflate(rows)), xref)
 	return b.Bytes()
 }
 
@@ -673,22 +673,22 @@ func newPDFHugeFile(gap int64, startxref bool) pdfHugeFile {
 	f := pdfBook("<< /Title (Huge) >>", "", "q 600 0 0 800 0 0 cm /Im0 Do Q", "/XObject << /Im0 7 0 R /Im1 8 0 R >>", pdfDCTImage(300, 400, ""))
 	var head, tail bytes.Buffer
 	head.WriteString("%PDF-1.4\n")
-	offsets := []int64{}
+	var offsets []int64
 	for i, o := range f.objs {
 		offsets = append(offsets, int64(head.Len()))
-		fmt.Fprintf(&head, "%d 0 obj\n%s\nendobj\n", i+1, o)
+		_, _ = fmt.Fprintf(&head, "%d 0 obj\n%s\nendobj\n", i+1, o)
 	}
 	offsets = append(offsets, int64(head.Len()))
-	fmt.Fprintf(&head, "8 0 obj\n<< /Subtype /Image /Width 1 /Height 1 /Length %d >>\nstream\n", gap)
+	_, _ = fmt.Fprintf(&head, "8 0 obj\n<< /Subtype /Image /Width 1 /Height 1 /Length %d >>\nstream\n", gap)
 	tail.WriteString("\nendstream\nendobj\n")
 	xref := int64(head.Len()) + gap + int64(tail.Len())
 	tail.WriteString("xref\n0 9\n0000000000 65535 f \n")
 	for _, off := range offsets {
-		fmt.Fprintf(&tail, "%010d 00000 n \n", off)
+		_, _ = fmt.Fprintf(&tail, "%010d 00000 n \n", off)
 	}
 	tail.WriteString("trailer\n<< /Size 9 /Root 1 0 R /Info 5 0 R >>\n")
 	if startxref {
-		fmt.Fprintf(&tail, "startxref\n%d\n%%%%EOF\n", xref)
+		_, _ = fmt.Fprintf(&tail, "startxref\n%d\n%%%%EOF\n", xref)
 	}
 	return pdfHugeFile{head: head.Bytes(), tail: tail.Bytes(), gap: gap}
 }

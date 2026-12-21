@@ -442,8 +442,8 @@ An empty list (default) uses the connection address.
 ```sh
 make help          # list targets
 make test          # tests with -race, writes coverage.out
-make cover-check   # tests + minimum coverage (65%)
-make lint          # gofmt, go vet, module boundaries, govulncheck, golangci-lint
+make cover-check   # tests + minimum coverage (65% in total, 50% per function)
+make lint          # gofmt, go vet, module boundaries, dead code, govulncheck, golangci-lint
 make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)

@@ -1,8 +1,10 @@
 BIN := bin/museion
 MIN_COVERAGE := 65 # percent of all statements; raise it as coverage grows
+MIN_FUNC_COVERAGE := 50 # percent of each function, like Qodana's GoCoverageInspection
+DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/go.mod
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules vuln tidy-check test cover-check loadtest migrate-up migrate-down
+.PHONY: help start build lint lint-modules deadcode vuln tidy-check test cover-check loadtest migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -13,7 +15,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules vuln ## gofmt, go vet, module boundaries, govulncheck and golangci-lint, like CI
+lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -22,6 +24,10 @@ lint: lint-modules vuln ## gofmt, go vet, module boundaries, govulncheck and gol
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
 
+deadcode: ## Fail if a function is used by neither the commands nor the tests
+	@out=$$(go run $(DEADCODE) -test ./...) || exit 1; \
+	test -z "$$out" || { echo "$$out"; exit 1; }
+
 vuln: ## Fail if a dependency or the Go version has a known vulnerability
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
@@ -29,16 +35,22 @@ tidy-check: ## Fail if go.mod/go.sum are not tidy
 	go mod tidy
 	git diff --exit-code go.mod go.sum
 
+# -coverpkg counts what a test runs in other packages too. Every package then reports
+# every block, so awk adds them up: Qodana also reads coverage.out.
 test: ## Run tests with the race detector and write coverage.out
-	go test ./... -race -coverprofile=coverage.out
+	go test ./... -race -coverpkg=./... -coverprofile=coverage.out
+	@awk 'NR == 1 { print; next } { n[$$1 " " $$2] += $$3 } \
+		END { for (block in n) print block, n[block] | "sort" }' coverage.out > coverage.out.tmp
+	@mv coverage.out.tmp coverage.out
 
-cover-check: test ## Run the tests and fail if total coverage is below MIN_COVERAGE
-	@go tool cover -func=coverage.out | awk -v min=$(MIN_COVERAGE) ' \
-		/^total:/ { found = 1; total = $$3 + 0 } \
+cover-check: test ## Run the tests and fail if the total or a function has too little coverage
+	@go tool cover -func=coverage.out | awk -v min=$(MIN_COVERAGE) -v min_func=$(MIN_FUNC_COVERAGE) ' \
+		/^total:/ { found = 1; total = $$3 + 0; next } \
+		$$3 + 0 < min_func { low = 1; printf "%s %s: %s covered (minimum %s%%)\n", $$1, $$2, $$3, min_func } \
 		END { \
 			if (!found) { print "no total in coverage.out"; exit 1 } \
 			printf "total coverage: %.1f%% (minimum %s%%)\n", total, min; \
-			exit total < min \
+			exit total < min || low \
 		}'
 
 loadtest: ## Run the load tests (build tag loadtest)

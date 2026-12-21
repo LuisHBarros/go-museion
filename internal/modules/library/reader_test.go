@@ -91,7 +91,7 @@ func TestOpenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if info.Size != 4 || info.Book.ID != b.ID {
 		t.Fatal(info)
 	}

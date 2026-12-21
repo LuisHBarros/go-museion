@@ -194,10 +194,6 @@ func (d *pdfDoc) pixelRows(sd types.StreamDict, filters []types.PDFFilter, p *pd
 		}
 		return bytes.NewReader(data)
 	}
-	zr, err := zlib.NewReader(bufio.NewReader(d.raw(sd)))
-	if err != nil {
-		return nil
-	}
 	parm := func(name string, missing int) int {
 		if n, ok := filters[0].DecodeParms[name].(types.Integer); ok {
 			return n.Value()
@@ -205,18 +201,28 @@ func (d *pdfDoc) pixelRows(sd types.StreamDict, filters []types.PDFFilter, p *pd
 		return missing
 	}
 	predictor := parm("Predictor", 1)
-	if predictor == 1 {
-		return zr
-	}
-	if parm("Columns", 1) != p.width || parm("Colors", 1) != p.components() || parm("BitsPerComponent", 8) != p.bits {
+	if predictor != 1 &&
+		(parm("Columns", 1) != p.width || parm("Colors", 1) != p.components() || parm("BitsPerComponent", 8) != p.bits) {
 		return nil
 	}
+	zr, err := zlib.NewReader(bufio.NewReader(d.raw(sd)))
+	if err != nil {
+		return nil
+	}
+	return p.undoPredictor(zr, predictor)
+}
+
+// undoPredictor returns a reader of the pixels in r, or nil if the predictor is not
+// supported. Predictor 1 means that there is none.
+func (p *pdfPixels) undoPredictor(r io.Reader, predictor int) io.Reader {
 	step := max(p.components()*p.bits/8, 1)
 	switch {
+	case predictor == 1:
+		return r
 	case predictor >= 10:
-		return &pdfPNGReader{r: zr, step: step, row: make([]byte, p.rowSize()), last: make([]byte, p.rowSize())}
+		return &pdfPNGReader{r: r, step: step, row: make([]byte, p.rowSize()), last: make([]byte, p.rowSize())}
 	case predictor == 2 && p.bits == 8:
-		return &pdfTIFFReader{r: zr, step: step, row: make([]byte, p.rowSize())}
+		return &pdfTIFFReader{r: r, step: step, row: make([]byte, p.rowSize())}
 	}
 	return nil
 }

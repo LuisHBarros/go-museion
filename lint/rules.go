@@ -4,6 +4,9 @@
 // gocritic's ruleguard, see .golangci.yml. They are read, never compiled into the
 // server. The build tag hides them from go build, but not from go mod tidy, which
 // must keep the dsl package in go.mod.
+//
+// golangci-lint does not notice a change to this file while its results are cached:
+// run golangci-lint cache clean after editing it.
 package lint
 
 import "github.com/quasilyte/go-ruleguard/dsl"
@@ -69,4 +72,55 @@ func constantSQL(m dsl.Matcher) {
 		Where(!m["q"].Const && (m["q"].Node.Is(`BinaryExpr`) || m["q"].Text.Matches(`^fmt\.(Sprintf|Sprint)\(`)) && !exempt(m)).
 		At(m["q"]).
 		Report(message)
+}
+
+// uncheckedError wants the error of fmt.Fprint, Fprintf, Fprintln and of a pipe's
+// CloseWithError handled, or dropped on purpose with _ =. It is the same rule as
+// Qodana's GoUnhandledErrorResult. errcheck finds the other calls, but it skips
+// CloseWithError, and fmt.Fprint* to a bytes.Buffer, a strings.Builder or os.Stderr.
+func uncheckedError(m dsl.Matcher) {
+	m.Import("fmt")
+	m.Import("io")
+
+	m.Match(
+		`fmt.Fprint($*_)`,
+		`fmt.Fprintf($*_)`,
+		`fmt.Fprintln($*_)`,
+	).
+		Where(m["$$"].Node.Parent().Is(`ExprStmt`)).
+		Report(`unhandled error; check it, or drop it with _, _ = if the write can't fail or nothing can be done`)
+
+	m.Match(`$pipe.CloseWithError($_)`).
+		Where((m["pipe"].Type.Is(`*io.PipeWriter`) || m["pipe"].Type.Is(`*io.PipeReader`)) &&
+			(m["$$"].Node.Parent().Is(`ExprStmt`) || m["$$"].Node.Parent().Is(`DeferStmt`))).
+		Report(`unhandled error; it is always nil, so drop it with _ =`)
+}
+
+// nilSlice wants an empty slice declared as nil, which allocates nothing. It is the
+// same rule as Qodana's GoPreferNilSlice. A nil slice is null in JSON: where the
+// answer must be [], use make.
+func nilSlice(m dsl.Matcher) {
+	m.Match(
+		`$x := []$t{}`,
+		`var $x = []$t{}`,
+	).
+		Report(`declare it with var $x []$t, or with make([]$t, 0) if it must be [] in JSON`)
+}
+
+// deferClose wants whatever must be closed to be closed by a defer, returned, or kept
+// in a field for someone who does it, right after the check of the error. No way out
+// of the function can then leak it. It is a stricter form of Qodana's GoResourceLeak. Tests are
+// exempt: they use t.Cleanup.
+func deferClose(m dsl.Matcher) {
+	m.Import("io")
+
+	m.Match(
+		`$f, $err := $_($*_); if $err != nil { $*_ }; $next`,
+		`$f, $_, $err := $_($*_); if $err != nil { $*_ }; $next`,
+	).
+		Where(m["f"].Type.Implements(`io.Closer`) &&
+			!m["next"].Text.Matches(`^(defer |return |\w+\.\w+ = )`) &&
+			!m.File().Name.Matches(`_test\.go$`)).
+		At(m["f"]).
+		Report(`defer the Close of $f, or return it, right after checking $err`)
 }

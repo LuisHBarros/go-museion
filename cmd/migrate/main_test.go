@@ -81,7 +81,11 @@ func (w workspace) migrate(t *testing.T, wantCode int, wantStderr []string, args
 	cmd.Dir = w.dir
 	cmd.Env = []string{
 		runMainEnv + "=1", "DB_DRIVER=sqlite", "DB_NAME=" + w.dbPath,
-		"GORACE=atexit_sleep_ms=0", // under -race, don't wait 1s at every exit
+		"GORACE=atexit_sleep_ms=0",              // under -race, don't wait 1s at every exit
+		"GOCOVERDIR=" + os.Getenv("GOCOVERDIR"), // set by go test -cover, to count what this process runs
+	}
+	if dir := os.Getenv("GOCOVERDIR"); dir != "" {
+		cmd.Env = append(cmd.Env, "GOCOVERDIR="+dir) // counts the code this process runs, see make test
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

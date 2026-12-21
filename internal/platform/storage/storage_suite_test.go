@@ -51,7 +51,7 @@ func checkContent(t *testing.T, s Storage, key, want string) {
 	if err != nil {
 		t.Fatalf("Open(%q): %v", key, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	got, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func testOpenSeeks(t *testing.T, s Storage) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	read := func(n int) string {
 		t.Helper()
 		buf := make([]byte, n)
@@ -314,7 +314,7 @@ func testConcurrentPuts(t *testing.T, s Storage) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	got, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatal(err)

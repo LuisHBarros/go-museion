@@ -52,7 +52,7 @@ func (s *Service) readerKey(ctx context.Context) ([]byte, error) {
 
 func signature(key []byte, uid, id int64, kind string, exp int64) string {
 	mac := hmac.New(sha256.New, key)
-	fmt.Fprintf(mac, "%d|%d|%s|%d", uid, id, kind, exp)
+	_, _ = fmt.Fprintf(mac, "%d|%d|%s|%d", uid, id, kind, exp)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 

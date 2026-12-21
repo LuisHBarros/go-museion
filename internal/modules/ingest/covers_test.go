@@ -68,7 +68,7 @@ func (s *coverFakeStore) Delete(ctx context.Context, key string) error {
 func (s *coverFakeStore) keys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	keys := []string{}
+	var keys []string
 	for key := range s.objects {
 		keys = append(keys, key)
 	}

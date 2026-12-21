@@ -81,7 +81,7 @@ func (r *Repository[T]) searchBooks(ctx context.Context, where string, args ...a
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var books []searchBook
 	for rows.Next() {
 		var id int64

@@ -280,7 +280,7 @@ func TestS3ReaderFailsWhenReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	mustPut(t, s, "a", "new")
 	if got, err := io.ReadAll(f); err == nil {
 		t.Errorf("read %q from a replaced object", got)
@@ -310,7 +310,7 @@ func TestS3ServiceErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	fake.fail = func(*http.Request) bool { return true }
 	checkErr := func(op string, err error) {
 		t.Helper()
