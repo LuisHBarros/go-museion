@@ -1,0 +1,23 @@
+meta {
+  name: Delete author
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/library/authors/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{authorId}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Sudo only. 409 while a book still uses it.
+}

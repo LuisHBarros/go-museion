@@ -1,0 +1,19 @@
+meta {
+  name: Setup
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/setup
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  `needs_setup` is true until the first account exists.
+}

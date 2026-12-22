@@ -1,0 +1,19 @@
+meta {
+  name: Get file move
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/settings/storage/migrate
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only.
+}

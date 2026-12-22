@@ -1,0 +1,27 @@
+meta {
+  name: File
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/library/books/:id/file
+  body: none
+  auth: inherit
+}
+
+params:query {
+  ~download: 1
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Needs an uploaded book. Enable `download` to get an attachment.
+}

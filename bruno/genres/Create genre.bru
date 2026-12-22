@@ -1,0 +1,32 @@
+meta {
+  name: Create genre
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/library/genres
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Fantasy",
+    "description": "Magic and invented worlds"
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("genreId", res.body.id);
+  }
+}
+
+docs {
+  Sudo only.
+}

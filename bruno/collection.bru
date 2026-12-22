@@ -1,0 +1,39 @@
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{token}}
+}
+
+vars:pre-request {
+  baseUrl: http://localhost:8000
+  username: admin
+  email: admin@example.com
+  password: {{process.env.MUSEION_PASSWORD}}
+  newPassword: {{process.env.MUSEION_NEW_PASSWORD}}
+  token: 
+  authorId: 
+  genreId: 
+  publisherId: 
+  seriesId: 
+  bookId: 
+  fileUrl: 
+  coverUrl: 
+}
+
+docs {
+  # go-museion
+  
+  1. Copy `.env.example` to `.env` and set `MUSEION_PASSWORD`. Git ignores `.env`.
+     The other variables are in the collection's Vars tab; no environment is needed.
+  2. On a fresh database run `auth/Register`: the first user becomes `sudo`.
+  3. Run `auth/Login`. It keeps the token in memory, and every other request uses it.
+  
+  The Create requests keep the new id (`authorId`, `bookId`, ...) in memory for the
+  requests after them. That value wins over the one in the Vars tab.
+  Create an author, genre, publisher and series before `books/Create book`.
+  
+  Send requests one by one. Running the whole collection would also change the
+  password, the storage backend and the server options.
+}

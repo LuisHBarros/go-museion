@@ -1,0 +1,32 @@
+meta {
+  name: Use local storage
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/settings/storage
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "active_backend": "local",
+    "s3": {
+      "bucket": "",
+      "region": "",
+      "endpoint": "",
+      "prefix": "",
+      "path_style": false
+    }
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. This also clears the S3 settings, and answers 409 while files are on S3: keep the same `s3` values then.
+}

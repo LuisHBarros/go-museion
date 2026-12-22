@@ -1,0 +1,32 @@
+meta {
+  name: Create publisher
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/library/publishers
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Allen & Unwin",
+    "logo": ""
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("publisherId", res.body.id);
+  }
+}
+
+docs {
+  Sudo only.
+}

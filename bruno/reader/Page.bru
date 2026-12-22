@@ -1,0 +1,24 @@
+meta {
+  name: Page
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/library/books/:id/pages/:n
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+  n: 0
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Numbered from zero.
+}

@@ -1,0 +1,23 @@
+meta {
+  name: Pages
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/library/books/:id/pages
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  CBZ and CBR only.
+}

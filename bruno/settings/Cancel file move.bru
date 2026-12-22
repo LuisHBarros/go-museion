@@ -1,0 +1,19 @@
+meta {
+  name: Cancel file move
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/settings/storage/migrate
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. 409 if no move is running.
+}
