@@ -1,0 +1,25 @@
+meta {
+  name: Start file move
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/settings/storage/migrate
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "target": "local"
+  }
+}
+
+assert {
+  res.status: eq 202
+}
+
+docs {
+  Sudo only. `target` must be the active backend.
+}

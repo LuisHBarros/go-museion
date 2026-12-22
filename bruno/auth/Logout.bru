@@ -1,0 +1,21 @@
+meta {
+  name: Logout
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/auth/logout
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 204
+}
+
+script:post-response {
+  if (res.status === 204) {
+    bru.deleteVar("token");
+  }
+}

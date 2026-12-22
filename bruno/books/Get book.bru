@@ -1,0 +1,26 @@
+meta {
+  name: Get book
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/library/books/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+script:post-response {
+  if (res.status === 200) {
+    bru.setVar("fileUrl", res.body.file_url);
+    bru.setVar("coverUrl", res.body.cover_url);
+  }
+}

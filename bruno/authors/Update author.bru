@@ -1,0 +1,31 @@
+meta {
+  name: Update author
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/library/authors/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{authorId}}
+}
+
+body:json {
+  {
+    "name": "John Ronald Reuel Tolkien",
+    "image": "",
+    "nationality": "GB"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Omitted fields are cleared.
+}

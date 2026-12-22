@@ -1,0 +1,36 @@
+meta {
+  name: List books
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/library/books?limit=50&offset=0&sort=title
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 50
+  offset: 0
+  sort: title
+  ~q: hobbit
+  ~author_id: {{authorId}}
+  ~genre_id: {{genreId}}
+  ~publisher_id: {{publisherId}}
+  ~series_id: {{seriesId}}
+  ~format: epub
+  ~format: cbz
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Enable the filters you need.
+
+  - `q`: 2 to 100 characters
+  - `format`: epub, pdf, cbz or cbr; repeat it to include several
+  - `sort`: title, newest, or series (needs `series_id`)
+}

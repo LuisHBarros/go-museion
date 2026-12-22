@@ -1,0 +1,19 @@
+meta {
+  name: Get publisher
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/library/publishers/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{publisherId}}
+}
+
+assert {
+  res.status: eq 200
+}

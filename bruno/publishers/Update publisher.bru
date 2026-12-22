@@ -1,0 +1,30 @@
+meta {
+  name: Update publisher
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/library/publishers/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{publisherId}}
+}
+
+body:json {
+  {
+    "name": "George Allen & Unwin",
+    "logo": ""
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Omitted fields are cleared.
+}

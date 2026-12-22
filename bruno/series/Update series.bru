@@ -1,0 +1,29 @@
+meta {
+  name: Update series
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/library/series/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{seriesId}}
+}
+
+body:json {
+  {
+    "name": "Tales of Middle-earth"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Omitted fields are cleared.
+}

@@ -1,0 +1,23 @@
+meta {
+  name: Delete publisher
+  type: http
+  seq: 5
+}
+
+delete {
+  url: {{baseUrl}}/library/publishers/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{publisherId}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Sudo only. 409 while a book still uses it.
+}

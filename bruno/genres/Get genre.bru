@@ -1,0 +1,19 @@
+meta {
+  name: Get genre
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/library/genres/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{genreId}}
+}
+
+assert {
+  res.status: eq 200
+}

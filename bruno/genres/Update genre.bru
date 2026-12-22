@@ -1,0 +1,30 @@
+meta {
+  name: Update genre
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/library/genres/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{genreId}}
+}
+
+body:json {
+  {
+    "name": "High Fantasy",
+    "description": "Epic stories in invented worlds"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Omitted fields are cleared.
+}

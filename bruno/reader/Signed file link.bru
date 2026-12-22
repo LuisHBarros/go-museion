@@ -1,0 +1,19 @@
+meta {
+  name: Signed file link
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}{{fileUrl}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  No token: the link is signed and lasts one hour. Run `books/Get book` first to get it.
+}

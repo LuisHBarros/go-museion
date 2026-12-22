@@ -1,0 +1,31 @@
+meta {
+  name: Create series
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/library/series
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "name": "Middle-earth"
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("seriesId", res.body.id);
+  }
+}
+
+docs {
+  Sudo only.
+}

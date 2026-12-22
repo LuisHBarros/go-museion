@@ -1,0 +1,19 @@
+meta {
+  name: Scan folders
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/library/scan
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Scans `LIBRARY_PATHS` and answers when done, which can take long. 409 if a scan is running.
+}

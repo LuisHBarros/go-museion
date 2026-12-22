@@ -1,0 +1,19 @@
+meta {
+  name: Get author
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/library/authors/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{authorId}}
+}
+
+assert {
+  res.status: eq 200
+}

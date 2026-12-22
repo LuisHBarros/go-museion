@@ -1,0 +1,40 @@
+meta {
+  name: Update book
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/library/books/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+body:json {
+  {
+    "title": "The Hobbit, or There and Back Again",
+    "isbn": "9780261103283",
+    "description": "Bilbo's journey",
+    "language": "en",
+    "format": "epub",
+    "storage_key": "books/the-hobbit.epub",
+    "series_id": {{seriesId}},
+    "series_index": 1,
+    "publisher_id": {{publisherId}},
+    "author_ids": [{{authorId}}],
+    "genre_ids": [{{genreId}}],
+    "published_at": "1937-09-21"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Omitted fields are cleared.
+}

@@ -1,0 +1,19 @@
+meta {
+  name: Get series
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/library/series/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{seriesId}}
+}
+
+assert {
+  res.status: eq 200
+}
