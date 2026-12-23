@@ -4,7 +4,7 @@ MIN_FUNC_COVERAGE := 50 # percent of each function, like Qodana's GoCoverageInsp
 DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/go.mod
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules deadcode vuln tidy-check test cover-check loadtest migrate-up migrate-down
+.PHONY: help start build lint lint-modules deadcode vuln tidy-check test cover-check loadtest smoke migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -55,6 +55,10 @@ cover-check: test ## Run the tests and fail if the total or a function has too l
 
 loadtest: ## Run the load tests (build tag loadtest)
 	go test ./... -tags=loadtest -run 'Load' -timeout 20m
+
+smoke: ## Build the image and check it with the compose files (DB=postgres or mysql)
+	docker build --pull -t museion:smoke .
+	./scripts/smoke.sh museion:smoke $(or $(DB),sqlite)
 
 migrate-up: ## Apply all pending migrations to the .env database
 	go run ./cmd/migrate up
