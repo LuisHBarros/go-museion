@@ -129,6 +129,10 @@ func servePage(w http.ResponseWriter, req *http.Request, src io.ReaderAt, info F
 		httpjson.Error(w, 422, "invalid page image")
 		return
 	}
-	immutable(w, info.Book.SHA256, "-"+strconv.Itoa(n))
+	tag := info.Book.SHA256
+	if tag != "" {
+		tag += "-" + strconv.Itoa(n)
+	}
+	cacheHeaders(w, req, tag, cacheFile)
 	http.ServeContent(w, req, "", info.ModTime, bytes.NewReader(data))
 }

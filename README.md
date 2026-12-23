@@ -342,7 +342,18 @@ responses include relative `file_url` and `cover_url` links valid for one hour.
 Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
 Anyone with a link can read that resource until expiry. Keep query strings out
 of access logs. Deleting the row in `server_secrets` rotates the signing key on
-next use. Disabling an account also blocks its links.
+next use. Disabling an account also blocks its links. A link is for one book: once
+that book is deleted it answers `401`, even if a new book gets the same id.
+
+Browsers keep what a signed link gives them (files and pages for good, covers for a
+day). With a Bearer token the URL only has the id, so the answer is
+`Cache-Control: private, no-cache`: the browser asks each time, and gets a `304`
+if its copy is still right.
+
+> **Upgrading:** the `0011_book_uid` migration gives each book a `uid`, which the
+> links now cover. Links issued before the upgrade stop working; clients get new
+> ones with the next list or detail request. Files a browser cached with a Bearer
+> token before the upgrade stay in its cache until that is cleared.
 
 | Method | Path | Result |
 | --- | --- | --- |

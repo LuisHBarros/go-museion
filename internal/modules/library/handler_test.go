@@ -226,7 +226,7 @@ func TestCreateRefusesServerKeys(t *testing.T) {
 // only when the book is created or by the server, editable if PUT replaces it.
 func TestBookColumnsAreClassified(t *testing.T) {
 	fixed := []string{
-		"created_at", "sha256", "size_bytes", "original_name", "format", "storage_key",
+		"uid", "created_at", "sha256", "size_bytes", "original_name", "format", "storage_key",
 		"cover_key", "storage_backend", "cover_backend",
 	}
 	editable := []string{

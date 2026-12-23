@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,6 +90,92 @@ func TestUpdateKeepsFileReadable(t *testing.T) {
 	put(400, func(b *bookAnswer) { b.Format = "pdf" })
 	put(200, func(b *bookAnswer) { b.Title = "Sent back as it came" })
 	put(200, func(b *bookAnswer) { b.Format, b.StorageKey = "", "" })
+}
+
+// SQLite gives the id of the last book, once deleted, to the next one. The links to
+// the old book must not open the new one.
+func TestLinksDoNotSurviveTheirBook(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	comic := func(width int) []byte { return zipFile(t, testFile{"1.png", pngImage(t, width, 3)}) }
+	upload := func(name string, data []byte) (links readerLinks) {
+		t.Helper()
+		var got uploadAnswer
+		s.do(t, uploadRequest(t, "", testFile{name, data}), token, 201, &got)
+		if got.Results[0].BookID != 1 {
+			t.Fatalf("%s is book %d, want 1", name, got.Results[0].BookID)
+		}
+		s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
+		return links
+	}
+	paths := func(l readerLinks) []string {
+		return []string{l.File, l.Cover, l.Pages, strings.Replace(l.Pages, "?", "/0?", 1)}
+	}
+
+	old := upload("old.cbz", comic(2))
+	s.do(t, jsonRequest(t, "GET", old.File, ""), "", 200, nil)
+	s.do(t, jsonRequest(t, "DELETE", "/library/books/1", ""), token, 204, nil)
+	for _, link := range paths(old) {
+		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil) // no such book
+	}
+	current := upload("new.cbz", comic(4))
+	s.stop() // finishes the cover
+	for _, link := range paths(old) {
+		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil)
+	}
+	for _, link := range paths(current) {
+		s.do(t, jsonRequest(t, "GET", link, ""), "", 200, nil)
+	}
+}
+
+// With a bearer token the URL only has the id of the book, which another one can get
+// later, so a browser must ask before it uses its copy. A signed link is for one book.
+func TestCacheControl(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	s.do(t, uploadRequest(t, "", testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 2, 3)})}), token, 201, nil)
+	s.do(t, jsonRequest(t, "POST", "/library/books", `{"title":"Manual","format":"pdf","storage_key":"manual.pdf"}`), token, 201, nil)
+	s.stop()
+	if err := os.WriteFile(filepath.Join(s.dataDir, "manual.pdf"), testPDF(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var links, manual readerLinks
+	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
+	s.do(t, jsonRequest(t, "GET", "/library/books/2", ""), token, 200, &manual)
+
+	const (
+		ask       = "private, no-cache"
+		immutable = "private, max-age=31536000, immutable"
+	)
+	for _, tt := range []struct{ path, signed, wantSigned string }{
+		{"/library/books/1/file", links.File, immutable},
+		{"/library/books/1/pages/0", strings.Replace(links.Pages, "?", "/0?", 1), immutable},
+		{"/library/books/1/cover", links.Cover, "private, max-age=86400"},
+	} {
+		w := s.read(t, tt.path, token, nil)
+		tag := w.Header().Get("ETag")
+		if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != ask || tag == "" {
+			t.Errorf("%s with a token = %d, %q, tag %q; want %q", tt.path, w.Code, got, tag, ask)
+		}
+		w = s.read(t, tt.path, token, map[string]string{"If-None-Match": tag})
+		if got := w.Header().Get("Cache-Control"); w.Code != 304 || got != ask {
+			t.Errorf("%s unchanged = %d, %q; want 304 and %q", tt.path, w.Code, got, ask)
+		}
+		w = s.read(t, tt.signed, "", nil)
+		if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != tt.wantSigned || w.Header().Get("ETag") != tag {
+			t.Errorf("%s signed = %d, %q; want %q", tt.path, w.Code, got, tt.wantSigned)
+		}
+	}
+	// It is the token that lets this one through, not the link.
+	broken := strings.Replace(links.File, "sig=", "sig=x", 1)
+	if got := s.read(t, broken, token, nil); got.Code != 200 || got.Header().Get("Cache-Control") != ask {
+		t.Errorf("invalid link with a token = %d, %q; want %q", got.Code, got.Header().Get("Cache-Control"), ask)
+	}
+	// The file of a manual entry has no hash, so it can change behind its link.
+	w := s.read(t, manual.File, "", nil)
+	if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != ask || w.Header().Get("ETag") != "" {
+		t.Errorf("manual entry = %d, %q, tag %q; want %q and no tag", w.Code, got, w.Header().Get("ETag"), ask)
+	}
 }
 
 func checkSignedCover(t *testing.T, s *testServer, cover, token string) {

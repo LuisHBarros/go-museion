@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,6 +47,7 @@ func TestReaderDialect(t *testing.T) {
 		t.Fatal(list)
 	}
 	checkBackendDefaults(t, s, db.Dialect(driver))
+	checkBookUIDMigration(t, s, db.Dialect(driver))
 }
 
 func rollbackTestSchema(t *testing.T, s *testServer, driver string) {
@@ -70,6 +72,51 @@ func TestSQLiteBackendDefaults(t *testing.T) {
 	s := newTestServer(t)
 	s.stop()
 	checkBackendDefaults(t, s, db.SQLite)
+}
+
+func TestSQLiteBookUIDMigration(t *testing.T) {
+	s := newTestServer(t)
+	s.stop()
+	checkBookUIDMigration(t, s, db.SQLite)
+}
+
+// checkBookUIDMigration applies 0011 again on a database that has books, as an
+// upgrade does: each one gets its own uid.
+func checkBookUIDMigration(t *testing.T, s *testServer, dialect db.Dialect) {
+	t.Helper()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := dialect.Exec(t.Context(), s.conn, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migrate := func(file string) {
+		t.Helper()
+		schema, err := os.ReadFile(filepath.Join("migrations", string(dialect), file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(schema))
+	}
+	migrate("0011_book_uid.down.sql")
+	for i := range 50 {
+		exec(`INSERT INTO books
+ (title,sort_title,slug,isbn,description,language,format,storage_key,series_index,created_at,updated_at)
+ VALUES ('Old','Old','old','','','','pdf',?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, fmt.Sprintf("old/%d.pdf", i))
+	}
+	migrate("0011_book_uid.up.sql")
+
+	var books, uids, shortest int
+	if err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*), COUNT(DISTINCT uid), MIN(LENGTH(uid)) FROM books").
+		Scan(&books, &uids, &shortest); err != nil {
+		t.Fatal(err)
+	}
+	if books < 50 || uids != books || shortest != 32 {
+		t.Errorf("%d books have %d uids, the shortest of %d characters; want one of 32 each", books, uids, shortest)
+	}
+	if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET uid = 'same'"); !db.IsUniqueViolation(err) {
+		t.Errorf("two books with one uid: %v, want a unique violation", err)
+	}
 }
 
 // Omit all backend fields so the schema supplies the values, even if the

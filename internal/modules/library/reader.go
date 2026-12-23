@@ -2,6 +2,7 @@ package library
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"mime"
@@ -15,7 +16,12 @@ import (
 	"go-museion/internal/platform/storage"
 )
 
-const cacheControlHeader = "Cache-Control"
+// How long a browser may use what a signed link gave it without asking again. The
+// cover of a book can be made anew; its file never changes.
+const (
+	cacheFile  = "private, max-age=31536000, immutable"
+	cacheCover = "private, max-age=86400"
+)
 
 // ReaderRoutes registers downloads, pages and covers behind a resource-specific guard.
 func (h *Handler) ReaderRoutes(mux *http.ServeMux, guard func(string, http.Handler) http.Handler) {
@@ -54,14 +60,20 @@ func inlineHeaders(w http.ResponseWriter, contentType string) {
 	h.Set("Content-Disposition", "inline")
 }
 
-func immutable(w http.ResponseWriter, hash, suffix string) {
-	if hash == "" {
-		// Manual catalog entries have no content hash.
-		w.Header().Set(cacheControlHeader, "private, no-cache")
-		return
+// cacheHeaders sets the caching headers of content that tag identifies, or that
+// nothing does if tag is empty, as for manual catalog entries. A signed link is for one
+// book only, so its content can be kept as bySignedLink says. With a bearer token the
+// URL only has the id, which another book can get after a delete: the browser then has
+// to ask each time, and the tag still saves it the download.
+func cacheHeaders(w http.ResponseWriter, req *http.Request, tag, bySignedLink string) {
+	policy := "private, no-cache"
+	if tag != "" {
+		w.Header().Set("ETag", `"`+tag+`"`)
+		if req.URL.Query().Get("sig") != "" {
+			policy = bySignedLink
+		}
 	}
-	w.Header().Set("ETag", `"`+hash+suffix+`"`)
-	w.Header().Set(cacheControlHeader, "private, max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", policy)
 }
 
 func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
@@ -78,7 +90,7 @@ func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
 	defer func() { _ = f.Close() }()
 	b := info.Book
 	inlineHeaders(w, mediaTypes[b.Format])
-	immutable(w, b.SHA256, "")
+	cacheHeaders(w, req, b.SHA256, cacheFile)
 	if req.URL.Query().Get("download") == "1" {
 		name := b.OriginalName
 		if name == "" {
@@ -113,7 +125,6 @@ func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
 	inlineHeaders(w, "image/jpeg")
 	b := info.Book
 	tag := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", b.CoverKey, width, b.UpdatedAt.UnixNano())))
-	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, tag))
-	w.Header().Set(cacheControlHeader, "private, max-age=86400")
+	cacheHeaders(w, req, hex.EncodeToString(tag[:]), cacheCover)
 	http.ServeContent(w, req, "", info.ModTime, f)
 }

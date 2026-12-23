@@ -32,7 +32,8 @@ func newTestAPI(t *testing.T) *testAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	migrate(t, conn, "0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql", "0007_book_search.up.sql")
+	migrate(t, conn, "0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql", "0007_book_search.up.sql",
+		"0011_book_uid.up.sql")
 	svc := NewService(conn, dialect, nil)
 	mux := http.NewServeMux()
 	open := func(next http.Handler) http.Handler { return next }
@@ -52,6 +53,16 @@ func migrate(t *testing.T, conn *sql.DB, files ...string) {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
+}
+
+// uid returns the uid of the book with this id.
+func (a *testAPI) uid(t *testing.T, id int64) string {
+	t.Helper()
+	uid, err := a.svc.BookUID(t.Context(), id)
+	if err != nil || uid == "" {
+		t.Fatalf("uid of book %d = %q, %v", id, uid, err)
+	}
+	return uid
 }
 
 // do sends a request, checks the status and decodes the answer into dst, which

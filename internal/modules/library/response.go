@@ -87,10 +87,10 @@ func toBookResponse(ctx context.Context, b *Book) bookResponse {
 	}
 	var file, cover, pages string
 	if sign := authapi.ReaderSigner(ctx); sign != nil {
-		file = sign(b.ID, "file")
-		cover = sign(b.ID, "cover")
+		file = sign(b.ID, b.UID, "file")
+		cover = sign(b.ID, b.UID, "cover")
 		if b.Format == FormatCBZ || b.Format == FormatCBR {
-			pages = sign(b.ID, "page")
+			pages = sign(b.ID, b.UID, "page")
 		}
 	}
 	return bookResponse{

@@ -4,8 +4,9 @@ import "context"
 
 type signerKey struct{}
 
-// Signer builds a relative URL for one book and resource kind.
-type Signer func(bookID int64, kind string) string
+// Signer builds a relative URL for one book and resource kind. bookUID is the uid of
+// the book: the link stops working when another book gets its id.
+type Signer func(bookID int64, bookUID, kind string) string
 
 // WithReaderSigner makes the authenticated user's signer available to responses.
 func WithReaderSigner(ctx context.Context, sign Signer) context.Context {

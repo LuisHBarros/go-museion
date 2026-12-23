@@ -180,7 +180,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	}
 	libraryHandler := library.NewHandler(libraryService, logger)
 	libraryHandler.Routes(mux, authHandler.RequireLibrary, requireSudo)
-	libraryHandler.ReaderRoutes(mux, authHandler.RequireReader)
+	libraryHandler.ReaderRoutes(mux, authHandler.RequireReader(libraryService))
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
 	settings.NewHandler(settingsService, logger).Routes(mux, requireSudo)
 	settings.NewServerHandler(serverOptions, authService, logger).Routes(mux, requireSudo)

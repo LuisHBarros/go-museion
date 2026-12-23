@@ -254,7 +254,7 @@ func (r *Repository[T]) writeError(op string, err error) error {
 // querySummaries returns the books with these ids, without their authors.
 func querySummaries(ctx context.Context, conn db.Querier, d db.Dialect, ids []int64) (map[int64]*api.BookSummary, error) {
 	sign := authapi.ReaderSigner(ctx)
-	q := d.Rebind("SELECT id, title, slug, format, cover_key FROM books WHERE id IN (" + placeholders(len(ids)) + ")")
+	q := d.Rebind("SELECT id, uid, title, slug, format, cover_key FROM books WHERE id IN (" + placeholders(len(ids)) + ")")
 	rows, err := conn.QueryContext(ctx, q, anys(ids)...)
 	if err != nil {
 		return nil, err
@@ -263,12 +263,12 @@ func querySummaries(ctx context.Context, conn db.Querier, d db.Dialect, ids []in
 	books := make(map[int64]*api.BookSummary, len(ids))
 	for rows.Next() {
 		b := &api.BookSummary{Authors: []string{}}
-		var coverKey string
-		if err := rows.Scan(&b.ID, &b.Title, &b.Slug, &b.Format, &coverKey); err != nil {
+		var uid, coverKey string
+		if err := rows.Scan(&b.ID, &uid, &b.Title, &b.Slug, &b.Format, &coverKey); err != nil {
 			return nil, err
 		}
 		if coverKey != "" && sign != nil {
-			b.CoverURL = sign(b.ID, "cover")
+			b.CoverURL = sign(b.ID, uid, "cover")
 		}
 		books[b.ID] = b
 	}

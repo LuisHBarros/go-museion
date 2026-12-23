@@ -39,11 +39,14 @@ func TestSummaries(t *testing.T) {
 	if err := a.svc.SetCover(t.Context(), 2, "covers/2/600.jpg", api.BackendLocal); err != nil {
 		t.Fatal(err)
 	}
+	uid := a.uid(t, 2)
 	omens := api.BookSummary{ID: 1, Title: "Good Omens", Slug: "good-omens", Format: "epub", Authors: []string{"Neil Gaiman", "Terry Pratchett"}}
-	mort := api.BookSummary{ID: 2, Title: "Mort", Slug: "mort", Format: "pdf", CoverURL: "/2/cover", Authors: []string{"Terry Pratchett"}}
+	mort := api.BookSummary{ID: 2, Title: "Mort", Slug: "mort", Format: "pdf", CoverURL: "/2/" + uid + "/cover", Authors: []string{"Terry Pratchett"}}
 	beowulf := api.BookSummary{ID: 3, Title: "Beowulf", Slug: "beowulf", Format: "cbz", Authors: []string{}}
 
-	ctx := authapi.WithReaderSigner(t.Context(), func(id int64, kind string) string { return fmt.Sprintf("/%d/%s", id, kind) })
+	ctx := authapi.WithReaderSigner(t.Context(), func(id int64, bookUID, kind string) string {
+		return fmt.Sprintf("/%d/%s/%s", id, bookUID, kind)
+	})
 	tests := []struct {
 		name    string
 		ids     []int64

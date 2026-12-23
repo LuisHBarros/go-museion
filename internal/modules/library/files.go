@@ -161,6 +161,16 @@ func (s *Service) readerBook(ctx context.Context, id int64) (*Book, error) {
 	return newRepository(s.conn, s.dialect, booksTable).getRow(ctx, id)
 }
 
+// BookUID returns the uid of the book, or "" if there is no such book.
+func (s *Service) BookUID(ctx context.Context, bookID int64) (string, error) {
+	var uid string
+	err := s.dialect.QueryRow(ctx, s.conn, "SELECT uid FROM books WHERE id = ?", bookID).Scan(&uid)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("query uid of book: %w", err)
+	}
+	return uid, nil
+}
+
 func (s *Service) open(ctx context.Context, b *Book, backend, key string) (io.ReadSeekCloser, FileInfo, error) {
 	store, err := s.stores.Get(backend)
 	if err != nil {

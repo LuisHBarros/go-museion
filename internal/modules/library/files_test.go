@@ -48,6 +48,22 @@ func TestUpdateKeepsBackends(t *testing.T) {
 	}
 }
 
+func TestBookUID(t *testing.T) {
+	a := newTestAPI(t)
+	b := a.imports(t, draft("aa"))
+	if got := a.uid(t, b.ID); got != b.UID {
+		t.Errorf("uid = %q, want %q", got, b.UID)
+	}
+	// SQLite gives the same id to the next book, which must have another uid.
+	a.do(t, "DELETE", fmt.Sprintf("books/%d", b.ID), "", http.StatusNoContent, nil)
+	if uid, err := a.svc.BookUID(t.Context(), b.ID); uid != "" || err != nil {
+		t.Errorf("uid of a deleted book = %q, %v; want none", uid, err)
+	}
+	if next := a.imports(t, draft("aa")); next.ID != b.ID || next.UID == b.UID {
+		t.Errorf("next book = %d %q, want id %d and a uid other than %q", next.ID, next.UID, b.ID, b.UID)
+	}
+}
+
 func TestBookFiles(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
@@ -182,12 +198,13 @@ func TestFilesDatabaseErrors(t *testing.T) {
 	if err := a.conn.Close(); err != nil {
 		t.Fatal(err)
 	}
+	_, uidErr := a.svc.BookUID(t.Context(), 1)
 	_, filesErr := a.svc.BookFiles(t.Context(), 1)
 	_, listErr := a.svc.FilesToMove(t.Context(), api.BackendS3, 0, 10)
 	_, countErr := a.svc.CountFilesToMove(t.Context(), api.BackendS3)
 	storageErr := a.svc.SetStorageBackend(t.Context(), 1, api.BackendS3)
 	coverErr := a.svc.SetCoverBackend(t.Context(), 1, api.BackendS3)
-	for _, err := range []error{filesErr, listErr, countErr, storageErr, coverErr} {
+	for _, err := range []error{uidErr, filesErr, listErr, countErr, storageErr, coverErr} {
 		if err == nil || errors.Is(err, api.ErrNotFound) {
 			t.Errorf("error = %v, want the cause", err)
 		}
