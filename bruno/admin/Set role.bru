@@ -1,0 +1,29 @@
+meta {
+  name: Set role
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{baseUrl}}/admin/users/:id/role
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{userId}}
+}
+
+body:json {
+  {
+    "role": "sudo"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. 409 for the last active sudo.
+}

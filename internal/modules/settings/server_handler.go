@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 // Users tells whether any account exists. The auth service has it.
@@ -38,7 +39,7 @@ func NewServerHandler(opts *ServerOptions, users Users, log *slog.Logger) *Serve
 //	PUT /settings/server   -> 200 options; every field is replaced, and a null or
 //	                          omitted upload_max_mb or scan_interval_minutes
 //	                          means the value from the environment
-func (h *ServerHandler) Routes(mux *http.ServeMux, canChange func(http.Handler) http.Handler) {
+func (h *ServerHandler) Routes(mux router.Router, canChange func(http.Handler) http.Handler) {
 	mux.HandleFunc("GET /setup", h.setup)
 	mux.Handle("GET /settings/server", canChange(http.HandlerFunc(h.get)))
 	mux.Handle("PUT /settings/server", canChange(http.HandlerFunc(h.update)))

@@ -43,6 +43,7 @@ talk to each other through a small `api` package.
 
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
+api/                        the OpenAPI specification, served at /openapi.yaml
 cmd/migrate/                applies and rolls back SQL migrations
 migrations/<dialect>/       SQL for sqlite, postgres and mysql
 internal/
@@ -300,6 +301,7 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 |--------|--------------|------|-------------------------------|
 | GET    | `/health`    | 🌐   | `200 OK`                      |
 | GET    | `/health/db` | 🌐   | `200 OK`, or `503` if DB down |
+| GET    | `/openapi.yaml` | 🌐 | `200`, the [OpenAPI](api/openapi.yaml) 3.0 description of every route here |
 | GET    | `/setup`     | 🌐   | `200 {needs_setup, setup_token_required, server_name, registration_open}` |
 
 `needs_setup` is true until the first account exists; `setup_token_required` and
@@ -662,6 +664,10 @@ TEST_DB_DRIVER=mysql TEST_DB_PORT=53306 TEST_DB_PASSWORD=test go test ./... -rac
 
 `TEST_DB_HOST` and `TEST_DB_USER` default to `127.0.0.1` and the administrator of
 each database. New tests get theirs from `dbtest.Open`.
+
+[`api/openapi.yaml`](api/openapi.yaml) is written by hand, and the tests keep it true:
+they fail for a route that is not in it, or an answer with a status or a field that it
+does not describe. A new route also goes in `TestEveryAnswerIsAsDescribed`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
 every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.

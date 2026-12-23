@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"go-museion/api"
 	"go-museion/internal/modules/auth"
 	"go-museion/internal/modules/collections"
 	"go-museion/internal/modules/ingest"
@@ -26,6 +27,7 @@ import (
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/router"
 	"go-museion/internal/platform/storage"
 )
 
@@ -71,7 +73,7 @@ func run() error {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger)
+	handler, runJobs, err := newApp(ctx, http.NewServeMux(), cfg, conn, dialect, logger)
 	if err != nil {
 		return err
 	}
@@ -119,13 +121,20 @@ func run() error {
 	return nil
 }
 
-// newApp builds the modules and returns the handler of the whole API. When ctx is
-// cancelled, scans stop and no new ones start.
+// routerHandler is what newApp needs of http.ServeMux. The tests wrap one, to know its
+// routes.
+type routerHandler interface {
+	router.Router
+	http.Handler
+}
+
+// newApp builds the modules, registers their routes on mux and returns the handler of
+// the whole API. When ctx is cancelled, scans stop and no new ones start.
 //
 // runJobs runs the background jobs until its own context is cancelled. It then
 // finishes the covers of the books already added, so cancel it after the server has
 // shut down. It must be called only once.
-func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
+func newApp(ctx context.Context, mux routerHandler, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
 	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
@@ -161,7 +170,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return nil, nil, fmt.Errorf("could not load the storage settings: %w", err)
 	}
 
-	mux := http.NewServeMux()
+	mux.HandleFunc("GET /openapi.yaml", api.Serve)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintln(w, "OK")
 	})

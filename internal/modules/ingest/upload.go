@@ -13,6 +13,7 @@ import (
 
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 const (
@@ -56,7 +57,7 @@ func NewHandler(svc *Service, scanner *Scanner, log *slog.Logger) *Handler {
 // comma-separated ids, applies to all of them and must come first, since the
 // files are added as they arrive. An upload is not all or nothing: results tells
 // what happened to each file, also when the answer is an error.
-func (h *Handler) Routes(mux *http.ServeMux, canWrite func(http.Handler) http.Handler) {
+func (h *Handler) Routes(mux router.Router, canWrite func(http.Handler) http.Handler) {
 	mux.Handle("POST /library/books/upload", canWrite(http.HandlerFunc(h.upload)))
 	mux.Handle("POST /library/scan", canWrite(http.HandlerFunc(h.scan)))
 }

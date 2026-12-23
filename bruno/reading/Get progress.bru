@@ -1,0 +1,23 @@
+meta {
+  name: Get progress
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/library/books/:id/progress
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  404 if the user has not started the book.
+}

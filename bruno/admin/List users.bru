@@ -1,0 +1,25 @@
+meta {
+  name: List users
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/admin/users?q=&limit=50&offset=0
+  body: none
+  auth: inherit
+}
+
+params:query {
+  q: 
+  limit: 50
+  offset: 0
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only.
+}

@@ -10,6 +10,7 @@ import (
 	authapi "go-museion/internal/modules/auth/api"
 	libraryapi "go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 const defaultPageSize = 20
@@ -41,7 +42,7 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 //	DELETE /library/books/{id}/bookmarks/{bookmarkId} -> 204
 //
 // requireAuth must put the current user in the context as an auth/api.Principal.
-func (h *Handler) Routes(mux *http.ServeMux, requireAuth func(http.Handler) http.Handler) {
+func (h *Handler) Routes(mux router.Router, requireAuth func(http.Handler) http.Handler) {
 	for pattern, serve := range map[string]func(http.ResponseWriter, *http.Request, int64){
 		"PUT /library/books/{id}/progress":                  h.save,
 		"GET /library/books/{id}/progress":                  h.get,

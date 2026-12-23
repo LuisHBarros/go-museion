@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 // Handler exposes the auth service over HTTP.
@@ -41,7 +42,7 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 //	GET  /auth/me        Authorization: Bearer <token> -> 200 user
 //
 // and those for sudo under /admin, which adminRoutes lists.
-func (h *Handler) Routes(mux *http.ServeMux) {
+func (h *Handler) Routes(mux router.Router) {
 	mux.HandleFunc("POST /auth/register", h.register)
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)

@@ -1,0 +1,23 @@
+meta {
+  name: Which are favorites
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/me/favorites/ids?book_id={{bookId}}
+  body: none
+  auth: inherit
+}
+
+params:query {
+  book_id: {{bookId}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Repeat `book_id`, up to 200 times.
+}

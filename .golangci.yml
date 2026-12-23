@@ -36,10 +36,17 @@ linters:
             - github.com/joho/godotenv
             - github.com/nwaples/rardecode/v2
             - github.com/pdfcpu/pdfcpu
+            - github.com/getkin/kin-openapi # only in tests, see below
             - golang.org/x/crypto
             - golang.org/x/image
             - golang.org/x/text
             - modernc.org/sqlite
+        only-in-tests:
+          files:
+            - "!$test"
+          deny:
+            - pkg: github.com/getkin/kin-openapi
+              desc: it checks api/openapi.yaml in the tests; the server does not need it
     gocritic:
       enabled-checks:
         - paramTypeCombine # func(a, b string), not func(a string, b string); same rule as SonarCloud

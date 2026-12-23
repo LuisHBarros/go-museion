@@ -1,0 +1,19 @@
+meta {
+  name: Remove favorite
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/library/books/:id/favorite
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+assert {
+  res.status: eq 204
+}

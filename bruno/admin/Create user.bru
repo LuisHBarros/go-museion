@@ -1,0 +1,34 @@
+meta {
+  name: Create user
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/admin/users
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "username": "reader",
+    "email": "reader@example.com",
+    "password": "{{password}}",
+    "role": "user"
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("userId", res.body.id);
+  }
+}
+
+docs {
+  Sudo only. Also works while registration is closed.
+}

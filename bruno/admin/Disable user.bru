@@ -1,0 +1,29 @@
+meta {
+  name: Disable user
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/admin/users/:id/disabled
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{userId}}
+}
+
+body:json {
+  {
+    "disabled": true
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Sudo only. Ends their sessions. Send `false` to enable them again.
+}

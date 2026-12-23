@@ -39,9 +39,7 @@ func (s *testServer) read(t *testing.T, path, token string, headers map[string]s
 	for k, v := range headers {
 		r.Header.Set(k, v)
 	}
-	w := httptest.NewRecorder()
-	s.handler.ServeHTTP(w, r)
-	return w
+	return s.serve(t, r)
 }
 
 func TestReaderFile(t *testing.T) {
@@ -396,8 +394,7 @@ func TestFileHeaders(t *testing.T) {
 	path := "/library/books/1/file"
 	req := jsonRequest(t, "HEAD", path, "")
 	req.Header.Set("Authorization", "Bearer "+token)
-	w := httptest.NewRecorder()
-	s.handler.ServeHTTP(w, req)
+	w := s.serve(t, req)
 	h := w.Header()
 	if w.Code != 200 || w.Body.Len() != 0 || h.Get("Content-Type") != "application/pdf" || h.Get("Content-Disposition") != "inline" || h.Get("Content-Security-Policy") != "sandbox" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Length") != fmt.Sprint(len(data)) {
 		t.Fatal(w.Code, h)

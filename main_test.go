@@ -38,6 +38,8 @@ const testSetupToken = "setup-token-for-tests"
 
 // testServer is the whole application on an empty database.
 type testServer struct {
+	routes  []string        // the patterns of the API
+	worked  map[string]bool // those of them that answered with a success
 	conn    *sql.DB
 	dialect db.Dialect
 	handler http.Handler
@@ -56,25 +58,26 @@ func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *
 	conn, dialect := dbtest.Connect(t, options)
 	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
+	routes := &recordingMux{ServeMux: http.NewServeMux()}
+	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{routes: routes.patterns, worked: map[string]bool{}, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
 }
 
-// do sends a request, checks the status and decodes the answer into dst.
+// do sends a request, checks the status and decodes the answer into dst. It also checks
+// the request and the answer against api/openapi.yaml.
 func (s *testServer) do(t *testing.T, req *http.Request, token string, wantStatus int, dst any) {
 	t.Helper()
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	rec := httptest.NewRecorder()
-	s.handler.ServeHTTP(rec, req)
+	rec := s.serve(t, req)
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d %s, want %d", req.Method, req.URL, rec.Code, rec.Body, wantStatus)
 	}

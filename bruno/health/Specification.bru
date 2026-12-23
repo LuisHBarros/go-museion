@@ -1,0 +1,19 @@
+meta {
+  name: Specification
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/openapi.yaml
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  The OpenAPI document. Public.
+}

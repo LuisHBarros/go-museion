@@ -1,0 +1,19 @@
+meta {
+  name: Add favorite
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{baseUrl}}/library/books/:id/favorite
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+assert {
+  res.status: eq 204
+}

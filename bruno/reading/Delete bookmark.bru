@@ -1,0 +1,20 @@
+meta {
+  name: Delete bookmark
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/library/books/:id/bookmarks/:bookmarkId
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+  bookmarkId: {{bookmarkId}}
+}
+
+assert {
+  res.status: eq 204
+}

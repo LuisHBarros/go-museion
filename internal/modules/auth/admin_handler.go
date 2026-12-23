@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 const defaultUsersPageSize = 50
@@ -20,7 +21,7 @@ const defaultUsersPageSize = 50
 //	GET    /admin/audit?limit=50&offset=0 -> 200 {items, total}, newest first
 //
 // 409 protects the last active sudo and the sudo's own account.
-func (h *Handler) adminRoutes(mux *http.ServeMux) {
+func (h *Handler) adminRoutes(mux router.Router) {
 	for pattern, serve := range map[string]http.HandlerFunc{
 		"GET /admin/users":                h.listUsers,
 		"POST /admin/users":               h.createUser,
