@@ -16,6 +16,7 @@ import (
 
 	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/limit"
 )
 
 // Service implements the account and session rules on top of Repository. It
@@ -25,6 +26,7 @@ type Service struct {
 	dialect db.Dialect
 	opts    settingsapi.Options
 	limiter *loginLimiter
+	hashes  *limit.Limiter // argon2 hashes at once, for the whole server
 	// setupHash is the hash of the setup token. Only InitSetupToken changes it.
 	setupHash string
 }
@@ -34,7 +36,34 @@ type Service struct {
 // in effect: whether registration is open, the session lifetime and the login
 // lockout. They are read on every call, so changes apply at once.
 func NewService(conn *sql.DB, dialect db.Dialect, opts settingsapi.Options) *Service {
-	return &Service{conn: conn, dialect: dialect, opts: opts, limiter: newLoginLimiter()}
+	return &Service{conn: conn, dialect: dialect, opts: opts, limiter: newLoginLimiter(), hashes: limit.New(maxHashes, hashWait)}
+}
+
+// Each argon2 hash takes 19 MiB, and a slot that is not free within hashWait gives
+// limit.ErrBusy. The wait is below the server's write timeout.
+const (
+	maxHashes = 2
+	hashWait  = 5 * time.Second
+)
+
+// hash is hashPassword once there is a free slot.
+func (s *Service) hash(ctx context.Context, password string) (string, error) {
+	release, err := s.hashes.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return hashPassword(password)
+}
+
+// verify is verifyPassword once there is a free slot.
+func (s *Service) verify(ctx context.Context, password, encoded string) (bool, error) {
+	release, err := s.hashes.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return verifyPassword(password, encoded)
 }
 
 // ErrRegistrationClosed is returned by Register when users exist and the
@@ -70,7 +99,7 @@ func (s *Service) Register(ctx context.Context, username, email, password, setup
 	if _, err := s.mayRegister(ctx, NewRepository(s.conn, s.dialect), setupToken); err != nil {
 		return nil, err
 	}
-	username, email, hash, err := checkAccount(username, email, password)
+	username, email, hash, err := s.checkAccount(ctx, username, email, password)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +119,7 @@ func (s *Service) Register(ctx context.Context, username, email, password, setup
 
 // checkAccount returns the normalized username and email and the hash of the
 // password, or an error if one of the three is not accepted.
-func checkAccount(username, email, password string) (name, address, hash string, err error) {
+func (s *Service) checkAccount(ctx context.Context, username, email, password string) (name, address, hash string, err error) {
 	if name, err = validateUsername(username); err != nil {
 		return "", "", "", err
 	}
@@ -100,7 +129,7 @@ func checkAccount(username, email, password string) (name, address, hash string,
 	if err = verifyPasswordStrength(password); err != nil {
 		return "", "", "", err
 	}
-	if hash, err = hashPassword(password); err != nil { // argon2id
+	if hash, err = s.hash(ctx, password); err != nil { // argon2id
 		return "", "", "", err
 	}
 	return name, address, hash, nil
@@ -222,7 +251,7 @@ func (s *Service) login(ctx context.Context, username, password string, ttl time
 	case !errors.Is(err, ErrUserNotFound):
 		return "", nil, fmt.Errorf("get user: %w", err)
 	}
-	ok, verifyErr := verifyPassword(password, hash)
+	ok, verifyErr := s.verify(ctx, password, hash)
 	if verifyErr != nil {
 		return "", nil, fmt.Errorf("verify password: %w", verifyErr)
 	}
@@ -302,7 +331,7 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	if !ok {
 		return ErrSessionNotFound
 	}
-	ok, err := verifyPassword(currentPassword, user.PasswordHash)
+	ok, err := s.verify(ctx, currentPassword, user.PasswordHash)
 	if err != nil {
 		return fmt.Errorf("verify password: %w", err)
 	}
@@ -313,7 +342,7 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	if err := verifyPasswordStrength(newPassword); err != nil {
 		return err
 	}
-	hash, err := hashPassword(newPassword)
+	hash, err := s.hash(ctx, newPassword)
 	if err != nil {
 		return err
 	}

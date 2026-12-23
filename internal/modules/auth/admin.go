@@ -35,7 +35,7 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password stri
 	if !role.Valid() {
 		return nil, ErrInvalidRole // before the hashing
 	}
-	username, email, hash, err := checkAccount(username, email, password)
+	username, email, hash, err := s.checkAccount(ctx, username, email, password)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (s *Service) ResetPassword(ctx context.Context, id int64, password string) 
 	if err := verifyPasswordStrength(password); err != nil {
 		return err
 	}
-	hash, err := hashPassword(password)
+	hash, err := s.hash(ctx, password)
 	if err != nil {
 		return err
 	}
