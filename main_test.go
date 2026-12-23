@@ -28,6 +28,8 @@ import (
 
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/migrate"
+	"go-museion/migrations"
 )
 
 const testPassword = "Correct-Horse-9-Battery"
@@ -55,18 +57,12 @@ func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	migrations, err := filepath.Glob(filepath.Join("migrations", string(dialect), "*.up.sql"))
-	if err != nil || len(migrations) == 0 {
-		t.Fatalf("migrations: %v, %v", migrations, err)
+	migrator, err := migrate.New(conn, dialect, migrations.Files, io.Discard)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, path := range migrations {
-		schema, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
+	if err := migrator.Up(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())

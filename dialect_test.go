@@ -1,34 +1,32 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"go-museion/internal/modules/library"
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/migrate"
 	"go-museion/internal/platform/storage"
+	"go-museion/migrations"
 )
 
 // TestReaderDialect requires a dedicated empty test database. The
 // SQLite suite uses a fresh file for every test by default.
 func TestReaderDialect(t *testing.T) {
-	driver := os.Getenv("TEST_READER_DRIVER")
-	if driver == "" {
-		t.Skip("set TEST_READER_DRIVER for an empty integration database")
-	}
-	if driver != "mysql" && driver != "postgres" {
-		t.Fatal("TEST_READER_DRIVER must be mysql or postgres")
-	}
-	s := newTestServerOn(t, db.Options{
-		Driver: driver, Host: "127.0.0.1", Port: os.Getenv("TEST_READER_PORT"),
-		Name: "museion_test", User: "museion_test", Password: os.Getenv("TEST_READER_PASSWORD"),
-		MultiStatements: true,
-	})
+	options := readerDatabase(t)
+	driver := options.Driver
+	s := newTestServerOn(t, options)
 	// Only roll back after all CREATE statements succeeded on the empty database.
 	defer rollbackTestSchema(t, s, driver)
 	token := s.login(t, "reader")
@@ -53,21 +51,73 @@ func TestReaderDialect(t *testing.T) {
 	checkBookUIDMigration(t, s, db.Dialect(driver))
 }
 
-func rollbackTestSchema(t *testing.T, s *testServer, driver string) {
-	t.Helper()
-	s.stop()
-	paths, err := filepath.Glob(filepath.Join("migrations", driver, "*.down.sql"))
+// TestMigrateDialect applies the migrations twice at once on the same empty database
+// as TestReaderDialect: both succeed, and each migration is applied once.
+func TestMigrateDialect(t *testing.T) {
+	options := readerDatabase(t)
+	conn, dialect, err := db.Open(t.Context(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range slices.Backward(paths) {
-		schema, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+	defer func() { _ = conn.Close() }()
+	var out [2]strings.Builder
+	var errs [2]error
+	var both sync.WaitGroup
+	for i := range out {
+		both.Go(func() { errs[i] = migrate.Run(t.Context(), options, migrations.Files, &out[i], []string{"up"}) })
+	}
+	both.Wait()
+	migrator, err := migrate.New(conn, dialect, migrations.Files, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := migrator.Down(context.WithoutCancel(t.Context()), math.MaxInt); err != nil {
+			t.Error(err)
 		}
-		if _, err = s.conn.ExecContext(t.Context(), string(schema)); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
+	}()
+	if err := errors.Join(errs[:]...); err != nil {
+		t.Fatalf("migrate up twice at once: %v", err)
+	}
+	if err := migrator.Check(t.Context()); err != nil {
+		t.Error(err)
+	}
+	files, err := fs.Glob(migrations.Files, string(dialect)+"/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out[0].String()+out[1].String(), "applied 0"); n != len(files) {
+		t.Errorf("%d migrations applied, want %d once; output:\n%s\n%s", n, len(files), &out[0], &out[1])
+	}
+}
+
+// readerDatabase returns the database that the TEST_READER_ variables name, or skips
+// the test if they are not set.
+func readerDatabase(t *testing.T) db.Options {
+	t.Helper()
+	driver := os.Getenv("TEST_READER_DRIVER")
+	if driver == "" {
+		t.Skip("set TEST_READER_DRIVER for an empty integration database")
+	}
+	if driver != "mysql" && driver != "postgres" {
+		t.Fatal("TEST_READER_DRIVER must be mysql or postgres")
+	}
+	return db.Options{
+		Driver: driver, Host: "127.0.0.1", Port: os.Getenv("TEST_READER_PORT"),
+		Name: "museion_test", User: "museion_test", Password: os.Getenv("TEST_READER_PASSWORD"),
+		MultiStatements: true,
+	}
+}
+
+func rollbackTestSchema(t *testing.T, s *testServer, driver string) {
+	t.Helper()
+	s.stop()
+	migrator, err := migrate.New(s.conn, db.Dialect(driver), migrations.Files, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrator.Down(t.Context(), math.MaxInt); err != nil {
+		t.Fatal(err)
 	}
 }
 

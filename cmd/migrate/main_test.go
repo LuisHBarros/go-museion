@@ -190,7 +190,7 @@ func TestUpFailingMigration(t *testing.T) {
 
 func TestUpNoMigrations(t *testing.T) {
 	w := newWorkspace(t)
-	w.migrate(t, 1, []string{"no migrations in " + filepath.Join("nowhere", "sqlite")}, "-dir", "nowhere", "up")
+	w.migrate(t, 1, []string{"no migrations in sqlite"}, "-dir", "nowhere", "up")
 }
 
 func TestDown(t *testing.T) {
@@ -266,18 +266,29 @@ func TestDownBadCount(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
-	usage := []string{"usage: migrate [-dir migrations] up | down [N]\n", "-dir"}
+	usage := []string{"usage: migrate [-dir migrations] up | down [N] | status\n", "-dir"}
 
-	t.Run("no command", func(t *testing.T) {
-		w := newWorkspace(t)
-		w.migrate(t, 2, usage)
-		if _, err := os.Stat(w.dbPath); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("database was opened: stat error %v", err)
-		}
-	})
-	t.Run("unknown command", func(t *testing.T) {
-		w := newWorkspace(t)
-		w.migrate(t, 2, usage, "sideways")
-		w.checkApplied(t)
-	})
+	for name, args := range map[string][]string{
+		"no command": nil, "unknown command": {"sideways"}, "extra argument": {"up", "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorkspace(t)
+			w.migrate(t, 2, usage, args...)
+			if _, err := os.Stat(w.dbPath); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("database was opened: stat error %v", err)
+			}
+		})
+	}
+}
+
+func TestStatus(t *testing.T) {
+	w := newWorkspace(t)
+	w.migrate(t, 0, []string{"pending 0001_one\n", "pending 0002_two\n", "pending 0003_three\n"}, "status")
+	w.up(t)
+	w.migrate(t, 0, nil, "down")
+	w.migrate(t, 0, []string{"applied 0001_one\n", "applied 0002_two\n", "pending 0003_three\n"}, "status")
+	w.migrate(t, 0, nil, "up")
+	w.remove(t, "0003_three.up.sql")
+	w.remove(t, "0003_three.down.sql")
+	w.migrate(t, 0, []string{"applied 0002_two\n", "unknown 0003\n"}, "status")
 }

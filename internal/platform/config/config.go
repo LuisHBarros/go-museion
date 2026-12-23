@@ -15,11 +15,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/joho/godotenv"
+
+	"go-museion/internal/platform/db"
 )
 
 // Defaults of the ingest settings, and the limits that catch typos in them and a
 // setup token that is easy to guess.
 const (
+	defaultPort        = "8000"
 	defaultDataDir     = "./data"
 	defaultUploadMaxMB = 1024
 	maxUploadMaxMB     = 1 << 20 // 1 TiB
@@ -28,7 +31,8 @@ const (
 )
 
 // Config holds the settings as they were read: except for the ingest settings, the trusted
-// proxies and the setup token, nothing is validated and no defaults are applied, so an unset variable is an
+// proxies and the setup token, nothing is validated, and except for the ingest settings and
+// the port, no defaults are applied, so an unset variable is an
 // empty field. Port is the HTTP port. The DB fields are described in db.Options;
 // for SQLite, DBName is the file path and the host, port, user and password are
 // not used.
@@ -55,6 +59,18 @@ type Config struct {
 	LibraryPaths []string
 	// ScanInterval is the time between scans of LibraryPaths; 0 disables them.
 	ScanInterval time.Duration
+}
+
+// DBOptions returns the settings that db.Open needs.
+func (c Config) DBOptions() db.Options {
+	return db.Options{
+		Driver:   c.DBDriver,
+		Host:     c.DBHost,
+		Port:     c.DBPort,
+		Name:     c.DBName,
+		User:     c.DBUser,
+		Password: c.DBPassword,
+	}
 }
 
 // Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS,
@@ -97,7 +113,7 @@ func Load() (Config, error) {
 	}
 	return Config{
 		TrustedProxies: trusted,
-		Port:           os.Getenv("PORT"),
+		Port:           cmp.Or(os.Getenv("PORT"), defaultPort),
 		DBDriver:       os.Getenv("DB_DRIVER"),
 		DBPort:         os.Getenv("DB_PORT"),
 		DBHost:         os.Getenv("DB_HOST"),

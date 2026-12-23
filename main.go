@@ -1,5 +1,3 @@
-// Command go-museion serves the HTTP API. It reads its settings from the
-// environment and an optional .env file (see config.Load).
 package main
 
 import (
@@ -7,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -26,18 +25,14 @@ import (
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/migrate"
 	"go-museion/internal/platform/storage"
+	"go-museion/migrations"
 )
 
 // coverWorkers is how many covers are made at once. Decoding a large image takes
 // a lot of memory, so it is 1 by default and at most 2.
 const coverWorkers = 1
-
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
 
 // run starts the server and blocks until it fails or is told to stop. It
 // returns errors instead of exiting, so its deferred cleanup always runs.
@@ -52,14 +47,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	conn, dialect, err := db.Open(ctx, db.Options{
-		Driver:   cfg.DBDriver,
-		Host:     cfg.DBHost,
-		Port:     cfg.DBPort,
-		Name:     cfg.DBName,
-		User:     cfg.DBUser,
-		Password: cfg.DBPassword,
-	})
+	conn, dialect, err := db.Open(ctx, cfg.DBOptions())
 	if err != nil {
 		return fmt.Errorf("could not connect to database: %w", err)
 	}
@@ -69,7 +57,18 @@ func run() error {
 		}
 	}()
 
+	// Before anything writes to the database. The server never migrates on its own, so
+	// that a failed migration stops an upgrade before the new version serves requests.
+	migrator, err := migrate.New(conn, dialect, migrations.Files, io.Discard)
+	if err != nil {
+		return err
+	}
+	if err := migrator.Check(ctx); err != nil {
+		return err
+	}
+
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger.InfoContext(ctx, "museion", "version", version, "commit", commit)
 
 	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger)
 	if err != nil {

@@ -42,7 +42,7 @@ func TestLoadEnvFile(t *testing.T) {
 		{"uses .env.example without .env", map[string]string{".env.example": "PORT=2"}, "", "2"},
 		{"ignores .env.example with .env", map[string]string{".env": "PORT=1", ".env.example": "PORT=2"}, "", "1"},
 		{"environment wins over the file", map[string]string{".env.example": "PORT=2"}, "3", "3"},
-		{"neither file", nil, "", ""},
+		{"neither file", nil, "", "8000"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
