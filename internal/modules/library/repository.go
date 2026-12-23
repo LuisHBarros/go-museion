@@ -259,7 +259,7 @@ func querySummaries(ctx context.Context, conn db.Querier, d db.Dialect, ids []in
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	books := make(map[int64]*api.BookSummary, len(ids))
 	for rows.Next() {
 		b := &api.BookSummary{Authors: []string{}}
@@ -283,7 +283,7 @@ func loadAuthorNames(ctx context.Context, conn db.Querier, d db.Dialect, ids []i
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
 		var name string

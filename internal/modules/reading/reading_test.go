@@ -141,9 +141,9 @@ func (a *testAPI) checkList(t *testing.T, user int64, query, want string) {
 		if i.Book.ID != i.BookID || i.Book.Title == "" {
 			t.Errorf("item without its book: %s", body)
 		}
-		fmt.Fprintf(&got, "%d ", i.BookID)
+		_, _ = fmt.Fprintf(&got, "%d ", i.BookID)
 	}
-	fmt.Fprintf(&got, "of %d", list.Total)
+	_, _ = fmt.Fprintf(&got, "of %d", list.Total)
 	if got.String() != want {
 		t.Errorf("list%s = %q, want %q", query, got.String(), want)
 	}

@@ -93,7 +93,7 @@ func (r *Repository) page(ctx context.Context, userID int64, finished bool, limi
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var p Progress
 		if err := rows.Scan(append(p.dests(), &total)...); err != nil {

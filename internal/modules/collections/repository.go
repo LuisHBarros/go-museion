@@ -142,7 +142,7 @@ func (r *Repository) List(ctx context.Context, userID, bookID int64, limit, offs
 	if err != nil {
 		return nil, fmt.Errorf("list collections: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var items []Listed
 	for rows.Next() {
 		var l Listed
@@ -231,7 +231,7 @@ func (r *Repository) BookIDs(ctx context.Context, id int64, limit, offset int) (
 	if err != nil {
 		return nil, fmt.Errorf("list collection books: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var bookID int64
