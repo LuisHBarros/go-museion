@@ -3,6 +3,8 @@ package auth
 import (
 	"errors"
 	"fmt"
+
+	"go-museion/internal/modules/auth/api"
 )
 
 // Role is a user's level of access. Roles are ordered: see AtLeast. The zero
@@ -13,8 +15,8 @@ type Role string
 // the administrator, given to the first user who registers. The database schema
 // only accepts these values.
 const (
-	RoleUser Role = "user"
-	RoleSudo Role = "sudo"
+	RoleUser Role = api.RoleUser
+	RoleSudo Role = api.RoleSudo
 )
 
 var roles = map[Role]int{

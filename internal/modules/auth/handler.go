@@ -36,12 +36,15 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 //	                     429 with Retry-After during a lockout
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
 //	GET  /auth/me        Authorization: Bearer <token> -> 200 user
+//
+// and those for sudo under /admin/users, which adminRoutes lists.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/register", h.register)
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.Handle("GET /auth/me", h.RequireAuth(http.HandlerFunc(h.me)))
 	mux.Handle("POST /auth/password", h.RequireAuth(http.HandlerFunc(h.changePassword)))
+	h.adminRoutes(mux)
 }
 
 type registerRequest struct {
@@ -191,6 +194,14 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		httpjson.Error(w, http.StatusForbidden, "registration is closed")
 	case errors.Is(err, ErrInvalidCredentials):
 		httpjson.Error(w, http.StatusUnauthorized, "invalid credentials")
+	case errors.Is(err, ErrUserNotFound):
+		httpjson.Error(w, http.StatusNotFound, "user not found")
+	case errors.Is(err, ErrLastSudo):
+		httpjson.Error(w, http.StatusConflict, "the server needs at least one active sudo")
+	case errors.Is(err, ErrOwnAccount):
+		httpjson.Error(w, http.StatusConflict, "you cannot disable or delete your own account")
+	case errors.Is(err, ErrInvalidRole), errors.Is(err, ErrEmptyRoleOnUser):
+		httpjson.Error(w, http.StatusBadRequest, "role must be user or sudo")
 	case errors.Is(err, ErrUserExists):
 		httpjson.Error(w, http.StatusConflict, "username or email already taken")
 	case errors.Is(err, ErrEmptyUsernameOnUser):

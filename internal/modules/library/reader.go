@@ -65,7 +65,7 @@ func immutable(w http.ResponseWriter, hash, suffix string) {
 }
 
 func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
-	id, ok := pathID(w, req)
+	id, ok := httpjson.PathID(w, req, "id")
 	if !ok {
 		return
 	}
@@ -95,11 +95,11 @@ func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
-	id, ok := pathID(w, req)
+	id, ok := httpjson.PathID(w, req, "id")
 	if !ok {
 		return
 	}
-	width, ok := queryInt(req, "size", api.CoverSmallWidth)
+	width, ok := httpjson.QueryInt(req, "size", api.CoverSmallWidth)
 	if !ok || (width != api.CoverSmallWidth && width != api.CoverLargeWidth) {
 		httpjson.Error(w, 400, "size must be 300 or 600")
 		return

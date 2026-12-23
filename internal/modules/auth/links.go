@@ -56,10 +56,19 @@ func signature(key []byte, uid, id int64, kind string, exp int64) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// RequireLibrary authenticates catalog reads and signs book links in the response.
+// linkRoutes are the routes whose answers have signed links to books.
+var linkRoutes = map[string]bool{
+	"GET /library/books":      true,
+	"GET /library/books/{id}": true,
+	"GET /collections/{id}":   true,
+	"GET /me/reading":         true,
+}
+
+// RequireLibrary is RequireAuth for reads that show books: on linkRoutes, it also
+// lets the response sign links to them.
 func (h *Handler) RequireLibrary(next http.Handler) http.Handler {
 	return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Pattern != "GET /library/books" && r.Pattern != "GET /library/books/{id}" {
+		if !linkRoutes[r.Pattern] {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -120,9 +129,12 @@ func (h *Handler) signedUser(r *http.Request, kind string) (*User, error) {
 		return nil, ErrUserNotFound
 	}
 	user, err := NewRepository(h.svc.conn, h.svc.dialect).GetUserByID(r.Context(), uid)
+	if err != nil {
+		return nil, err
+	}
 	// SQLite can reuse a deleted user's row ID.
-	if err == nil && user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
+	if user.Disabled() || user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
 		return nil, ErrUserNotFound
 	}
-	return user, err
+	return user, nil
 }

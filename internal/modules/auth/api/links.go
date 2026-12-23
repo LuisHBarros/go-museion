@@ -1,4 +1,3 @@
-// Package api exposes request-scoped reader links to the library.
 package api
 
 import "context"
@@ -13,7 +12,7 @@ func WithReaderSigner(ctx context.Context, sign Signer) context.Context {
 	return context.WithValue(ctx, signerKey{}, sign)
 }
 
-// ReaderSigner returns nil outside authenticated library reads.
+// ReaderSigner returns nil outside the reads that RequireLibrary guards.
 func ReaderSigner(ctx context.Context) Signer {
 	sign, _ := ctx.Value(signerKey{}).(Signer)
 	return sign

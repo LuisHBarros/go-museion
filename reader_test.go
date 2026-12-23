@@ -76,7 +76,7 @@ func checkSignedCover(t *testing.T, s *testServer, cover, token string) {
 	for _, bad := range []string{strings.Replace(cover, "/1/", "/2/", 1), strings.Replace(cover, "/cover", "/file", 1), strings.Replace(cover, u.Query().Get("sig"), otherURL.Query().Get("sig"), 1), strings.Replace(cover, "exp="+u.Query().Get("exp"), "exp=1", 1)} {
 		s.do(t, jsonRequest(t, "GET", bad, ""), "", 401, nil)
 	}
-	for _, query := range []string{"UPDATE users SET disabled = TRUE WHERE id=1", "DELETE FROM users WHERE id=1", "DELETE FROM server_secrets"} {
+	for _, query := range []string{"UPDATE users SET disabled_at = CURRENT_TIMESTAMP WHERE id=1", "DELETE FROM users WHERE id=1", "DELETE FROM server_secrets"} {
 		if _, err := s.conn.ExecContext(t.Context(), query); err != nil {
 			t.Fatal(err)
 		}

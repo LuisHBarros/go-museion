@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -52,6 +53,24 @@ func (d Dialect) QueryRow(ctx context.Context, conn Querier, q string, args ...a
 // Exec runs a statement with ? placeholders that returns no rows.
 func (d Dialect) Exec(ctx context.Context, conn Querier, q string, args ...any) (sql.Result, error) {
 	return conn.ExecContext(ctx, d.Rebind(q), args...)
+}
+
+// Upsert returns an INSERT that updates setCols instead when a row with the same
+// keyCols exists. Its ? placeholders are the values of keyCols and then of setCols.
+// keyCols must be the primary key or a unique constraint of the table. The names
+// become part of the SQL text, so they must be constants, never input.
+func (d Dialect) Upsert(table string, keyCols, setCols []string) string {
+	cols := slices.Concat(keyCols, setCols)
+	conflict, value := " ON CONFLICT ("+strings.Join(keyCols, ", ")+") DO UPDATE SET ", "excluded.%s"
+	if d == MySQL {
+		conflict, value = " ON DUPLICATE KEY UPDATE ", "VALUES(%s)"
+	}
+	sets := make([]string, len(setCols))
+	for i, c := range setCols {
+		sets[i] = c + " = " + fmt.Sprintf(value, c)
+	}
+	return "INSERT INTO " + table + " (" + strings.Join(cols, ", ") + ") VALUES (" +
+		strings.TrimSuffix(strings.Repeat("?, ", len(cols)), ", ") + ")" + conflict + strings.Join(sets, ", ")
 }
 
 // InsertID runs an INSERT and returns the new id on every dialect.
