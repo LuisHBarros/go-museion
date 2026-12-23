@@ -10,20 +10,23 @@ binary in a distroless Docker image.
 
 ## Quick start
 
-```sh
-cp .env.example .env     # SQLite by default
-make migrate-up          # create the tables
-make start               # serve on :8000
-```
+You need Docker with Compose. Download `compose.yaml` from the
+[latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into
+an empty folder, then:
 
 ```sh
-curl localhost:8000/health        # OK
-curl localhost:8000/health/db     # OK, or 503 if the database is down
+docker compose up -d
+docker compose logs server | grep setup_token   # for the first account
+curl localhost:8000/health/db                   # OK, or 503 if the database is down
 ```
+
+While the image is private, run `docker login ghcr.io` first, with a token that
+has the `read:packages` scope. See [Deployment](#deployment) for TLS, other
+databases, upgrades and backups, and [Development](#development) to run from source.
 
 The first user to register becomes the administrator (`sudo`), and needs the
 **setup token**. The server logs it at startup, as `setup_token=...`, while there
-are no users (`docker logs` shows it too); or choose your own with `SETUP_TOKEN`:
+are no users; or choose your own with `SETUP_TOKEN`:
 
 ```sh
 curl -X POST localhost:8000/auth/register \
@@ -43,8 +46,10 @@ talk to each other through a small `api` package.
 
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
-cmd/migrate/                applies and rolls back SQL migrations
-migrations/<dialect>/       SQL for sqlite, postgres and mysql
+commands.go                 the subcommands: migrate, healthcheck, version
+cmd/migrate/                runs the migrations of a folder, for development
+migrations/<dialect>/       SQL for sqlite, postgres and mysql, built into the server
+compose*.yaml               deployment with SQLite, PostgreSQL or MySQL
 internal/
   modules/
     auth/                   users, roles, sessions, auth middleware
@@ -59,12 +64,14 @@ internal/
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
     db/                     connection, dialects, transactions, error mapping
+    migrate/                applies, rolls back and checks migrations
     storage/                file storage: local disk and S3, behind a Storage interface
     httpjson/               JSON request decoding and responses
     cors/                   CORS middleware
     slug/                   slugs for names and titles
 lint/rules.go               go-ruleguard rules used by golangci-lint
 scripts/check-modules.sh    enforces module boundaries
+scripts/smoke.sh            runs an image with the compose files and checks it
 ```
 
 ### Module boundaries
@@ -117,7 +124,11 @@ so internals never leak to clients.
 ### Database
 
 SQLite, PostgreSQL and MySQL are supported (`DB_DRIVER`). Each has its own
-migration folder; `cmd/migrate` picks the one that matches the driver.
+migration folder, built into the server, which picks the one that matches the driver.
+
+The server never migrates on its own. It refuses to start if a migration is
+missing, or if the database has one from a newer version. Two migrations at once
+are safe on PostgreSQL and MySQL: the second waits for the first.
 
 ### Background jobs
 
@@ -346,7 +357,7 @@ Errors: `400` invalid input, `404` not found, `409` duplicate or still in use.
 
 ### Reader
 
-Run `make migrate-up` before starting the upgraded server. Book list and detail
+Book list and detail
 responses include relative `file_url` and `cover_url` links valid for one hour.
 Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
 Anyone with a link can read that resource until expiry. Keep query strings out
@@ -525,6 +536,110 @@ curl -X PUT localhost:8000/settings/server -H "Authorization: Bearer $TOKEN" \
 > `registration_mode` set to `closed`, so a server that already has users stops
 > accepting sign-ups until sudo opens them.
 
+## Deployment
+
+The image, `ghcr.io/luishbarros/go-museion`, is distroless, for `amd64` and
+`arm64`, and runs as a non-root user. All its data is in the `/data` volume.
+
+| Tag        | Moves                        | For               |
+|------------|------------------------------|-------------------|
+| `1.4.2`    | never                        | Production        |
+| `1.4`, `1` | with each patch or minor     | Automatic updates |
+| `latest`   | with each stable release     | Trying it out     |
+| `edge`     | with each push to `master`   | Testing           |
+
+Before 1.0 there is no `0` tag, and a minor version may break the API.
+
+### Compose
+
+`compose.yaml` runs SQLite. For a database server, download its file as well,
+set `DB_PASSWORD` in `.env` and pass both files to every command:
+
+```sh
+docker compose -f compose.yaml -f compose.postgres.yaml up -d   # or compose.mysql.yaml
+```
+
+Settings go in a `.env` file next to it:
+
+| Variable          | Default     | Description                                      |
+|-------------------|-------------|--------------------------------------------------|
+| `MUSEION_VERSION` | `latest`    | Image tag. Set a full version in production      |
+| `MUSEION_BIND`    | `127.0.0.1` | Address to listen on                             |
+| `MUSEION_PORT`    | `8000`      | Port to listen on                                |
+| `DB_PASSWORD`     | —           | Password of the database server; not for SQLite  |
+
+`SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`,
+`LIBRARY_PATHS`, `SCAN_INTERVAL` and the AWS credentials work as in
+[Configuration](#configuration). The compose files set the rest.
+
+To import a folder, mount it read-only in a `compose.override.yaml`, which survives
+an update of `compose.yaml`, and set `LIBRARY_PATHS=/library`. With `-f`, pass this
+file too.
+
+```yaml
+services:
+  server:
+    volumes: ["/path/to/books:/library:ro"]
+```
+
+### TLS
+
+The server speaks plain HTTP and only this machine can connect, so put a reverse
+proxy in front. With [Caddy](https://caddyserver.com) on the same machine:
+
+```
+books.example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Set `TRUSTED_PROXIES` too, or all clients share one login lockout. The container sees
+the proxy with the address of the gateway of its Docker network:
+
+```sh
+docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' $(docker compose ps -q server)
+# 172.18.0.1 -> TRUSTED_PROXIES=172.18.0.1/32
+```
+
+Do this only while `MUSEION_BIND` is `127.0.0.1`. Otherwise other machines can come
+in through the same gateway, and choose their address.
+
+### Upgrades
+
+[Back up](#backup) first, then:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+`migrate` runs before the new server starts. If it fails, `docker compose logs migrate`
+says why, and the new version does not serve requests. To go back to an older
+version, restore the backup, or roll the new migrations back **before** changing the
+image: `docker compose run --rm migrate migrate down 1`.
+
+### Backup
+
+1. Stop the server: `docker compose stop server`. A copy of a SQLite file in use can
+   be broken.
+2. Copy the `data` volume. With PostgreSQL or MySQL, dump the database as well. With
+   S3, back up the bucket or turn on its versioning.
+3. Start it again: `docker compose start server`.
+
+```sh
+docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backup" \
+  alpine tar czf /backup/museion-data.tar.gz -C /data .
+
+# PostgreSQL and MySQL
+docker compose -f compose.yaml -f compose.postgres.yaml exec -T db \
+  pg_dump -U museion museion > museion.sql
+docker compose -f compose.yaml -f compose.mysql.yaml exec -T db \
+  sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysqldump --no-tablespaces -u museion museion' > museion.sql
+```
+
+To restore, stop the server, empty the volume and unpack the archive into it. Always
+restore the database **and** the files of the same day: a database that is older than
+its files, or newer, no longer matches them. Try a restore once before you need it.
+
 ## Configuration
 
 Read from the environment and `.env` (or `.env.example` when there is no
@@ -532,7 +647,7 @@ Read from the environment and `.env` (or `.env.example` when there is no
 
 | Variable        | Default  | Description                                            |
 |-----------------|----------|--------------------------------------------------------|
-| `PORT`          | —        | HTTP port                                              |
+| `PORT`          | `8000`   | HTTP port                                              |
 | `DB_DRIVER`     | —        | `sqlite`, `postgresql` or `mysql`                      |
 | `DB_HOST`       | —        | Database host                                          |
 | `DB_PORT`       | —        | Database port                                          |
@@ -571,6 +686,21 @@ An empty list (default) uses the connection address.
 ## Development
 
 ```sh
+cp .env.example .env     # SQLite by default
+make migrate-up          # create the tables
+make start               # serve on :8000
+```
+
+The binary has its own commands, for a server without the repository:
+
+| Command                                   | Does                                            |
+|-------------------------------------------|-------------------------------------------------|
+| `server`                                  | Serves the API                                  |
+| `server migrate up`, `down [N]`, `status` | Applies, rolls back or lists the migrations     |
+| `server healthcheck`                      | Exits 0 if the server on this machine and its database answer, or 1 |
+| `server version`                          | Prints the version, commit and build date       |
+
+```sh
 make help          # list targets
 make test          # tests with -race, writes coverage.out
 make cover-check   # tests + minimum coverage (65% in total, 50% per function)
@@ -579,6 +709,7 @@ make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
 make loadtest      # load tests (build tag loadtest)
+make smoke         # build the image and check it with compose (DB=postgres or mysql)
 ```
 
 The S3 tests run against a real S3-compatible service only when
@@ -603,14 +734,24 @@ To include the reader integration test, create an empty local database named
 run `make test`. The test applies the migrations and rolls them back.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
-every push and PR, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
+every push and PR, builds the Docker image for `amd64` and `arm64`, runs
+`scripts/smoke.sh` on it with each database, and runs the load tests nightly.
+
+### Releases
+
+A push to `master` publishes the `edge` image. A tag publishes a version, once CI has
+passed, and creates its GitHub release with the compose files:
+
+```sh
+git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
+```
+
+A tag such as `v1.0.0-rc.1` is a pre-release: it does not move `latest`, `1` or `1.0`.
 
 ### Docker
 
 ```sh
-docker build -t museion .
-docker run -p 8000:8000 -v museion-data:/data --env-file .env museion
+docker build --pull -t museion .
+docker run --rm -v museion-data:/data museion migrate up
+docker run -p 127.0.0.1:8000:8000 -v museion-data:/data museion
 ```
-
-The image is `distroless/static`, runs as a non-root user, and keeps its data
-in the `/data` volume.

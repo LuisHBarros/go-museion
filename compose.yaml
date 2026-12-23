@@ -1,0 +1,58 @@
+# go-museion with SQLite and local storage:
+#
+#   docker compose up -d
+#   docker compose logs server    # has the setup token for the first account
+#
+# Settings go in a .env file next to this one; the README lists them. For a database
+# server, add compose.postgres.yaml or compose.mysql.yaml.
+services:
+  migrate:
+    image: &image ghcr.io/luishbarros/go-museion:${MUSEION_VERSION:-latest}
+    command: [migrate, up]
+    environment: &env
+      PORT: "8000"
+      DATA_DIR: /data
+      DB_DRIVER: sqlite
+      DB_NAME: /data/museion.db
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-}
+      LIBRARY_PATHS: ${LIBRARY_PATHS:-}
+      SCAN_INTERVAL: ${SCAN_INTERVAL:-}
+      # Only for S3. Without a value they stay unset if .env does not have them.
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_REGION:
+    volumes: [data:/data]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  server:
+    image: *image
+    environment: *env
+    volumes:
+      - data:/data
+      # To import a folder, mount it read-only and set LIBRARY_PATHS=/library in .env.
+      # - /path/to/books:/library:ro
+    # Only this machine can connect: put a reverse proxy with TLS in front.
+    ports: ["${MUSEION_BIND:-127.0.0.1}:${MUSEION_PORT:-8000}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, /server, healthcheck]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      start_interval: 1s
+    # The server takes up to 10 seconds to finish requests, and then its last covers.
+    stop_grace_period: 30s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:
