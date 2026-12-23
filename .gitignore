@@ -4,3 +4,8 @@ file-examples
 *.db
 bin/
 /data/
+
+# The built web app; .gitkeep is there so that go build works without it.
+/web/dist/*
+!/web/dist/.gitkeep
+node_modules/

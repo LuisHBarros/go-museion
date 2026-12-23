@@ -6,6 +6,9 @@ info:
     The HTTP API of a self-hosted library server for e-books and comics.
 
     - Send the token of `POST /auth/login` as `Authorization: Bearer <token>`.
+    - A browser can log in with `cookie: true` instead. The token is then in a cookie that
+      scripts cannot read. With the cookie, each request that is not a `GET` needs the
+      header `X-Museion-Client`, with any value, or it answers `403`.
     - A body is JSON of at most 1 MiB. A field that is not described here answers `400`.
     - `PUT` replaces: a field left out is cleared, not kept. Send back all of them.
     - Lists take `limit` and `offset`, and answer `{items, total}`. `total` counts all
@@ -17,6 +20,7 @@ servers:
   - url: /
 security:
   - bearer: []
+  - cookie: []
 tags:
   - {name: server, description: Health and first run}
   - {name: auth, description: Accounts and sessions}
@@ -113,6 +117,7 @@ paths:
           description: Wrong username or password.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
   /auth/logout:
@@ -123,6 +128,7 @@ paths:
       responses:
         "204": {description: Done.}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /auth/sessions:
     delete:
@@ -134,6 +140,7 @@ paths:
       responses:
         "204": {description: Done.}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /auth/me:
     get:
@@ -163,6 +170,7 @@ paths:
           description: "Not logged in, or the current password is wrong."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /admin/users:
     get:
@@ -813,7 +821,7 @@ paths:
         Answers byte ranges.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
         `Authorization`, works for one hour and only while the book exists.
-      security: [{bearer: []}, {signedLink: []}]
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
         - {name: download, in: query, description: "1 to save it under its original name", schema: {type: string, enum: ["1"]}}
@@ -857,7 +865,7 @@ paths:
         It is made in the background after the book was added.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
         `Authorization`, works for one hour and only while the book exists.
-      security: [{bearer: []}, {signedLink: []}]
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
         - {name: size, in: query, description: "Width in pixels", schema: {type: integer, enum: [300, 600], default: 300}}
@@ -895,7 +903,7 @@ paths:
         For `cbz` and `cbr` only; others answer `400`.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
         `Authorization`, works for one hour and only while the book exists.
-      security: [{bearer: []}, {signedLink: []}]
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/LinkUser"
@@ -930,7 +938,7 @@ paths:
         With a signed link, put `/{n}` after the path of `pages_url` and keep its query.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
         `Authorization`, works for one hour and only while the book exists.
-      security: [{bearer: []}, {signedLink: []}]
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
         - {name: n, in: path, required: true, description: "The page, from 0", schema: {type: integer, minimum: 0}}
@@ -1005,6 +1013,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
     delete:
@@ -1017,6 +1026,7 @@ paths:
         "204": {description: Done.}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /me/reading:
     get:
@@ -1075,6 +1085,7 @@ paths:
           description: "The user has 1,000 bookmarks in this book, the maximum."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /library/books/{id}/bookmarks/{bookmarkId}:
     put:
@@ -1096,6 +1107,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
     delete:
       operationId: deleteBookmark
@@ -1109,6 +1121,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /library/books/{id}/favorite:
     put:
@@ -1122,6 +1135,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
     delete:
       operationId: removeFavorite
@@ -1133,6 +1147,7 @@ paths:
         "204": {description: "It is none now, also if it never was."}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /me/favorites:
     get:
@@ -1207,6 +1222,7 @@ paths:
           description: "The user has 500 collections, the maximum."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /collections/{id}:
     get:
@@ -1248,6 +1264,7 @@ paths:
           description: The user has a collection with this name.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
     delete:
       operationId: deleteCollection
@@ -1260,6 +1277,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /collections/{id}/order:
     put:
@@ -1277,6 +1295,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /collections/{id}/books/{bookId}:
     put:
@@ -1295,6 +1314,7 @@ paths:
           description: "The collection has 10,000 books, the maximum."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
     delete:
       operationId: removeFromCollection
@@ -1308,6 +1328,7 @@ paths:
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
         "500": {$ref: "#/components/responses/Internal"}
   /library/books/upload:
     post:
@@ -1490,6 +1511,7 @@ paths:
         "500": {$ref: "#/components/responses/Internal"}
 components:
   securitySchemes:
+    cookie: {type: apiKey, in: cookie, name: __Host-museion, description: "From `POST /auth/login` with `cookie`. Other than for `GET`, also send `X-Museion-Client`"}
     bearer: {type: http, scheme: bearer, description: The token of `POST /auth/login`}
     signedLink: {type: apiKey, in: query, name: sig, description: "A `file_url`, `cover_url` or `pages_url`, whole"}
   parameters:
@@ -1513,7 +1535,11 @@ components:
       content:
         application/json: {schema: {$ref: "#/components/schemas/Error"}}
     Forbidden:
-      description: Only sudo can do this.
+      description: "Only sudo can do this, or the session cookie came without `X-Museion-Client`."
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NoClientHeader:
+      description: The session cookie came without `X-Museion-Client`.
       content:
         application/json: {schema: {$ref: "#/components/schemas/Error"}}
     NotFound:
@@ -1567,11 +1593,12 @@ components:
       properties:
         username: {type: string}
         password: {type: string}
+        cookie: {type: boolean, description: "For browsers: put the token in a cookie and not in the answer"}
     Session:
       type: object
-      required: [token, expires_at]
+      required: [expires_at]
       properties:
-        token: {type: string}
+        token: {type: string, description: "Left out with `cookie`"}
         expires_at: {type: string, format: date-time}
     User:
       type: object

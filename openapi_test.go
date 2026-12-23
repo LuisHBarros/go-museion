@@ -24,7 +24,9 @@ type recordingMux struct {
 }
 
 func (m *recordingMux) Handle(pattern string, handler http.Handler) {
-	m.patterns = append(m.patterns, pattern)
+	if pattern != webPattern { // not of the API
+		m.patterns = append(m.patterns, pattern)
+	}
 	m.ServeMux.Handle(pattern, handler)
 }
 
@@ -101,7 +103,7 @@ func (s *testServer) serve(t *testing.T, req *http.Request) *httptest.ResponseRe
 	}
 	rec := httptest.NewRecorder()
 	s.handler.ServeHTTP(rec, req)
-	if req.Pattern == "" { // not a route
+	if req.Pattern == "" || req.Pattern == webPattern { // not a route of the API
 		return rec
 	}
 	route := operations(t)[req.Pattern]

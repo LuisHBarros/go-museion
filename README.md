@@ -146,6 +146,11 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - Login returns a random opaque token, valid for the session length in the
   [server options](#server-options) (**3 hours** by default). Only its SHA-256
   is stored. Changing the length affects new sessions only.
+- A browser can ask for the token in a **cookie** instead, with `"cookie": true` in the
+  login. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, so scripts cannot read
+  it and other sites cannot use it. Requests with it that are not a `GET` also need the
+  header `X-Museion-Client`, with any value; without it they answer `403`. The login
+  itself needs it too. Browsers only keep the cookie over HTTPS or on `localhost`.
 - After `login_max_attempts` failed logins (default 5) within
   `login_lockout_minutes` (default 15), login answers `429` with `Retry-After`,
   even with the right password. Failures are counted per username and per
@@ -312,7 +317,7 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 | Method | Path             | Auth | Body                                    | Response                        |
 |--------|------------------|------|-----------------------------------------|---------------------------------|
 | POST   | `/auth/register` | 🌐   | `{username, email, password}`; the first account also `setup_token` | `201` user |
-| POST   | `/auth/login`    | 🌐   | `{username, password}`                  | `200 {token, expires_at}`       |
+| POST   | `/auth/login`    | 🌐   | `{username, password, cookie}`          | `200 {token, expires_at}`; with `cookie: true` the token is in a cookie |
 | POST   | `/auth/logout`   | 🔑\* | —                                       | `204`                           |
 | DELETE | `/auth/sessions` | 🔑   | —                                       | `204`; logs the user out everywhere, here too |
 | GET    | `/auth/me`       | 🔑   | —                                       | `200` user                      |

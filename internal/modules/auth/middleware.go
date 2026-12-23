@@ -19,13 +19,12 @@ func UserFromContext(ctx context.Context) (*User, bool) {
 }
 
 // RequireAuth lets a request through only with a valid, unexpired session
-// token in "Authorization: Bearer <token>", and puts its user in the context: for
+// token, in "Authorization: Bearer <token>" or in the cookie of a browser, and puts its user in the context: for
 // this module as UserFromContext returns it, for the others as an api.Principal.
 func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
+		token, ok := requireSessionToken(w, r)
 		if !ok {
-			unauthorized(w, "missing bearer token")
 			return
 		}
 		user, err := h.svc.Authenticate(r.Context(), token)

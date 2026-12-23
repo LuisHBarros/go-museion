@@ -29,11 +29,15 @@ import (
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/router"
 	"go-museion/internal/platform/storage"
+	"go-museion/web"
 )
 
 // coverWorkers is how many covers are made at once. Decoding a large image takes
 // a lot of memory, so it is 1 by default and at most 2.
 const coverWorkers = 1
+
+// webPattern is for what no route of the API takes: the pages and files of the web app.
+const webPattern = "GET /"
 
 func main() {
 	if err := run(); err != nil {
@@ -201,6 +205,14 @@ func newApp(ctx context.Context, mux routerHandler, cfg config.Config, conn *sql
 	collections.NewHandler(collectionsService, logger).Routes(mux, authHandler.RequireLibrary)
 	readingService := reading.NewService(conn, dialect, libraryService)
 	reading.NewHandler(readingService, logger).Routes(mux, authHandler.RequireLibrary)
+
+	app, err := web.Handler()
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not read the web app: %w", err)
+	}
+	if app != nil {
+		mux.Handle(webPattern, app)
+	}
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 
