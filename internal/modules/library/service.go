@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
@@ -21,14 +22,16 @@ type Service struct {
 
 	conn    *sql.DB
 	dialect db.Dialect
+	log     *slog.Logger
 }
 
 // NewService returns a Service that uses conn. dialect must match the database
-// behind conn; db.Open returns the two together.
-func NewService(conn *sql.DB, dialect db.Dialect, stores *storage.Registry) *Service {
+// behind conn; db.Open returns the two together. stores has the files of the books. What
+// goes wrong after an answer is decided goes to log.
+func NewService(conn *sql.DB, dialect db.Dialect, stores *storage.Registry, log *slog.Logger) *Service {
 	books := newCatalog(conn, dialect, booksTable, buildBook)
 	books.onCreate, books.onUpdate = checkManualKey, keepFile
-	return &Service{
+	s := &Service{
 		stores:     stores,
 		Authors:    newCatalog(conn, dialect, authorsTable, buildAuthor),
 		Genres:     newCatalog(conn, dialect, genresTable, buildGenre),
@@ -37,7 +40,10 @@ func NewService(conn *sql.DB, dialect db.Dialect, stores *storage.Registry) *Ser
 		Books:      books,
 		conn:       conn,
 		dialect:    dialect,
+		log:        log,
 	}
+	books.onDelete = s.deleteBook
+	return s
 }
 
 // Catalog implements create, read, update and delete for one kind of thing: T is
@@ -53,6 +59,8 @@ type Catalog[T, In any] struct {
 	// onUpdate, if set, completes in from the stored item, or refuses a change that
 	// is not allowed.
 	onUpdate func(in In, stored *T) (In, error)
+	// onDelete, if set, deletes the item instead.
+	onDelete func(ctx context.Context, id int64) error
 }
 
 func newCatalog[T, In any](conn *sql.DB, d db.Dialect, t *table[T], build func(In) (*T, error)) *Catalog[T, In] {
@@ -141,7 +149,10 @@ func (c *Catalog[T, In]) list(ctx context.Context, limit, offset int, filter boo
 }
 
 // Delete removes the item with this id. It returns ErrNotFound if there is none,
-// and ErrInUse if a book still refers to it.
+// and ErrInUse if a book still refers to it. The files of a book go with it.
 func (c *Catalog[T, In]) Delete(ctx context.Context, id int64) error {
+	if c.onDelete != nil {
+		return c.onDelete(ctx, id)
+	}
 	return newRepository(c.conn, c.dialect, c.table).Delete(ctx, id)
 }

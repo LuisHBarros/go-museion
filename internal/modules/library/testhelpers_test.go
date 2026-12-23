@@ -12,6 +12,7 @@ import (
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/db/dbtest"
+	"go-museion/internal/platform/storage"
 )
 
 // testAPI sends requests to the library endpoints, on an empty database and
@@ -26,7 +27,19 @@ type testAPI struct {
 func newTestAPI(t *testing.T) *testAPI {
 	t.Helper()
 	conn, dialect := dbtest.Open(t)
-	svc := NewService(conn, dialect, nil)
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := storage.NewRegistry(local)
+	if err := stores.Set(storage.BackendS3, s3); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(conn, dialect, stores, slog.New(slog.DiscardHandler))
 	mux := http.NewServeMux()
 	open := func(next http.Handler) http.Handler { return next }
 	NewHandler(svc, slog.New(slog.DiscardHandler)).Routes(mux, open, open)

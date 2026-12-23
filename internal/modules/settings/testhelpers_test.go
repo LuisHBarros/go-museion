@@ -110,6 +110,8 @@ func (e *testEnv) configureS3(t *testing.T, active bool) {
 // fakeCatalog keeps where the files of some books are. beforeMove, if set, runs
 // before each MoveFile and MoveCover, once the files are copied.
 type fakeCatalog struct {
+	api.Catalog // what is not implemented here panics
+
 	mu         sync.Mutex
 	books      map[int64]api.StoredFiles
 	listErr    error

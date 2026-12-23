@@ -75,6 +75,13 @@ func (h *Handler) pages(w http.ResponseWriter, req *http.Request) {
 		httpjson.Error(w, 400, "not a comic")
 		return
 	}
+	release, err := h.comics.Acquire(ctx)
+	if err != nil {
+		w.Header().Set("Retry-After", "5")
+		httpjson.Error(w, 503, "the server is busy, try again later")
+		return
+	}
+	defer release()
 	f, info, err := h.svc.open(ctx, b, b.StorageBackend, b.StorageKey)
 	if err != nil {
 		h.fail(w, req, err)

@@ -83,7 +83,7 @@ func TestOpenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(a.conn, a.svc.dialect, storage.NewRegistry(local))
+	svc := NewService(a.conn, a.svc.dialect, storage.NewRegistry(local), slog.New(slog.DiscardHandler))
 	if err = local.Put(t.Context(), b.StorageKey, bytes.NewBufferString("file"), 4); err != nil {
 		t.Fatal(err)
 	}

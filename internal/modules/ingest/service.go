@@ -12,11 +12,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync"
 
 	"go-museion/internal/modules/ingest/metadata"
 	"go-museion/internal/modules/library/api"
 	settingsapi "go-museion/internal/modules/settings/api"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
 
@@ -25,16 +25,15 @@ const (
 	headBytes   = 512 // enough for detect
 )
 
-// Covers makes the cover of a book from an image, in the background. bookUID is the uid
-// the book got when it was imported. Enqueue returns false if it cannot take the image.
-// CoverQueue implements it.
+// Covers makes the covers of new books in the background. Wake tells it that the catalog
+// has a new cover job. *CoverWorker implements it.
 type Covers interface {
-	Enqueue(ctx context.Context, bookID int64, bookUID string, image []byte) bool
+	Wake()
 }
 
 // Stores gives the storage backends: the active one, where new files go, and the
 // others by name, which hold files stored before the active one changed. LockKey keeps
-// others, such as a move between backends, away from a key until unlock is called.
+// others, such as a move between backends or a delete, away from a key until unlock is called.
 // *storage.Registry implements it.
 type Stores interface {
 	Active() (name string, store storage.Storage)
@@ -43,9 +42,16 @@ type Stores interface {
 }
 
 // Options configure a Service. TempDir holds each file while it is checked; no
-// other Service may use it at the same time.
+// other Service may use it at the same time. The others keep the server within its
+// means; their zero values set no limit.
 type Options struct {
 	TempDir string
+	// Uploads is how many upload requests can run at once.
+	Uploads *limit.Limiter
+	// Disk keeps space free where TempDir and the local backend are.
+	Disk *limit.Disk
+	// MaxLibraryBytes is the maximum size of all books together.
+	MaxLibraryBytes int64
 }
 
 // Service runs the ingest pipeline. It can be shared between goroutines.
@@ -56,11 +62,14 @@ type Service struct {
 	opts    Options
 	server  settingsapi.Options // the upload cap and the scan interval
 	log     *slog.Logger
-	parsers map[string]metadata.Parser // by format
-	// locks are held while a file is looked up, stored and imported, picked by
-	// the first byte of its hash. Without them, a failed import could delete the
-	// file that a concurrent one of the same book has just stored.
-	locks [256]sync.Mutex
+}
+
+// parsers are the readers of metadata by format.
+var parsers = map[string]metadata.Parser{
+	"epub": metadata.EPUB{},
+	"pdf":  metadata.PDF{},
+	"cbz":  metadata.CBZ{},
+	"cbr":  metadata.CBR{},
 }
 
 // NewService returns a Service, which stores each file on the backend active when
@@ -82,32 +91,49 @@ func NewService(stores Stores, catalog api.Catalog, covers Covers, server settin
 	}
 	return &Service{
 		stores: stores, catalog: catalog, covers: covers, opts: opts, server: server, log: log,
-		parsers: map[string]metadata.Parser{
-			"epub": metadata.EPUB{},
-			"pdf":  metadata.PDF{},
-			"cbz":  metadata.CBZ{},
-			"cbr":  metadata.CBR{},
-		},
 	}, nil
 }
 
 // Source is a file to ingest. Name is its file name, without a folder. Size may
-// be 0 if it is not known; it is only used to refuse a large file early.
+// be 0 if it is not known; it is only used to refuse a large file early. AtMost is then
+// the most it can be, or 0 if that is not known either.
 type Source struct {
 	Name   string
 	Reader io.Reader
 	Size   int64
+	AtMost int64
+}
+
+// maxSize returns the most bytes that src can have, given the maximum size of a file.
+func (src Source) maxSize(maxBytes int64) int64 {
+	if src.Size > 0 {
+		return src.Size
+	}
+	if src.AtMost > 0 {
+		return min(src.AtMost, maxBytes)
+	}
+	return maxBytes
 }
 
 // Ingest stores the file and creates its book, with these genres. It returns
 // ErrTooLarge, ErrUnsupportedFormat, a *DuplicateError if the library has the
-// file already, or an *api.InputError for an unknown genre. Metadata that cannot
+// file already, limit.ErrDiskFull or ErrLibraryFull if there is no room for it, or an
+// *api.InputError for an unknown genre. Metadata that cannot
 // be read is not an error: the book is then named after the file.
 func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (bookID int64, err error) {
 	maxBytes := s.maxBytes() // once, so the whole file is held to the same cap
 	if src.Size > maxBytes {
 		return 0, ErrTooLarge
 	}
+	needed := src.maxSize(maxBytes)
+	if backend, _ := s.stores.Active(); backend == api.BackendLocal {
+		needed *= 2 // the temporary file and the stored one, until the first is gone
+	}
+	release, err := s.opts.Disk.Reserve(needed)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	tmp, err := os.CreateTemp(s.opts.TempDir, tempPattern)
 	if err != nil {
 		return 0, fmt.Errorf("ingest: create temp file: %w", err)
@@ -121,17 +147,7 @@ func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (boo
 		return 0, err
 	}
 
-	added, err := s.add(ctx, f, genreIDs)
-	if err != nil {
-		return 0, err
-	}
-	if len(added.image) > 0 {
-		// Without the cancellation of ctx: the book exists now, so a later scan
-		// would skip the file and never make up for a lost cover. Enqueue limits
-		// its wait, and logs a failure itself.
-		s.covers.Enqueue(context.WithoutCancel(ctx), added.bookID, added.bookUID, added.image)
-	}
-	return added.bookID, nil
+	return s.add(ctx, f, genreIDs)
 }
 
 // maxBytes is the maximum size of a file now.
@@ -180,15 +196,18 @@ func (s *Service) receive(ctx context.Context, tmp *os.File, src Source, maxByte
 	return &received{file: tmp, name: src.Name, size: size, sum: [sha256.Size]byte(hash.Sum(nil)), format: format}, nil
 }
 
-// add creates the book of f unless the library has it, and returns the job for its
-// cover, without an image if the file has none.
-func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (coverJob, error) {
-	lock := &s.locks[f.sum[0]]
-	lock.Lock()
-	defer lock.Unlock()
+// add creates the book of f unless the library has it. It holds the lock of the storage key
+// all along. Without it, a failed import could delete the file that a concurrent one of the
+// same book has just stored, and so could a move or a delete of an older book with it.
+func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookID int64, err error) {
+	unlock := s.stores.LockKey(f.key())
+	defer unlock()
 
 	if err := s.checkNew(ctx, f.sha256()); err != nil {
-		return coverJob{}, err
+		return 0, err
+	}
+	if err := s.checkRoom(ctx, f.size); err != nil {
+		return 0, err
 	}
 	meta := s.parse(ctx, f)
 	d := buildDraft(meta, f.name)
@@ -197,8 +216,28 @@ func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (cover
 	d.SHA256 = f.sha256()
 	d.SizeBytes = f.size
 	d.GenreIDs = genreIDs
-	bookID, bookUID, err := s.storeAndImport(ctx, f, d)
-	return coverJob{bookID: bookID, bookUID: bookUID, image: meta.Cover}, err
+	d.HasCover = len(meta.Cover) > 0
+	bookID, err = s.storeAndImport(ctx, f, d)
+	if err == nil && d.HasCover {
+		s.covers.Wake()
+	}
+	return bookID, err
+}
+
+// checkRoom returns ErrLibraryFull if a file of this size does not fit in the library.
+// Files added at the same time do not count each other, so it can go slightly over.
+func (s *Service) checkRoom(ctx context.Context, size int64) error {
+	if s.opts.MaxLibraryBytes <= 0 {
+		return nil
+	}
+	total, err := s.catalog.TotalSize(ctx)
+	if err != nil {
+		return fmt.Errorf("ingest: %w", err)
+	}
+	if total+size > s.opts.MaxLibraryBytes {
+		return ErrLibraryFull
+	}
+	return nil
 }
 
 // checkNew returns a *DuplicateError if there is a book with this hash.
@@ -226,7 +265,7 @@ func (s *Service) parse(ctx context.Context, f *received) (meta *metadata.Metada
 			fail(p)
 		}
 	}()
-	meta, err := s.parsers[f.format].Parse(ctx, f.file, f.size)
+	meta, err := parsers[f.format].Parse(ctx, f.file, f.size)
 	if err != nil {
 		fail(err)
 	}
@@ -238,31 +277,27 @@ func (s *Service) parse(ctx context.Context, f *received) (meta *metadata.Metada
 // the whole import, so a failed one is cleaned up where its file went even if
 // the active backend changes meanwhile. A file already on that backend under
 // the key may be another book's, so it is never deleted. Files on the other
-// backends are not touched. It holds the lock of the key, or a move of a deleted book
-// with the same file could delete what is stored here before the new book has it.
-func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDraft) (bookID int64, bookUID string, err error) {
-	unlock := s.stores.LockKey(d.StorageKey)
-	defer unlock()
-
+// backends are not touched.
+func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDraft) (bookID int64, err error) {
 	backend, store := s.stores.Active()
 	d.StorageBackend = backend
 	existed, err := store.Exists(ctx, d.StorageKey)
 	if err != nil {
-		return 0, "", fmt.Errorf("ingest: look up file: %w", err)
+		return 0, fmt.Errorf("ingest: look up file: %w", err)
 	}
 	if err := store.Put(ctx, d.StorageKey, io.NewSectionReader(f.file, 0, f.size), f.size); err != nil {
-		return 0, "", fmt.Errorf("ingest: store file: %w", err)
+		return 0, fmt.Errorf("ingest: store file: %w", err)
 	}
-	bookID, bookUID, err = s.catalog.ImportBook(ctx, d)
+	bookID, _, err = s.catalog.ImportBook(ctx, d)
 	if err == nil {
-		return bookID, bookUID, nil
+		return bookID, nil
 	}
 
 	// The request may be what was cancelled, so clean up without its context.
 	ctx = context.WithoutCancel(ctx)
 	newErr := s.checkNew(ctx, d.SHA256)
 	if _, duplicate := errors.AsType[*DuplicateError](newErr); duplicate && errors.Is(err, api.ErrExists) {
-		return 0, "", newErr // another process was faster
+		return 0, newErr // another process was faster
 	}
 	// Any doubt about whether a book uses the file means it stays.
 	if !existed && newErr == nil && !errors.Is(err, api.ErrExists) {
@@ -270,7 +305,19 @@ func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDra
 			s.log.ErrorContext(ctx, "could not remove the file of a failed import", "backend", backend, "key", d.StorageKey, "err", delErr)
 		}
 	}
-	return 0, "", fmt.Errorf("ingest: import book: %w", err)
+	return 0, fmt.Errorf("ingest: import book: %w", err)
+}
+
+// RetryCovers has the covers that could not be made tried again, and returns how many.
+func (s *Service) RetryCovers(ctx context.Context) (int64, error) {
+	n, err := s.catalog.RetryCoverJobs(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("ingest: %w", err)
+	}
+	if n > 0 {
+		s.covers.Wake()
+	}
+	return n, nil
 }
 
 // sourceReader reads r until cancelled, the Err method of a context, returns an

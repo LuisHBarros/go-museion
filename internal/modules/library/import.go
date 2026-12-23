@@ -82,11 +82,12 @@ type bookImport struct {
 	authors   []*Author
 	publisher *Publisher
 	series    *Series
+	hasCover  bool
 }
 
 // newBookImport validates d. It returns an *InputError if d is not valid.
 func newBookImport(d api.BookDraft) (*bookImport, error) {
-	im := &bookImport{}
+	im := &bookImport{hasCover: d.HasCover}
 	var err error
 	if im.book, err = buildImportedBook(d); err != nil {
 		return nil, err
@@ -177,7 +178,11 @@ func (im *bookImport) run(ctx context.Context, tx db.Querier, d db.Dialect) (int
 		}
 		b.SeriesID = &id
 	}
-	return newRepository(tx, d, booksTable).Create(ctx, b)
+	id, err := newRepository(tx, d, booksTable).Create(ctx, b)
+	if err != nil || !im.hasCover {
+		return id, err
+	}
+	return id, addCoverJob(ctx, tx, d, id)
 }
 
 // authorIDs finds or creates the authors and returns their ids without repeats, in

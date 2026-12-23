@@ -5,15 +5,25 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/limit"
 )
 
 const defaultPageSize = 50
 
+// A comic page can take 50 MiB until it is sent. The wait is below the server's write
+// timeout, or the client would never get the answer.
+const (
+	maxComics = 4
+	comicWait = 5 * time.Second
+)
+
 // Handler exposes the library service over HTTP.
 type Handler struct {
 	indexes pageCache
+	comics  *limit.Limiter // pages and indexes in memory, for the whole server
 	svc     *Service
 	log     *slog.Logger
 }
@@ -21,7 +31,7 @@ type Handler struct {
 // NewHandler returns a Handler for svc. Clients only see a generic message for
 // unexpected errors; the cause goes to log.
 func NewHandler(svc *Service, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+	return &Handler{svc: svc, log: log, comics: limit.New(maxComics, comicWait)}
 }
 
 // Guard wraps a handler to decide which requests reach it.
@@ -36,7 +46,8 @@ type Guard = func(http.Handler) http.Handler
 //	PUT    /library/books/{id}  {title,...} -> 200 book; omitted fields are cleared,
 //	                                           except the format and storage_key of a
 //	                                           book, which cannot change
-//	DELETE /library/books/{id}              -> 204
+//	DELETE /library/books/{id}              -> 204; the file and covers of a book go too,
+//	                                           unless it is a manual entry
 //
 // canRead guards the GET routes and canWrite the others. They are parameters
 // because modules do not import each other.

@@ -72,7 +72,18 @@ func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (id int64,
 	return int64(len(c.books)), "uid of " + d.SHA256, nil
 }
 
-func (c *memCatalog) SetCover(context.Context, int64, string, string, string) error { return nil }
+// RetryCoverJobs pretends that three jobs gave up.
+func (c *memCatalog) RetryCoverJobs(context.Context) (int64, error) { return 3, c.importErr }
+
+func (c *memCatalog) TotalSize(context.Context) (int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var n int64
+	for _, b := range c.books {
+		n += b.SizeBytes
+	}
+	return n, c.lookupErr
+}
 
 func (c *memCatalog) lookupCount() int {
 	c.mu.Lock()
@@ -116,6 +127,10 @@ func (s *memStore) Open(context.Context, string) (io.ReadSeekCloser, storage.Obj
 	return nil, storage.ObjectInfo{}, storage.ErrNotFound
 }
 
+func (s *memStore) List(context.Context, string, func(string, storage.ObjectInfo) error) error {
+	return nil
+}
+
 func (s *memStore) Delete(ctx context.Context, key string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -139,21 +154,10 @@ func (s *memStore) keys() []string {
 	return slices.Sorted(maps.Keys(s.files))
 }
 
-// memCovers records what is enqueued.
-type memCovers struct {
-	mu   sync.Mutex
-	jobs map[int64][]byte
-	ctx  context.Context // of the last call
-	uid  string
-}
+// memCovers counts how often it is woken.
+type memCovers struct{ woken atomic.Int32 }
 
-func (c *memCovers) Enqueue(ctx context.Context, bookID int64, uid string, image []byte) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ctx, c.uid = ctx, uid
-	c.jobs[bookID] = image
-	return true
-}
+func (c *memCovers) Wake() { c.woken.Add(1) }
 
 // fakeOptions are server options that a test can change at any time.
 type fakeOptions struct {
@@ -199,7 +203,7 @@ func newFixture(t *testing.T) *fixture {
 		catalog: &memCatalog{},
 		store:   &memStore{files: map[string][]byte{}},
 		s3:      &memStore{files: map[string][]byte{}},
-		covers:  &memCovers{jobs: map[int64][]byte{}},
+		covers:  &memCovers{},
 		options: newFakeOptions(settingsapi.ServerOptions{UploadMaxBytes: testMaxBytes}),
 		tmp:     filepath.Join(t.TempDir(), "tmp"),
 	}
@@ -227,9 +231,9 @@ func (f *fixture) checkNoTemp(t *testing.T) {
 	}
 }
 
-// comic returns a CBZ with this ComicInfo.xml and one page, which is not a real
+// comicFile returns a CBZ with this ComicInfo.xml and one page, which is not a real
 // image. An empty info leaves ComicInfo.xml out.
-func comic(t *testing.T, info string) []byte {
+func comicFile(t *testing.T, info string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)

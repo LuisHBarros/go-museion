@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"image"
@@ -10,14 +11,17 @@ import (
 	_ "image/gif" // decodes GIF covers
 	"image/jpeg"
 	_ "image/png" // decodes PNG covers
+	"io"
 	"log/slog"
-	"sync"
+	"os"
 	"time"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // decodes WebP covers
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/comic"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
 
@@ -29,189 +33,263 @@ const (
 	maxCoverPixels = 40_000_000
 	maxCoverHeight = 8_000
 
-	// coverQueueSize is small because each waiting image can have 10 MB.
-	coverQueueSize   = 16
-	coverEnqueueWait = 10 * time.Second
+	// coverCheckEvery is how often the worker looks for jobs that nobody woke it for.
+	coverCheckEvery = time.Minute
+	// coverCleanupTimeout bounds what a job still does when the server shuts down.
+	coverCleanupTimeout = 5 * time.Second
+	// coverInterrupted is the last error of a job while it runs, so it stays there if the
+	// server crashes.
+	coverInterrupted = "interrupted"
 )
 
-// CoverQueue makes the cover files of books in the background. Each cover goes to
-// the backend active when its job runs.
-type CoverQueue struct {
-	stores      Stores
-	catalog     api.Catalog
-	log         *slog.Logger
-	workers     int
-	enqueueWait time.Duration
+// coverRetryWaits are the waits after each failed attempt. After one more it gives up.
+var coverRetryWaits = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 12 * time.Hour}
 
-	jobs     chan coverJob
-	stopping chan struct{} // closed when Run is told to stop
-	senders  sync.RWMutex  // read-locked while sending, so Run can close jobs
+// errBadCover means that the file of the book, or the cover in it, is broken: another
+// attempt would fail in the same way.
+var errBadCover = errors.New("bad cover")
+
+// CoverWorker makes the covers of books in the background, one at a time: a large image
+// takes 160 MB to decode. Its queue is the cover jobs of the catalog, so what a stopped or
+// crashed server did not get to is done after the next start. Each cover goes to the
+// backend active when its job runs.
+type CoverWorker struct {
+	stores  Stores
+	catalog api.Catalog
+	tempDir string
+	disk    *limit.Disk
+	log     *slog.Logger
+	wake    chan struct{}
+	now     func() time.Time // tests replace it
 }
 
-// coverJob is the cover to make for one import. SQLite gives the id of a deleted book to
-// the next one, even to the same file imported again, so the uid says which book it is for.
-type coverJob struct {
-	bookID  int64
-	bookUID string
-	image   []byte
+// NewCoverWorker returns a worker, which starts with Run. It downloads files to tempDir,
+// which must be the one of the Service: that one removes what a crash leaves there. disk
+// keeps space free there.
+func NewCoverWorker(stores Stores, catalog api.Catalog, tempDir string, disk *limit.Disk, log *slog.Logger) *CoverWorker {
+	return &CoverWorker{stores: stores, catalog: catalog, tempDir: tempDir, disk: disk, log: log, wake: make(chan struct{}, 1), now: time.Now}
 }
 
-// NewCoverQueue returns a queue with 1 or 2 workers, which start with Run.
-func NewCoverQueue(stores Stores, catalog api.Catalog, log *slog.Logger, workers int) *CoverQueue {
-	return &CoverQueue{
-		stores:      stores,
-		catalog:     catalog,
-		log:         log,
-		workers:     min(max(workers, 1), 2),
-		enqueueWait: coverEnqueueWait,
-		jobs:        make(chan coverJob, coverQueueSize),
-		stopping:    make(chan struct{}),
-	}
-}
-
-// Enqueue adds an encoded image as the cover of the book with this id and uid, and
-// reports whether it was accepted. If the queue is full it waits a few seconds for a free
-// slot. The image must not be modified afterwards.
-func (q *CoverQueue) Enqueue(ctx context.Context, bookID int64, bookUID string, image []byte) bool {
-	if err := q.send(ctx, coverJob{bookID: bookID, bookUID: bookUID, image: image}); err != nil {
-		q.log.WarnContext(ctx, "cover dropped", "book_id", bookID, "err", err)
-		return false
-	}
-	return true
-}
-
-func (q *CoverQueue) send(ctx context.Context, job coverJob) error {
-	q.senders.RLock()
-	defer q.senders.RUnlock()
-
-	errStopping := errors.New("cover queue is stopping")
+// Wake has the worker look for jobs now. It never waits.
+func (w *CoverWorker) Wake() {
 	select {
-	case <-q.stopping: // jobs may be closed
-		return errStopping
-	default:
+	case w.wake <- struct{}{}:
+	default: // it is going to look anyway
 	}
-	select {
-	case q.jobs <- job: // even if ctx is done, because the book is already imported
+}
+
+// Run makes covers until ctx is done, which also interrupts the one being made.
+func (w *CoverWorker) Run(ctx context.Context) {
+	ticker := time.NewTicker(coverCheckEvery)
+	defer ticker.Stop()
+	for {
+		w.runDue(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.wake:
+		case <-ticker.C:
+		}
+	}
+}
+
+// runDue runs the jobs that are due. If the database fails, it leaves the rest for later.
+func (w *CoverWorker) runDue(ctx context.Context) {
+	for ctx.Err() == nil {
+		job, found, err := w.catalog.NextCoverJob(ctx, w.now())
+		if err == nil && found {
+			err = w.runJob(ctx, job)
+		}
+		if err != nil && ctx.Err() == nil {
+			w.log.ErrorContext(ctx, "could not work on the cover jobs", "err", err)
+		}
+		if err != nil || !found {
+			return
+		}
+	}
+}
+
+// runJob makes one cover, and records what came of it. It only fails if the database does.
+func (w *CoverWorker) runJob(ctx context.Context, job api.CoverJob) error {
+	// The attempt counts before it starts. If an image ever crashes the server, the next
+	// start does not begin with the same image, and in the end the job gives up.
+	before := job
+	job.Attempts++
+	next := w.retryAt(job.Attempts)
+	if err := w.catalog.SaveCoverJob(ctx, job, next, coverInterrupted); err != nil {
+		return err
+	}
+	err := w.makeCover(ctx, job)
+	if err == nil {
 		return nil
-	default:
 	}
+	if ctx.Err() != nil { // the server stops, which is not a failed attempt
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), coverCleanupTimeout)
+		defer cancel()
+		now := w.now()
+		return w.catalog.SaveCoverJob(ctx, before, &now, "")
+	}
+	if errors.Is(err, errBadCover) {
+		next = nil
+	} else {
+		next = w.retryAt(job.Attempts)
+	}
+	if next == nil {
+		w.log.ErrorContext(ctx, "gave up on a cover", "book_id", job.BookID, "attempts", job.Attempts, "err", err)
+	} else {
+		w.log.WarnContext(ctx, "cover failed", "book_id", job.BookID, "attempts", job.Attempts, "retry_at", *next, "err", err)
+	}
+	return w.catalog.SaveCoverJob(ctx, job, next, err.Error())
+}
 
-	timer := time.NewTimer(q.enqueueWait)
-	defer timer.Stop()
-	select {
-	case q.jobs <- job:
+// retryAt returns when to try a job again that has just failed for this many times, or nil
+// for never.
+func (w *CoverWorker) retryAt(attempts int) *time.Time {
+	if attempts > len(coverRetryWaits) {
 		return nil
-	case <-q.stopping:
-		return errStopping
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return errors.New("cover queue is full")
+	}
+	at := w.now().Add(coverRetryWaits[attempts-1])
+	return &at
+}
+
+// makeCover makes the cover of a book and ends its job, also if the file has none or the
+// book is gone.
+func (w *CoverWorker) makeCover(ctx context.Context, job api.CoverJob) error {
+	large, small, err := w.readCover(ctx, job)
+	if err != nil {
+		return err
+	}
+	if large == nil {
+		return w.catalog.DeleteCoverJob(ctx, job)
+	}
+	backend, store := w.stores.Active()
+	version := rand.Text()
+	smallKey := api.CoverKey(job.BookUID, version, api.CoverSmallWidth)
+	largeKey := api.CoverKey(job.BookUID, version, api.CoverLargeWidth)
+	err = putCover(ctx, store, smallKey, small)
+	if err == nil {
+		err = putCover(ctx, store, largeKey, large)
+	}
+	if err != nil {
+		w.discard(ctx, store, smallKey, largeKey)
+		return err
+	}
+	err = w.catalog.SetCover(ctx, job.BookID, job.BookUID, largeKey, backend)
+	if errors.Is(err, api.ErrNotFound) { // deleted meanwhile, and its job too
+		w.discard(ctx, store, smallKey, largeKey)
+		return nil
+	}
+	// After any other error the book may have the cover all the same: a connection can
+	// break after the commit. So the files stay; the cleanup knows whether they are in use.
+	return err
+}
+
+// discard deletes files that no book uses.
+func (w *CoverWorker) discard(ctx context.Context, store storage.Storage, keys ...string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), coverCleanupTimeout)
+	defer cancel()
+	for _, key := range keys {
+		if err := store.Delete(ctx, key); err != nil {
+			w.log.WarnContext(ctx, "could not delete an unused cover", "key", key, "err", err)
+		}
 	}
 }
 
-// Run processes the queue until ctx is done. It then refuses new images, finishes
-// the ones already accepted and returns. It must be called only once.
-func (q *CoverQueue) Run(ctx context.Context) {
-	var workers sync.WaitGroup
-	for range q.workers {
-		workers.Go(func() {
-			for job := range q.jobs {
-				q.process(context.WithoutCancel(ctx), job)
-			}
-		})
-	}
-	<-ctx.Done()
-	close(q.stopping)
-	q.senders.Lock() // wait for the senders to notice
-	close(q.jobs)
-	q.senders.Unlock()
-	workers.Wait()
-}
-
-// process makes the cover of one book. Images come from users, so nothing that
-// goes wrong with one may stop the worker, not even a panic of a decoder.
-func (q *CoverQueue) process(ctx context.Context, job coverJob) {
+// readCover returns the cover in the file of a book in both sizes, or nil if there is none.
+// The error is errBadCover if that is the fault of the file, and not of the storage.
+func (w *CoverWorker) readCover(ctx context.Context, job api.CoverJob) (large, small image.Image, err error) {
+	// The files come from users, so nothing in one may stop the worker, not even a panic
+	// of a decoder.
 	defer func() {
 		if p := recover(); p != nil {
-			q.log.ErrorContext(ctx, "cover panicked", "book_id", job.bookID, "panic", p)
+			large, small, err = nil, nil, fmt.Errorf("%w: panic: %v", errBadCover, p)
 		}
 	}()
-	if err := q.makeCover(ctx, job); err != nil {
-		q.log.ErrorContext(ctx, "cover failed", "book_id", job.bookID, "err", err)
+	parser, ok := parsers[job.Format]
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: unknown format %q", errBadCover, job.Format)
 	}
+	f, size, closeFile, err := w.openBook(ctx, job)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer closeFile()
+	meta, err := parser.Parse(ctx, f, size)
+	if f.err != nil {
+		return nil, nil, fmt.Errorf("read book: %w", f.err)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errBadCover, err)
+	}
+	if len(meta.Cover) == 0 {
+		return nil, nil, nil
+	}
+	source, err := decodeCover(meta.Cover)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errBadCover, err)
+	}
+	scaled := scaleCover(source, api.CoverLargeWidth)
+	return scaled, scaleCover(scaled, api.CoverSmallWidth), nil
 }
 
-func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
-	source, err := decodeCover(job.image)
-	if err != nil {
-		return err
-	}
-	large := scaleCover(source, api.CoverLargeWidth)
-	small := scaleCover(large, api.CoverSmallWidth)
-
-	// The book may have been deleted meanwhile, and its id be another book's, which has
-	// its own job. If that happens after this check, SetCover finds no such uid.
-	old, err := q.catalog.BookFiles(ctx, job.bookID)
-	if errors.Is(err, api.ErrNotFound) || err == nil && old.BookUID != job.bookUID {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("look up cover: %w", err)
-	}
-
-	backend, store := q.stores.Active()
-	smallKey, largeKey := api.CoverKey(job.bookUID, api.CoverSmallWidth), api.CoverKey(job.bookUID, api.CoverLargeWidth)
-	created, err := putNew(ctx, store, nil, smallKey, small)
-	if err == nil {
-		created, err = putNew(ctx, store, created, largeKey, large)
-	}
-	if err == nil {
-		err = q.catalog.SetCover(ctx, job.bookID, job.bookUID, largeKey, backend)
-	}
-	if err != nil {
-		for _, key := range created {
-			err = errors.Join(err, store.Delete(ctx, key))
-		}
-		return err
-	}
-	if old.CoverKey == largeKey && old.CoverBackend != backend {
-		q.deleteOldCover(ctx, job.bookID, old.CoverBackend, backend, [2]string{smallKey, largeKey})
-	}
-	return nil
+// bookFile is the file of a book. It remembers an error of the storage, which a parser can
+// hide or take for a broken file.
+type bookFile struct {
+	r   io.ReaderAt
+	err error
 }
 
-// putNew stores img under key and returns created with key added, if nothing was there
-// before: only those may be deleted when a later step fails. A cover that was there is
-// the one the book shows, and a Put that fails leaves it as it was.
-func putNew(ctx context.Context, store storage.Storage, created []string, key string, img image.Image) ([]string, error) {
-	existed, err := store.Exists(ctx, key)
-	if err != nil {
-		return created, fmt.Errorf("look for cover: %w", err)
+func (f *bookFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := f.r.ReadAt(p, off)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		f.err = err
 	}
-	if err := putCover(ctx, store, key, img); err != nil || existed {
-		return created, err
-	}
-	return append(created, key), nil
+	return n, err
 }
 
-// deleteOldCover deletes the files of a cover replaced by one on another backend,
-// unless the book's cover has moved away from newBackend since it was set. A
-// failure only leaves orphan files, so it is logged.
-func (q *CoverQueue) deleteOldCover(ctx context.Context, bookID int64, oldBackend, newBackend string, keys [2]string) {
-	files, err := q.catalog.BookFiles(ctx, bookID)
-	if err == nil && files.CoverBackend != newBackend {
-		return // moved back by the move job, which may need the old files
-	}
-	if err == nil {
-		var store storage.Storage
-		if store, err = q.stores.Get(oldBackend); err == nil {
-			err = errors.Join(store.Delete(ctx, keys[0]), store.Delete(ctx, keys[1]))
-		}
-	}
+// openBook opens the file of a book. The parsers read here and there, each time a request
+// to S3, so a file from there is downloaded first.
+func (w *CoverWorker) openBook(ctx context.Context, job api.CoverJob) (f *bookFile, size int64, closeFile func(), err error) {
+	store, err := w.stores.Get(job.StorageBackend)
 	if err != nil {
-		q.log.WarnContext(ctx, "could not delete the old cover", "book_id", bookID, "backend", oldBackend, "err", err)
+		return nil, 0, nil, err
 	}
+	if job.StorageBackend != api.BackendLocal {
+		return w.download(ctx, store, job.StorageKey)
+	}
+	stored, info, err := store.Open(ctx, job.StorageKey)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	return &bookFile{r: comic.ReaderAt(stored)}, info.Size, func() { _ = stored.Close() }, nil
+}
+
+// download copies the file at key to a temporary one, which closeFile removes.
+func (w *CoverWorker) download(ctx context.Context, store storage.Storage, key string) (f *bookFile, size int64, closeFile func(), err error) {
+	stored, info, err := store.Open(ctx, key)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	defer func() { _ = stored.Close() }()
+	release, err := w.disk.Reserve(info.Size)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	tmp, err := os.CreateTemp(w.tempDir, tempPattern)
+	if err != nil {
+		release()
+		return nil, 0, nil, fmt.Errorf("create temp file: %w", err)
+	}
+	closeFile = func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+		release()
+	}
+	if _, err := io.Copy(tmp, stored); err != nil {
+		closeFile()
+		return nil, 0, nil, fmt.Errorf("download book: %w", err)
+	}
+	return &bookFile{r: tmp}, info.Size, closeFile, nil
 }
 
 func putCover(ctx context.Context, store storage.Storage, key string, img image.Image) error {
