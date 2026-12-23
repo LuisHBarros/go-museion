@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"time"
 
 	"go-museion/internal/platform/db"
 )
@@ -74,7 +73,7 @@ func (s *Service) SetDisabled(ctx context.Context, actorID, id int64, disabled b
 		}
 		u.DisabledAt = nil
 		if disabled {
-			now := time.Now().UTC()
+			now := db.Now()
 			u.DisabledAt = &now
 			if err := repo.DeleteUserSessions(ctx, id); err != nil {
 				return err

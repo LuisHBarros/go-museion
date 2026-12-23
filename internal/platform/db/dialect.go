@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Dialect is the kind of database in use. It adapts queries written with ?
@@ -18,6 +19,12 @@ const (
 	Postgres Dialect = "postgres"
 	MySQL    Dialect = "mysql"
 )
+
+// Now returns the time in UTC, in the microseconds that every supported database
+// keeps. An answer with a time that was just saved is then the same as a later one.
+func Now() time.Time {
+	return time.Now().UTC().Truncate(time.Microsecond)
+}
 
 // Rebind turns ? placeholders into $1, $2... for Postgres.
 func (d Dialect) Rebind(q string) string {

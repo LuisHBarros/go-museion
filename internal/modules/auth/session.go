@@ -3,6 +3,8 @@ package auth
 import (
 	"errors"
 	"time"
+
+	"go-museion/internal/platform/db"
 )
 
 // Session is one login of a user. TokenHash is the hex SHA-256 of the token the
@@ -35,7 +37,7 @@ func NewSession(userID int64, tokenHash string, ttl time.Duration) (*Session, er
 	if ttl <= 0 {
 		return nil, ErrInvalidSessionTTL
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Session{
 		TokenHash: tokenHash,
 		UserID:    userID,

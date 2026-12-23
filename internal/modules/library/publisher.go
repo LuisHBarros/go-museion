@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/slug"
 )
 
@@ -26,7 +27,7 @@ func NewPublisher(name, logo string) (*Publisher, error) {
 	if name == "" {
 		return nil, ErrEmptyPublisherName
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 
 	return &Publisher{
 		Name:      name,

@@ -139,7 +139,7 @@ func TestRequireAuthDatabaseError(t *testing.T) {
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"internal error"}` {
 		t.Errorf("body = %s, want a generic error", got)
 	}
-	if !strings.Contains(logs.String(), "no such table") {
+	if !strings.Contains(logs.String(), "query session: ") {
 		t.Errorf("the cause was not logged:\n%s", logs)
 	}
 }

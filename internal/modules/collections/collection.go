@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go-museion/internal/platform/db"
 )
 
 // Limits. The lengths are in characters; the VARCHAR columns of the MySQL schema
@@ -45,7 +47,7 @@ func NewCollection(userID int64, name, description string) (*Collection, error) 
 	if err := checkText("description", description, maxDescriptionLength); err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Collection{UserID: userID, Name: name, Description: description, CreatedAt: now, UpdatedAt: now}, nil
 }
 

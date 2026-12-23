@@ -14,7 +14,7 @@ import (
 	"go-museion/internal/modules/library"
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/modules/settings"
-	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
 )
 
@@ -77,7 +77,7 @@ func newMoveTest(t *testing.T, from, to string) *moveTest {
 		t.Fatal(err)
 	}
 	return &moveTest{
-		t: t, lib: library.NewService(s.conn, db.SQLite, registry), server: s,
+		t: t, lib: library.NewService(s.conn, s.dialect, registry), server: s,
 		registry: registry, from: from, to: to, hookSource: source, hookTarget: target,
 	}
 }
@@ -179,6 +179,7 @@ func TestMoveWhileBooksChange(t *testing.T) {
 	for name, d := range moveDirections {
 		for _, prefix := range []string{"books/", "covers/"} {
 			t.Run(name+" id reused while copying "+prefix, func(t *testing.T) {
+				dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
 				m := newMoveTest(t, d[0], d[1])
 				first, last := m.add(m.from, "first"), m.add(m.from, "last")
 				var next int64
@@ -217,6 +218,7 @@ func TestMoveWhileBooksChange(t *testing.T) {
 // The next book can have the id, the key and the backend of the deleted one: a manual
 // entry with a new file, or the same file imported again. It is still another book.
 func TestMoveLeavesTheNextBookWithTheSameKey(t *testing.T) {
+	dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
 	for name, d := range moveDirections {
 		for _, content := range []string{"new", "old"} {
 			t.Run(name+" "+content+" content", func(t *testing.T) {
@@ -261,7 +263,7 @@ func (m *moveTest) importer(data []byte) func() (int64, error) {
 	if err := m.registry.SetActive(m.from); err != nil {
 		m.t.Fatal(err)
 	}
-	options, err := settings.NewServerOptions(m.t.Context(), m.server.conn, db.SQLite, settings.EnvDefaults{UploadMaxMB: 1})
+	options, err := settings.NewServerOptions(m.t.Context(), m.server.conn, m.server.dialect, settings.EnvDefaults{UploadMaxMB: 1})
 	if err != nil {
 		m.t.Fatal(err)
 	}

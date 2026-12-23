@@ -285,23 +285,7 @@ func TestBookColumnsAreClassified(t *testing.T) {
 
 	// The table has only two more: the id, and the text the search derives.
 	a := newTestAPI(t)
-	rows, err := a.conn.QueryContext(t.Context(), "SELECT name FROM pragma_table_info('books')")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	var stored []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		stored = append(stored, name)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	check("stored", stored, slices.Concat(fixed, editable, []string{"id", "search_text"}))
+	check("stored", a.bookColumns(t), slices.Concat(fixed, editable, []string{"id", "search_text"}))
 }
 
 func TestBookStorageKeyIsUnique(t *testing.T) {

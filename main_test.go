@@ -28,6 +28,7 @@ import (
 
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 const testPassword = "Correct-Horse-9-Battery"
@@ -35,39 +36,24 @@ const testPassword = "Correct-Horse-9-Battery"
 // testSetupToken lets the first account of a test server register.
 const testSetupToken = "setup-token-for-tests"
 
-// testServer is the whole application on an empty SQLite database.
+// testServer is the whole application on an empty database.
 type testServer struct {
 	conn    *sql.DB
+	dialect db.Dialect
 	handler http.Handler
 	dataDir string
 	stop    func() // waits for the background jobs
 }
 
 func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
-	return newTestServerOn(t, db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")}, libraryPaths...)
+	return newTestServerOn(t, dbtest.Migrated(t), libraryPaths...)
 }
 
+// newTestServerOn is newTestServer on a migrated database.
 func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *testServer {
 	t.Helper()
 	dir := t.TempDir()
-	conn, dialect, err := db.Open(t.Context(), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	migrations, err := filepath.Glob(filepath.Join("migrations", string(dialect), "*.up.sql"))
-	if err != nil || len(migrations) == 0 {
-		t.Fatalf("migrations: %v, %v", migrations, err)
-	}
-	for _, path := range migrations {
-		schema, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-	}
+	conn, dialect := dbtest.Connect(t, options)
 	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
 	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
@@ -76,7 +62,7 @@ func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{conn: conn, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
 }

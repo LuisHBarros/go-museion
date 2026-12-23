@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/slug"
 )
 
@@ -26,7 +27,7 @@ func NewGenre(name, description string) (*Genre, error) {
 	if name == "" {
 		return nil, ErrEmptyGenreName
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Genre{
 		Name:        name,
 		Description: description,

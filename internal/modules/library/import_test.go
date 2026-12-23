@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 // draft returns a valid draft whose hash and storage key are derived from sum.
@@ -288,6 +289,7 @@ func TestImportBookConcurrently(t *testing.T) {
 // Losing the race for an author every time must end, and not be mistaken for a
 // duplicate book. The trigger plays the other import: SQLite has none.
 func TestImportBookGivesUp(t *testing.T) {
+	dbtest.SQLiteOnly(t, "the trigger that wins the race is in its syntax, and MySQL has no such trigger")
 	a := newTestAPI(t)
 	if _, err := a.conn.ExecContext(t.Context(), `CREATE TRIGGER race BEFORE INSERT ON authors WHEN NEW.image = '' BEGIN
 		INSERT INTO authors (name, slug, image, nationality, created_at, updated_at)
@@ -320,13 +322,13 @@ func TestImportDatabaseErrors(t *testing.T) {
 func TestIngestMigrationDownAndUp(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	migrate(t, a.conn, "0003_ingest.down.sql")
-	var columns int
-	if err := a.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM pragma_table_info('books')
-		WHERE name IN ('sha256', 'size_bytes', 'original_name', 'cover_key')`).Scan(&columns); err != nil || columns != 0 {
-		t.Errorf("%d columns left, %v", columns, err)
+	dbtest.Migrate(t, a.conn, a.dialect, "0003_ingest.down.sql")
+	for _, column := range []string{"sha256", "size_bytes", "original_name", "cover_key"} {
+		if slices.Contains(a.bookColumns(t), column) {
+			t.Errorf("column %s is left", column)
+		}
 	}
-	migrate(t, a.conn, "0003_ingest.up.sql")
+	dbtest.Migrate(t, a.conn, a.dialect, "0003_ingest.up.sql")
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
 	if err != nil || got.Title != b.Title || got.SHA256 != "" || got.SizeBytes != 0 || got.OriginalName != "" || got.CoverKey != "" {
 		t.Errorf("book = %+v, %v; want it kept, with the defaults", got, err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/slug"
 )
 
@@ -87,7 +88,7 @@ func NewBook(title string, format Format, storageKey string) (*Book, error) {
 	if title == "" {
 		return nil, ErrEmptyTitle
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Book{
 		UID:        rand.Text(),
 		Title:      title,

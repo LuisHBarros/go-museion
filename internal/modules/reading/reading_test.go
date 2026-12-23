@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,7 +16,7 @@ import (
 
 	authapi "go-museion/internal/modules/auth/api"
 	libraryapi "go-museion/internal/modules/library/api"
-	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 const alice, bob = 1, 2
@@ -54,29 +52,21 @@ type testAPI struct {
 	mux  *http.ServeMux
 }
 
-// newTestAPI is the module on an SQLite database with the users alice and bob and
+// newTestAPI is the module on a database with the users alice and bob and
 // the books of fakeBooks. Saves are not limited until limited is called.
 func newTestAPI(t *testing.T) *testAPI {
 	t.Helper()
-	// Through db.Open, which is what turns foreign keys on.
-	conn, dialect, err := db.Open(t.Context(), db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
+	conn, dialect := dbtest.Open(t)
 	a := &testAPI{conn: conn, svc: NewService(conn, dialect, fakeBooks{}), mux: http.NewServeMux()}
-	for _, f := range []string{"0001_auth.up.sql", "0002_library.up.sql", "0009_reading_progress.up.sql", "0011_book_uid.up.sql"} {
-		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.exec(t, string(body))
-	}
 	a.exec(t, `INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES
-		(1, 'alice', 'a', 'h', 'user', '2026-01-01'), (2, 'bob', 'b', 'h', 'user', '2026-01-01');
-		INSERT INTO books (id, uid, title, sort_title, slug, isbn, description, language, format, storage_key, series_index, created_at, updated_at)
-		SELECT column1, 'uid' || column1, 'T', 'T', 't', '', '', '', column2, 'key' || column1, 0, '2026-01-01', '2026-01-01'
-		FROM (VALUES (1, 'epub'), (2, 'pdf'), (3, 'cbz'), (4, 'cbr'))`)
+		(1, 'alice', 'a', 'h', 'user', '2026-01-01'), (2, 'bob', 'b', 'h', 'user', '2026-01-01')`)
+	for id, format := range []string{epub: "epub", pdf: "pdf", cbz: "cbz", cbr: "cbr"} {
+		if format != "" {
+			a.exec(t, fmt.Sprintf(`INSERT INTO books (id, uid, title, sort_title, slug, isbn, description, language, format,
+				storage_key, series_index, created_at, updated_at)
+				VALUES (%[1]d, 'uid%[1]d', 'T', 'T', 't', '', '', '', '%[2]s', 'key%[1]d', 0, '2026-01-01', '2026-01-01')`, id, format))
+		}
+	}
 	NewHandler(a.svc, slog.New(slog.DiscardHandler)).Routes(a.mux, func(next http.Handler) http.Handler { return next })
 	return a
 }
@@ -274,14 +264,18 @@ func TestCascades(t *testing.T) {
 // The book can be deleted after its format was read, and SQLite can give its id to the
 // next one, whose format can be another: the locator would not fit it.
 func TestSaveInABookGoneMeanwhile(t *testing.T) {
-	for name, after := range map[string]string{
-		"deleted":  `DELETE FROM books WHERE id = 1`,
-		"replaced": `UPDATE books SET uid = 'next', format = 'pdf' WHERE id = 1; DELETE FROM reading_progress`,
+	for name, after := range map[string][]string{
+		"deleted":  {`DELETE FROM books WHERE id = 1`},
+		"replaced": {`UPDATE books SET uid = 'next', format = 'pdf' WHERE id = 1`, `DELETE FROM reading_progress`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newTestAPI(t)
 			a.save(t, alice, epub, `{"locator":"cfi:old","percent":0.1}`)
-			a.svc.books = fakeBooks{after: func() { a.exec(t, after) }}
+			a.svc.books = fakeBooks{after: func() {
+				for _, query := range after {
+					a.exec(t, query)
+				}
+			}}
 			if body := a.do(t, alice, "PUT", progressPath(epub), `{"locator":"cfi:epub","percent":0.2}`, 404); !strings.Contains(body, "book not found") {
 				t.Errorf("late save = %s", body)
 			}

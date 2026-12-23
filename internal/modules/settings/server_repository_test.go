@@ -3,10 +3,12 @@ package settings
 import (
 	"testing"
 	"time"
+
+	"go-museion/internal/platform/db/dbtest"
 )
 
 func TestServerRepositoryLoadDefaults(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	got, err := NewServerRepository(conn, dialect).Load(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -24,7 +26,7 @@ func TestServerRepositoryLoadDefaults(t *testing.T) {
 }
 
 func TestServerRepositorySaveAndLoad(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	repo := NewServerRepository(conn, dialect)
 	want := SavedServerOptions{
 		ServerName: "Bibliothèque", RegistrationMode: RegistrationOpen,
@@ -62,7 +64,7 @@ func TestServerRepositorySaveAndLoad(t *testing.T) {
 }
 
 func TestServerRepositoryChecks(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	repo := NewServerRepository(conn, dialect)
 	for _, change := range []func(*SavedServerOptions){
 		func(s *SavedServerOptions) { s.RegistrationMode = "invite" },
@@ -82,7 +84,7 @@ func TestServerRepositoryChecks(t *testing.T) {
 }
 
 func TestServerRepositoryErrors(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	repo := NewServerRepository(conn, dialect)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	libraryapi "go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
@@ -136,7 +135,7 @@ func (s *Service) AddBook(ctx context.Context, userID, id, bookID int64) error {
 		if n >= maxBooks {
 			return ErrTooManyBooks
 		}
-		now := time.Now().UTC()
+		now := db.Now()
 		if err := repo.AddBook(ctx, id, bookID, last+1, now); err != nil {
 			return err
 		}
@@ -159,7 +158,7 @@ func (s *Service) RemoveBook(ctx context.Context, userID, id, bookID int64) erro
 		if err != nil || !removed {
 			return err
 		}
-		return repo.Touch(ctx, userID, id, time.Now().UTC())
+		return repo.Touch(ctx, userID, id, db.Now())
 	})
 }
 
@@ -181,7 +180,7 @@ func (s *Service) Reorder(ctx context.Context, userID, id int64, bookIDs []int64
 		if err := repo.SetOrder(ctx, id, bookIDs); err != nil {
 			return err
 		}
-		return repo.Touch(ctx, userID, id, time.Now().UTC())
+		return repo.Touch(ctx, userID, id, db.Now())
 	})
 }
 

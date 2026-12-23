@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"go-museion/internal/platform/db"
 )
 
 // User is an account. Username and Email are stored trimmed and lowercased, and
@@ -90,7 +92,7 @@ func NewUser(username, email, passwordHash string, role Role) (*User, error) {
 		Email:        email,
 		PasswordHash: passwordHash,
 		Role:         role,
-		CreatedAt:    time.Now().UTC(),
+		CreatedAt:    db.Now(),
 	}, nil
 }
 

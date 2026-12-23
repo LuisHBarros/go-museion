@@ -3,9 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
 	"testing"
 
 	"go-museion/internal/modules/collections"
@@ -13,26 +10,12 @@ import (
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/modules/reading"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
 )
 
-// TestReaderDialect requires a dedicated empty test database. The
-// SQLite suite uses a fresh file for every test by default.
-func TestReaderDialect(t *testing.T) {
-	driver := os.Getenv("TEST_READER_DRIVER")
-	if driver == "" {
-		t.Skip("set TEST_READER_DRIVER for an empty integration database")
-	}
-	if driver != "mysql" && driver != "postgres" {
-		t.Fatal("TEST_READER_DRIVER must be mysql or postgres")
-	}
-	s := newTestServerOn(t, db.Options{
-		Driver: driver, Host: "127.0.0.1", Port: os.Getenv("TEST_READER_PORT"),
-		Name: "museion_test", User: "museion_test", Password: os.Getenv("TEST_READER_PASSWORD"),
-		MultiStatements: true,
-	})
-	// Only roll back after all CREATE statements succeeded on the empty database.
-	defer rollbackTestSchema(t, s, driver)
+func TestSearchAndFilters(t *testing.T) {
+	s := newTestServer(t)
 	token := s.login(t, "reader")
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), token, 201, nil)
 	s.stop()
@@ -50,61 +33,40 @@ func TestReaderDialect(t *testing.T) {
 	if list.Total != 1 {
 		t.Fatal(list)
 	}
-	checkBackendDefaults(t, s, db.Dialect(driver))
-	checkMoves(t, s, db.Dialect(driver))
-	checkUserData(t, s, db.Dialect(driver), token)
-	checkBookUIDMigration(t, s, db.Dialect(driver))
 }
 
-func rollbackTestSchema(t *testing.T, s *testServer, driver string) {
-	t.Helper()
-	s.stop()
-	paths, err := filepath.Glob(filepath.Join("migrations", driver, "*.down.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range slices.Backward(paths) {
-		schema, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = s.conn.ExecContext(t.Context(), string(schema)); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-	}
-}
-
-func TestSQLiteBackendDefaults(t *testing.T) {
+func TestBackendDefaults(t *testing.T) {
 	s := newTestServer(t)
 	s.stop()
-	checkBackendDefaults(t, s, db.SQLite)
+	checkBackendDefaults(t, s)
 }
 
-func TestSQLiteBookUIDMigration(t *testing.T) {
+func TestBookUIDMigration(t *testing.T) {
 	s := newTestServer(t)
 	s.stop()
-	checkBookUIDMigration(t, s, db.SQLite)
+	checkBookUIDMigration(t, s)
 }
 
-func TestSQLiteMoves(t *testing.T) {
+func TestMoves(t *testing.T) {
 	s := newTestServer(t)
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), s.login(t, "owner"), 201, nil)
 	s.stop() // finishes the cover
-	checkMoves(t, s, db.SQLite)
+	checkMoves(t, s)
 }
 
-func TestSQLiteUserData(t *testing.T) {
+func TestUserData(t *testing.T) {
 	s := newTestServer(t)
 	token := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), token, 201, nil)
 	s.stop()
-	checkUserData(t, s, db.SQLite, token)
+	checkUserData(t, s, token)
 }
 
 // checkUserData saves the progress of user 1 in the uploaded book 1, and lists it in a
 // collection, with the statements that check whose the book and the collection are.
-func checkUserData(t *testing.T, s *testServer, dialect db.Dialect, token string) {
+func checkUserData(t *testing.T, s *testServer, token string) {
 	t.Helper()
+	dialect := s.dialect
 	ctx := t.Context()
 	_, uid, err := library.NewService(s.conn, dialect, nil).BookFormat(ctx, 1)
 	if err != nil {
@@ -147,10 +109,10 @@ func checkUserData(t *testing.T, s *testServer, dialect db.Dialect, token string
 
 // checkMoves moves the file and the cover of the uploaded book 1, and sets its cover,
 // with the conditions that MySQL answers by the number of rows it changed.
-func checkMoves(t *testing.T, s *testServer, dialect db.Dialect) {
+func checkMoves(t *testing.T, s *testServer) {
 	t.Helper()
 	const local, s3 = storage.BackendLocal, storage.BackendS3
-	svc := library.NewService(s.conn, dialect, nil)
+	svc := library.NewService(s.conn, s.dialect, nil)
 	book, err := svc.BookFiles(t.Context(), 1)
 	if err != nil || book.CoverKey == "" || book.BookUID == "" {
 		t.Fatalf("book = %+v, %v; want one with a cover", book, err)
@@ -190,29 +152,21 @@ func checkMoves(t *testing.T, s *testServer, dialect db.Dialect) {
 
 // checkBookUIDMigration applies 0011 again on a database that has books, as an
 // upgrade does: each one gets its own uid.
-func checkBookUIDMigration(t *testing.T, s *testServer, dialect db.Dialect) {
+func checkBookUIDMigration(t *testing.T, s *testServer) {
 	t.Helper()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := dialect.Exec(t.Context(), s.conn, query, args...); err != nil {
+		if _, err := s.dialect.Exec(t.Context(), s.conn, query, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	migrate := func(file string) {
-		t.Helper()
-		schema, err := os.ReadFile(filepath.Join("migrations", string(dialect), file))
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec(string(schema))
-	}
-	migrate("0011_book_uid.down.sql")
+	dbtest.Migrate(t, s.conn, s.dialect, "0011_book_uid.down.sql")
 	for i := range 50 {
 		exec(`INSERT INTO books
  (title,sort_title,slug,isbn,description,language,format,storage_key,series_index,created_at,updated_at)
  VALUES ('Old','Old','old','','','','pdf',?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, fmt.Sprintf("old/%d.pdf", i))
 	}
-	migrate("0011_book_uid.up.sql")
+	dbtest.Migrate(t, s.conn, s.dialect, "0011_book_uid.up.sql")
 
 	var books, uids, shortest int
 	if err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*), COUNT(DISTINCT uid), MIN(LENGTH(uid)) FROM books").
@@ -229,7 +183,7 @@ func checkBookUIDMigration(t *testing.T, s *testServer, dialect db.Dialect) {
 
 // Omit all backend fields so the schema supplies the values, even if the
 // application normally sets them explicitly on import.
-func checkBackendDefaults(t *testing.T, s *testServer, dialect db.Dialect) {
+func checkBackendDefaults(t *testing.T, s *testServer) {
 	t.Helper()
 	_, err := s.conn.ExecContext(t.Context(), `INSERT INTO books
  (title,sort_title,slug,isbn,description,language,format,storage_key,series_index,created_at,updated_at)
@@ -248,7 +202,7 @@ func checkBackendDefaults(t *testing.T, s *testServer, dialect db.Dialect) {
 	}
 
 	// Exercise the paginated move query with the dialect's native placeholders.
-	svc := library.NewService(s.conn, dialect, nil)
+	svc := library.NewService(s.conn, s.dialect, nil)
 	files, err := svc.FilesToMove(t.Context(), storage.BackendS3, 0, 1)
 	if err != nil || len(files) != 1 || files[0].StorageBackend != storage.BackendLocal {
 		t.Fatalf("first page of files to move: %v, %v", files, err)

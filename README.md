@@ -600,13 +600,23 @@ AWS_ACCESS_KEY_ID=museion AWS_SECRET_ACCESS_KEY=museion-secret make test
 
 The tests create the bucket.
 
-To include the reader integration test, create an empty local database named
-`museion_test` with a user of the same name. Set `TEST_READER_DRIVER` to
-`postgres` or `mysql`, set `TEST_READER_PORT` and `TEST_READER_PASSWORD`, then
-run `make test`. The test applies the migrations and rolls them back.
+The tests use SQLite. To run them on Postgres or MySQL, as CI also does, start an
+empty server and name it in `TEST_DB_DRIVER`. Each test creates a database of its
+own there and drops it, so never use a server that holds anything of value:
+
+```sh
+docker run -d --rm --name museion-pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:18-alpine
+TEST_DB_DRIVER=postgres TEST_DB_PORT=55432 TEST_DB_PASSWORD=test go test ./... -race
+
+docker run -d --rm --name museion-mysql -p 127.0.0.1:53306:3306 -e MYSQL_ROOT_PASSWORD=test mysql:8.4
+TEST_DB_DRIVER=mysql TEST_DB_PORT=53306 TEST_DB_PASSWORD=test go test ./... -race
+```
+
+`TEST_DB_HOST` and `TEST_DB_USER` default to `127.0.0.1` and the administrator of
+each database. New tests get theirs from `dbtest.Open`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
-every push and PR, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
+every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
 
 ### Docker
 

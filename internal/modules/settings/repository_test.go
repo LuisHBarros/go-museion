@@ -4,11 +4,12 @@ import (
 	"testing"
 	"time"
 
+	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
 )
 
 func TestRepositoryLoadDefaults(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	got, err := NewRepository(conn, dialect).Load(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -19,7 +20,7 @@ func TestRepositoryLoadDefaults(t *testing.T) {
 }
 
 func TestRepositorySaveAndLoad(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	repo := NewRepository(conn, dialect)
 	want := StorageSettings{
 		ActiveBackend: storage.BackendS3,
@@ -54,7 +55,7 @@ func TestRepositorySaveAndLoad(t *testing.T) {
 }
 
 func TestRepositoryErrors(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	repo := NewRepository(conn, dialect)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)

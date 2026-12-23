@@ -4,10 +4,12 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"go-museion/internal/platform/db/dbtest"
 )
 
 func TestServerOptionsUpdate(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	env := EnvDefaults{UploadMaxMB: 500, ScanInterval: 2 * time.Hour}
 	opts, err := NewServerOptions(t.Context(), conn, dialect, env)
 	if err != nil {
@@ -53,7 +55,7 @@ func TestServerOptionsUpdate(t *testing.T) {
 }
 
 func TestServerOptionsUpdateRefused(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	opts, err := NewServerOptions(t.Context(), conn, dialect, EnvDefaults{UploadMaxMB: 500})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +88,7 @@ func TestServerOptionsUpdateRefused(t *testing.T) {
 }
 
 func TestNewServerOptionsFails(t *testing.T) {
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}

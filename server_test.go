@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 // runMainEnv makes the test binary behave as the server, so that the tests can check
@@ -52,14 +52,15 @@ func serverCommand(t *testing.T, env ...string) *exec.Cmd {
 
 func TestServerStopsOnSIGTERM(t *testing.T) {
 	// The server reads its options at the start, so its database needs the tables.
-	options := db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")}
+	options := dbtest.Migrated(t)
 	migrated := newTestServerOn(t, options)
 	migrated.stop()
 	if err := migrated.conn.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	cmd := serverCommand(t, "DB_DRIVER=sqlite", "DB_NAME="+options.Name)
+	cmd := serverCommand(t, "DB_DRIVER="+options.Driver, "DB_NAME="+options.Name, "DB_HOST="+options.Host,
+		"DB_PORT="+options.Port, "DB_USER="+options.User, "DB_PASSWORD="+options.Password)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -104,10 +105,7 @@ func TestServerRefusesShortSetupToken(t *testing.T) {
 }
 
 func TestDBHealth(t *testing.T) {
-	conn, _, err := db.Open(t.Context(), db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn, _ := dbtest.Open(t)
 	handler := dbHealth(conn, slog.New(slog.DiscardHandler))
 	check := func(want int) {
 		t.Helper()

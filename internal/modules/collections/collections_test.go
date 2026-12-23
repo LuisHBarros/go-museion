@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +16,7 @@ import (
 	authapi "go-museion/internal/modules/auth/api"
 	libraryapi "go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 const alice, bob = 1, 2
@@ -33,30 +32,19 @@ func (fakeBooks) Summaries(_ context.Context, ids []int64) ([]libraryapi.BookSum
 	return out, nil
 }
 
-// testAPI is the module on an SQLite database with the users alice and bob and the
+// testAPI is the module on an empty database with the users alice and bob and the
 // books 1 to 5.
 type testAPI struct {
-	conn *sql.DB
-	svc  *Service
-	mux  *http.ServeMux
+	conn    *sql.DB
+	dialect db.Dialect
+	svc     *Service
+	mux     *http.ServeMux
 }
 
 func newTestAPI(t *testing.T) *testAPI {
 	t.Helper()
-	// Through db.Open, which is what turns foreign keys on.
-	conn, dialect, err := db.Open(t.Context(), db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	a := &testAPI{conn: conn, svc: NewService(conn, dialect, fakeBooks{}), mux: http.NewServeMux()}
-	for _, f := range []string{"0001_auth.up.sql", "0002_library.up.sql", "0008_collections.up.sql"} {
-		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.exec(t, string(body))
-	}
+	conn, dialect := dbtest.Open(t)
+	a := &testAPI{conn: conn, dialect: dialect, svc: NewService(conn, dialect, fakeBooks{}), mux: http.NewServeMux()}
 	a.exec(t, `INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES
 		(1, 'alice', 'a', 'h', 'user', '2026-01-01'), (2, 'bob', 'b', 'h', 'user', '2026-01-01')`)
 	a.addBooks(t, 5)
@@ -66,16 +54,34 @@ func newTestAPI(t *testing.T) *testAPI {
 
 func (a *testAPI) exec(t *testing.T, q string, args ...any) {
 	t.Helper()
-	if _, err := a.conn.ExecContext(t.Context(), q, args...); err != nil {
+	if _, err := a.dialect.Exec(t.Context(), a.conn, q, args...); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// insert adds a row for each number from first to last, which the row can hold as
+// %[1]d. It is one statement, so that thousands of rows are quick on every database.
+func (a *testAPI) insert(t *testing.T, insert, row string, first, last int) {
+	t.Helper()
+	var rows []string
+	for i := first; i <= last; i++ {
+		rows = append(rows, fmt.Sprintf(row, i))
+	}
+	if len(rows) > 0 {
+		a.exec(t, insert+strings.Join(rows, ", "))
+	}
+}
+
+// addBooks adds books until there are n, with the ids 1 to n.
 func (a *testAPI) addBooks(t *testing.T, n int) {
 	t.Helper()
-	a.exec(t, `WITH RECURSIVE ids (id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < ?)
-		INSERT INTO books (id, title, sort_title, slug, isbn, description, language, format, storage_key, series_index, created_at, updated_at)
-		SELECT id, 'T', 'T', 't', '', '', '', 'epub', 'key' || id, 0, '2026-01-01', '2026-01-01' FROM ids WHERE id NOT IN (SELECT id FROM books)`, n)
+	var count int
+	if err := a.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM books").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	a.insert(t, `INSERT INTO books (id, uid, title, sort_title, slug, isbn, description, language, format, storage_key,
+		series_index, created_at, updated_at) VALUES `,
+		`(%[1]d, 'uid%[1]d', 'T', 'T', 't', '', '', '', 'epub', 'key%[1]d', 0, '2026-01-01', '2026-01-01')`, count+1, n)
 }
 
 // do sends a request as the user, checks the status and returns the body. "METHOD
@@ -180,8 +186,8 @@ func TestNamesAreUniquePerUser(t *testing.T) {
 	a.do(t, alice, `POST /collections {"name":"Favorites"}`, 201)
 	a.do(t, alice, `POST /collections {"name":" favorites "}`, 409)
 	a.do(t, bob, `POST /collections {"name":"Favorites"}`, 201)
-	a.do(t, alice, `POST /collections {"name":"Other"}`, 201)
-	a.do(t, alice, `PUT /collections/3 {"name":"FAVORITES"}`, 409)
+	other := decode[collectionResponse](t, a.do(t, alice, `POST /collections {"name":"Other"}`, 201))
+	a.do(t, alice, fmt.Sprintf(`PUT /collections/%d {"name":"FAVORITES"}`, other.ID), 409)
 }
 
 func TestInvalidRequests(t *testing.T) {
@@ -249,7 +255,7 @@ func TestReorderInChunks(t *testing.T) {
 	if err := a.svc.Reorder(t.Context(), alice, 1, want); err != nil {
 		t.Fatal(err)
 	}
-	got, err := NewRepository(a.conn, db.SQLite).BookIDs(t.Context(), alice, 1, n+1, 0)
+	got, err := NewRepository(a.conn, a.dialect).BookIDs(t.Context(), alice, 1, n+1, 0)
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("order was not reversed: %v", err)
 	}
@@ -257,9 +263,8 @@ func TestReorderInChunks(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	a := newTestAPI(t)
-	a.exec(t, `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO collections (user_id, name, name_key, description, created_at, updated_at)
-		SELECT 1, i, i, '', '2026-01-01', '2026-01-01' FROM n`, maxCollections)
+	a.insert(t, `INSERT INTO collections (user_id, name, name_key, description, created_at, updated_at) VALUES `,
+		`(1, '%[1]d', '%[1]d', '', '2026-01-01', '2026-01-01')`, 1, maxCollections)
 	a.do(t, alice, `POST /collections {"name":"one more"}`, 422)
 	a.do(t, bob, `POST /collections {"name":"one more"}`, 201)
 
@@ -322,7 +327,7 @@ func TestCascades(t *testing.T) {
 		t.Helper()
 		var got string
 		err := a.conn.QueryRowContext(t.Context(),
-			`SELECT (SELECT COUNT(*) FROM collections) || ' ' || (SELECT COUNT(*) FROM collection_books)`).Scan(&got)
+			`SELECT CONCAT((SELECT COUNT(*) FROM collections), ' ', (SELECT COUNT(*) FROM collection_books))`).Scan(&got)
 		if err != nil || got != want {
 			t.Errorf("collections and their books = %q, %v; want %q", got, err, want)
 		}
@@ -383,6 +388,7 @@ func (h *hookQuerier) QueryContext(ctx context.Context, q string, args ...any) (
 // SQLite can give the id of a deleted collection to the next one, which can be of
 // another user, also between the queries of Get.
 func TestGetNeverMixesOwners(t *testing.T) {
+	dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
 	a := newTestAPI(t)
 	a.do(t, alice, `POST /collections {"name":"Mine"}`, 201)
 	a.do(t, alice, "PUT /collections/1/books/1", 204)

@@ -19,8 +19,9 @@ import (
 	"go-museion/internal/modules/auth"
 	"go-museion/internal/modules/library"
 	"go-museion/internal/modules/settings"
-	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
+
+	"go-museion/internal/platform/db/dbtest"
 )
 
 type readerLinks struct {
@@ -105,6 +106,7 @@ func TestUpdateKeepsFileReadable(t *testing.T) {
 // SQLite gives the id of the last book, once deleted, to the next one. The links to
 // the old book must not open the new one.
 func TestLinksDoNotSurviveTheirBook(t *testing.T) {
+	dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
 	s := newTestServer(t)
 	token := s.login(t, "owner")
 	comic := func(width int) []byte { return zipFile(t, testFile{"1.png", pngImage(t, width, 3)}) }
@@ -165,23 +167,23 @@ func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	options, err := settings.NewServerOptions(t.Context(), s.conn, db.SQLite, settings.EnvDefaults{UploadMaxMB: 1})
+	options, err := settings.NewServerOptions(t.Context(), s.conn, s.dialect, settings.EnvDefaults{UploadMaxMB: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	lib := library.NewService(s.conn, db.SQLite, storage.NewRegistry(local))
+	lib := library.NewService(s.conn, s.dialect, storage.NewRegistry(local))
 	books := &hookBooks{Books: lib, after: func() {}}
 	mux := http.NewServeMux()
 	library.NewHandler(lib, log).ReaderRoutes(mux,
-		auth.NewHandler(auth.NewService(s.conn, db.SQLite, options), log).RequireReader(books))
+		auth.NewHandler(auth.NewService(s.conn, s.dialect, options), log).RequireReader(books))
 	s.handler = mux
 
 	// The next book has the files of the old one, so only its uid tells it apart.
 	replaced := 0
 	replace := func() {
 		replaced++
-		if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET uid = ? WHERE id = 1", fmt.Sprint("next", replaced)); err != nil {
+		if _, err := s.dialect.Exec(t.Context(), s.conn, "UPDATE books SET uid = ? WHERE id = 1", fmt.Sprint("next", replaced)); err != nil {
 			t.Error(err)
 		}
 	}
@@ -197,7 +199,7 @@ func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 200, nil)
 		books.after = replace
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil)
-		if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET uid = ? WHERE id = 1", uid); err != nil {
+		if _, err := s.dialect.Exec(t.Context(), s.conn, "UPDATE books SET uid = ? WHERE id = 1", uid); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -211,7 +213,7 @@ func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
 func (s *testServer) bookUID(t *testing.T, id int) string {
 	t.Helper()
 	var uid string
-	if err := s.conn.QueryRowContext(t.Context(), "SELECT uid FROM books WHERE id = ?", id).Scan(&uid); err != nil {
+	if err := s.dialect.QueryRow(t.Context(), s.conn, "SELECT uid FROM books WHERE id = ?", id).Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
 	return uid
@@ -318,6 +320,7 @@ func TestReaderAnswersAreNotReused(t *testing.T) {
 // Files put in the folder together can have the same time, so it does not tell the file
 // of a book from that of the next one with its id.
 func TestSameTimeIsNotTheSameFile(t *testing.T) {
+	dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
 	s := newTestServer(t)
 	token := s.login(t, "owner")
 	modified := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

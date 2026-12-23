@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 const testPassword = "some-password-1!"
@@ -120,13 +123,14 @@ func TestRegisterDuplicate(t *testing.T) {
 // transactions fail to begin with err.
 type flakyConnector struct {
 	sqlite   driver.Driver
+	file     string
 	err      error
 	failures int
 	begins   int
 }
 
 func (c *flakyConnector) Connect(context.Context) (driver.Conn, error) {
-	conn, err := c.sqlite.Open(":memory:")
+	conn, err := c.sqlite.Open(c.file)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +153,7 @@ func (c *flakyConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.
 func (c *flakyConnector) Driver() driver.Driver { return c.sqlite }
 
 func TestRegisterRetriesSerializationFailures(t *testing.T) {
+	dbtest.SQLiteOnly(t, "the failures come from a fake driver around it")
 	serialization := &pgconn.PgError{Code: "40001"}
 	other := errors.New("disk on fire")
 	tests := []struct {
@@ -164,8 +169,12 @@ func TestRegisterRetriesSerializationFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := &flakyConnector{sqlite: newTestService(t).conn.Driver(), err: tt.err, failures: tt.failures}
-			svc := newTestServiceOn(t, sql.OpenDB(c))
+			options := dbtest.Migrated(t)
+			conn, dialect := dbtest.Connect(t, options)
+			c := &flakyConnector{sqlite: conn.Driver(), file: options.Name, err: tt.err, failures: tt.failures}
+			flaky := sql.OpenDB(c)
+			t.Cleanup(func() { _ = flaky.Close() })
+			svc := newTestServiceOn(t, flaky, dialect)
 
 			u, err := svc.Register(context.Background(), "alice", "alice@example.com", testPassword, testSetupToken)
 			if !errors.Is(err, tt.wantErr) {
@@ -299,7 +308,12 @@ func TestAuthenticate(t *testing.T) {
 	alice := createTestUser(t, repo, "alice", RoleUser)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	createTestSession(t, repo, alice.ID, hashToken("token"), expiresAt)
-	createTestSession(t, repo, alice.ID+1, hashToken("orphan"), expiresAt)
+	if svc.dialect == db.SQLite { // the others never let a session outlive its user
+		if _, err := svc.conn.ExecContext(ctx, `PRAGMA foreign_keys = 0`); err != nil {
+			t.Fatal(err)
+		}
+		createTestSession(t, repo, alice.ID+1, hashToken("orphan"), expiresAt)
+	}
 
 	got, err := svc.Authenticate(ctx, "token")
 	if err != nil {

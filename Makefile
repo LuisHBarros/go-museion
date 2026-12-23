@@ -36,9 +36,10 @@ tidy-check: ## Fail if go.mod/go.sum are not tidy
 	git diff --exit-code go.mod go.sum
 
 # -coverpkg counts what a test runs in other packages too. Every package then reports
-# every block, so awk adds them up: Qodana also reads coverage.out.
+# every block, so awk adds them up: Qodana also reads coverage.out. dbtest is left out:
+# it only helps tests, and most of it runs on one database at a time.
 test: ## Run tests with the race detector and write coverage.out
-	go test ./... -race -coverpkg=./... -coverprofile=coverage.out
+	go test ./... -race -coverpkg=$$(go list ./... | grep -v /dbtest$$ | paste -sd, -) -coverprofile=coverage.out
 	@awk 'NR == 1 { print; next } { n[$$1 " " $$2] += $$3 } \
 		END { for (block in n) print block, n[block] | "sort" }' coverage.out > coverage.out.tmp
 	@mv coverage.out.tmp coverage.out

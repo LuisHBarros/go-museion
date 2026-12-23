@@ -61,7 +61,7 @@ func TestSummaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			conn := &countingQuerier{Querier: a.conn}
-			got, err := summaries(ctx, conn, db.SQLite, tt.ids)
+			got, err := summaries(ctx, conn, a.dialect, tt.ids)
 			if err != nil {
 				t.Fatal(err)
 			}

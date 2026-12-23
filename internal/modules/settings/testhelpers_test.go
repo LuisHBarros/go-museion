@@ -7,8 +7,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,33 +14,11 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
-	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
 )
 
 var discard = slog.New(slog.DiscardHandler)
-
-// newTestDB returns an SQLite database with the storage migrations applied.
-func newTestDB(t *testing.T) (*sql.DB, db.Dialect) {
-	t.Helper()
-	conn, dialect, err := db.Open(t.Context(), db.Options{
-		Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	for _, f := range []string{"0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql", "0005_server_options.up.sql"} {
-		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.ExecContext(t.Context(), string(body)); err != nil {
-			t.Fatalf("apply %s: %v", f, err)
-		}
-	}
-	return conn, dialect
-}
 
 func newTestLocal(t *testing.T) *storage.Local {
 	t.Helper()
@@ -61,7 +37,7 @@ type fakeS3 struct {
 
 func (f *fakeS3) Check(context.Context) error { return f.checkErr }
 
-// testEnv is a Service over SQLite, a fake catalog and two local folders, the
+// testEnv is a Service over a database, a fake catalog and two local folders, the
 // "local" and the "s3" backends.
 type testEnv struct {
 	svc      *Service
@@ -79,7 +55,7 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	e := &testEnv{
 		conn:        conn,
 		local:       newTestLocal(t),

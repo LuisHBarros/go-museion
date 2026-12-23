@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
 
 	authapi "go-museion/internal/modules/auth/api"
@@ -39,7 +39,7 @@ func (s *Service) SetCover(ctx context.Context, bookID int64, bookUID, coverKey,
 		return err
 	}
 	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, cover_backend = ?, updated_at = ? WHERE id = ? AND uid = ?",
-		coverKey, backend, time.Now().UTC(), bookID, bookUID))
+		coverKey, backend, db.Now(), bookID, bookUID))
 	if err != nil {
 		return fmt.Errorf("set cover: %w", err)
 	}

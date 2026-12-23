@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 func TestImportBookBackend(t *testing.T) {
@@ -61,8 +63,9 @@ func TestBookUID(t *testing.T) {
 	if uid, err := a.svc.BookUID(t.Context(), b.ID); uid != "" || err != nil {
 		t.Errorf("uid of a deleted book = %q, %v; want none", uid, err)
 	}
-	if next := a.imports(t, draft("aa")); next.ID != b.ID || next.UID == b.UID {
-		t.Errorf("next book = %d %q, want id %d and a uid other than %q", next.ID, next.UID, b.ID, b.UID)
+	next := a.imports(t, draft("aa"))
+	if next.UID == b.UID || a.dialect == db.SQLite && next.ID != b.ID {
+		t.Errorf("next book = %d %q, want a uid other than %q, and on SQLite the id %d", next.ID, next.UID, b.UID, b.ID)
 	}
 }
 
@@ -158,6 +161,7 @@ func checkMove(t *testing.T, field string, book api.StoredFiles, move moveFunc, 
 
 // A cover made for a deleted book must not go to the next one with its id.
 func TestSetCoverOfReplacedBook(t *testing.T) {
+	dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
 	a := newTestAPI(t)
 	old := a.imports(t, draft("aa"))
 	a.do(t, "DELETE", fmt.Sprintf("books/%d", old.ID), "", http.StatusNoContent, nil)
@@ -300,13 +304,13 @@ func TestStorageMigrationConstraints(t *testing.T) {
 			backend, bucket, region, endpoint, prefix, pathStyle, n, err)
 	}
 
-	migrate(t, a.conn, "0004_storage.down.sql")
-	var columns int
-	if err := a.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM pragma_table_info('books')
-		WHERE name IN ('storage_backend', 'cover_backend')`).Scan(&columns); err != nil || columns != 0 {
-		t.Errorf("%d columns left, %v", columns, err)
+	dbtest.Migrate(t, a.conn, a.dialect, "0004_storage.down.sql")
+	for _, column := range []string{"storage_backend", "cover_backend"} {
+		if slices.Contains(a.bookColumns(t), column) {
+			t.Errorf("column %s is left", column)
+		}
 	}
-	migrate(t, a.conn, "0004_storage.up.sql")
+	dbtest.Migrate(t, a.conn, a.dialect, "0004_storage.up.sql")
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
 	if err != nil || got.Title != b.Title || got.StorageBackend != api.BackendLocal || got.CoverBackend != api.BackendLocal {
 		t.Errorf("book = %+v, %v; want it kept, on the local disk", got, err)

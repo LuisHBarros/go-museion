@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go-museion/internal/platform/db/dbtest"
 )
 
 // fakeUsers is the auth service for GET /setup.
@@ -41,7 +43,7 @@ var testEnvDefaults = EnvDefaults{UploadMaxMB: 500, ScanInterval: 6 * time.Hour}
 
 func newServerAPI(t *testing.T) *serverAPI {
 	t.Helper()
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
 	opts, err := NewServerOptions(t.Context(), conn, dialect, testEnvDefaults)
 	if err != nil {
 		t.Fatal(err)

@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
-	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx"
-	_ "modernc.org/sqlite"             // registers "sqlite"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite" // registers "sqlite"
 )
 
 // Options are the connection settings read from the environment.
@@ -34,8 +36,9 @@ type Options struct {
 // the dialect the repositories need.
 func Open(ctx context.Context, o Options) (*sql.DB, Dialect, error) {
 	var (
-		driver, dsn string
-		dialect     Dialect
+		conn    *sql.DB
+		dialect Dialect
+		err     error
 	)
 	switch strings.ToLower(strings.TrimSpace(o.Driver)) {
 	case "sqlite", "sqlite3":
@@ -44,19 +47,13 @@ func Open(ctx context.Context, o Options) (*sql.DB, Dialect, error) {
 		}
 		// Foreign keys are off by default in SQLite; busy_timeout avoids
 		// immediate "database is locked" errors under concurrent writes.
-		driver, dialect = "sqlite", SQLite
-		dsn = "file:" + o.Name + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+		dialect = SQLite
+		conn, err = sql.Open("sqlite", "file:"+o.Name+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	case "postgres", "postgresql":
-		driver, dialect = "pgx", Postgres
-		u := url.URL{
-			Scheme: "postgres",
-			User:   url.UserPassword(o.User, o.Password),
-			Host:   net.JoinHostPort(o.Host, o.Port),
-			Path:   "/" + o.Name,
-		}
-		dsn = u.String()
+		dialect = Postgres
+		conn, err = openPostgres(o)
 	case "mysql":
-		driver, dialect = "mysql", MySQL
+		dialect = MySQL
 		c := mysql.NewConfig()
 		c.User = o.User
 		c.Passwd = o.Password
@@ -66,12 +63,11 @@ func Open(ctx context.Context, o Options) (*sql.DB, Dialect, error) {
 		c.ParseTime = true // scan DATETIME into time.Time
 		c.Loc = time.UTC
 		c.MultiStatements = o.MultiStatements
-		dsn = c.FormatDSN()
+		conn, err = sql.Open("mysql", c.FormatDSN())
 	default:
 		return nil, "", fmt.Errorf("db: unknown DB_DRIVER %q (want sqlite, postgres or mysql)", o.Driver)
 	}
 
-	conn, err := sql.Open(driver, dsn) //nolint:gocritic // returned open, or closed below if the ping fails
 	if err != nil {
 		return nil, "", fmt.Errorf("db: open %s: %w", dialect, err)
 	}
@@ -86,4 +82,25 @@ func Open(ctx context.Context, o Options) (*sql.DB, Dialect, error) {
 		return nil, "", fmt.Errorf("db: ping %s: %w", dialect, err)
 	}
 	return conn, dialect, nil
+}
+
+// openPostgres reads times back in UTC, as the other drivers do. By default pgx gives
+// them the time zone of the server process, which would then show in the API.
+func openPostgres(o Options) (*sql.DB, error) {
+	u := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(o.User, o.Password),
+		Host:   net.JoinHostPort(o.Host, o.Port),
+		Path:   "/" + o.Name,
+	}
+	c, err := pgx.ParseConfig(u.String())
+	if err != nil {
+		return nil, err
+	}
+	return stdlib.OpenDB(*c, stdlib.OptionAfterConnect(func(_ context.Context, conn *pgx.Conn) error {
+		conn.TypeMap().RegisterType(&pgtype.Type{
+			Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
+		})
+		return nil
+	})), nil
 }

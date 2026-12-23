@@ -180,7 +180,7 @@ func (s *Service) Update(ctx context.Context, in StorageSettings) (StorageSettin
 			return StorageSettings{}, err
 		}
 	}
-	in.UpdatedAt = time.Now().UTC()
+	in.UpdatedAt = db.Now()
 	if err := s.repo.Save(ctx, in); err != nil {
 		return StorageSettings{}, err
 	}
