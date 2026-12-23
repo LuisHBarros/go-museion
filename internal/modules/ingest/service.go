@@ -149,7 +149,7 @@ func (f *received) sha256() string { return hex.EncodeToString(f.sum[:]) }
 // key is where the file is stored, such as books/ab/cd/abcd....epub.
 func (f *received) key() string {
 	sum := f.sha256()
-	return "books/" + sum[:2] + "/" + sum[2:4] + "/" + sum + "." + f.format
+	return api.BookKeyPrefix + sum[:2] + "/" + sum[2:4] + "/" + sum + "." + f.format
 }
 
 // receive copies src to tmp, hashing it on the way, and detects its format. It

@@ -38,7 +38,7 @@ func TestUpdateKeepsBackends(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got bookResponse
-	a.do(t, "PUT", fmt.Sprintf("books/%d", b.ID), `{"title":"New","format":"epub","storage_key":"k"}`, http.StatusOK, &got)
+	a.do(t, "PUT", fmt.Sprintf("books/%d", b.ID), `{"title":"New"}`, http.StatusOK, &got)
 	if got.StorageBackend != api.BackendS3 {
 		t.Errorf("storage_backend = %q, want s3", got.StorageBackend)
 	}

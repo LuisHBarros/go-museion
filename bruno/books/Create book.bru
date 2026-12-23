@@ -17,7 +17,7 @@ body:json {
     "description": "There and back again",
     "language": "en",
     "format": "epub",
-    "storage_key": "books/the-hobbit.epub",
+    "storage_key": "manual/the-hobbit.epub",
     "series_id": {{seriesId}},
     "series_index": 1,
     "publisher_id": {{publisherId}},
@@ -38,5 +38,6 @@ script:post-response {
 }
 
 docs {
-  Sudo only.
+  Sudo only. `storage_key` cannot start with `books/` or `covers/`: the server keeps
+  its own files there.
 }

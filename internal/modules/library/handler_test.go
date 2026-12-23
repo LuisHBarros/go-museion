@@ -154,9 +154,9 @@ func TestBookCRUD(t *testing.T) {
 	}
 
 	// The index means nothing without a series, so it is dropped.
-	body := a.do(t, "PUT", "books/1", `{"title":"Good Omens","format":"pdf","storage_key":"a.pdf","series_index":3,"genre_ids":[2]}`,
+	body := a.do(t, "PUT", "books/1", `{"title":"Good Omens","series_index":3,"genre_ids":[2]}`,
 		http.StatusOK, &updated)
-	if updated.Format != FormatPDF || updated.SeriesIndex != 0 || !slices.Equal(updated.GenreIDs, []int64{2}) {
+	if updated.Title != "Good Omens" || updated.SeriesIndex != 0 || !slices.Equal(updated.GenreIDs, []int64{2}) {
 		t.Errorf("updated = %+v", updated)
 	}
 	for _, want := range []string{`"author_ids":[]`, `"series_id":null`, `"publisher_id":null`, `"published_at":null`} {
@@ -166,14 +166,102 @@ func TestBookCRUD(t *testing.T) {
 	}
 
 	// A failed update changes nothing, links included.
-	a.fails(t, "PUT", "books/1", `{"title":"X","format":"pdf","storage_key":"x","genre_ids":[1,9]}`,
+	a.fails(t, "PUT", "books/1", `{"title":"X","genre_ids":[1,9]}`,
 		http.StatusBadRequest, "unknown author, genre, series or publisher")
 	a.do(t, "GET", "books/1", "", http.StatusOK, &got)
 	if !reflect.DeepEqual(got, updated) {
 		t.Errorf("after a failed update = %+v, want %+v", got, updated)
 	}
-	a.fails(t, "PUT", "books/9", `{"title":"X","format":"pdf","storage_key":"x","genre_ids":[1]}`,
-		http.StatusNotFound, "book not found")
+	a.fails(t, "PUT", "books/9", `{"title":"X","genre_ids":[1]}`, http.StatusNotFound, "book not found")
+}
+
+// The format and the storage key describe the stored file. A client can leave them
+// out or send them back, but not change them.
+func TestUpdateCannotChangeFile(t *testing.T) {
+	a := newTestAPI(t)
+	b := a.imports(t, draft("aa"))
+	path := fmt.Sprintf("books/%d", b.ID)
+	for _, tt := range []struct{ name, fields, want string }{
+		{"another key", `"storage_key":"new"`, "storage_key cannot be changed"},
+		{"the key of the server's covers", `"storage_key":"covers/1/600.jpg"`, "storage_key cannot be changed"},
+		{"another format", `"format":"pdf"`, "format cannot be changed"},
+		{"an unknown format", `"format":"mobi"`, "format cannot be changed"},
+		{"both, one the same", `"format":"epub","storage_key":"new"`, "storage_key cannot be changed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a.fails(t, "PUT", path, `{"title":"New",`+tt.fields+`}`, http.StatusBadRequest, tt.want)
+			if got, err := a.svc.Books.Get(t.Context(), b.ID); err != nil || !reflect.DeepEqual(got, b) {
+				t.Errorf("book = %+v, %v; want it unchanged: %+v", got, err, b)
+			}
+		})
+	}
+	for name, fields := range map[string]string{
+		"left out":  ``,
+		"the same":  `,"format":"epub","storage_key":"` + b.StorageKey + `"`,
+		"both null": `,"format":null,"storage_key":null`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got bookResponse
+			a.do(t, "PUT", path, `{"title":"New"`+fields+`}`, http.StatusOK, &got)
+			if got.Title != "New" || got.Format != b.Format || got.StorageKey != b.StorageKey {
+				t.Errorf("book = %+v, want the new title and the same file", got)
+			}
+		})
+	}
+}
+
+// The server keeps its own files under these prefixes. A manual entry there would
+// block a later import, or show the cover of another book.
+func TestCreateRefusesServerKeys(t *testing.T) {
+	a := newTestAPI(t)
+	for _, key := range []string{"books/ab/cd/abcd.epub", "covers/1/600.jpg"} {
+		a.fails(t, "POST", "books", `{"title":"T","format":"epub","storage_key":"`+key+`"}`,
+			http.StatusBadRequest, "storage_key cannot start with books/ or covers/")
+	}
+	a.checkCount(t, 0, "books")
+	a.do(t, "POST", "books", `{"title":"T","format":"epub","storage_key":"mybooks/covers/a.epub"}`, http.StatusCreated, nil)
+}
+
+// A new column of books has to be added to one of these lists: fixed if it is set
+// only when the book is created or by the server, editable if PUT replaces it.
+func TestBookColumnsAreClassified(t *testing.T) {
+	fixed := []string{
+		"created_at", "sha256", "size_bytes", "original_name", "format", "storage_key",
+		"cover_key", "storage_backend", "cover_backend",
+	}
+	editable := []string{
+		"updated_at", "title", "sort_title", "slug", "isbn", "description", "language",
+		"series_id", "series_index", "publisher_id", "published_at",
+	}
+	check := func(name string, got, want []string) {
+		t.Helper()
+		got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s columns = %q, want %q", name, got, want)
+		}
+	}
+	check("fixed", booksTable.columns[:booksTable.fixed], fixed)
+	check("editable", booksTable.columns[booksTable.fixed:], editable)
+
+	// The table has only two more: the id, and the text the search derives.
+	a := newTestAPI(t)
+	rows, err := a.conn.QueryContext(t.Context(), "SELECT name FROM pragma_table_info('books')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var stored []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	check("stored", stored, slices.Concat(fixed, editable, []string{"id", "search_text"}))
 }
 
 func TestBookStorageKeyIsUnique(t *testing.T) {

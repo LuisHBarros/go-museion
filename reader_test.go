@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
@@ -58,6 +59,35 @@ func TestReaderFile(t *testing.T) {
 	s.do(t, jsonRequest(t, "HEAD", links.Cover+"&size=600", ""), "", 200, nil)
 	s.do(t, jsonRequest(t, "GET", links.Cover+"&size=42", ""), "", 400, nil)
 	checkSignedCover(t, s, links.Cover, token)
+}
+
+// A PUT cannot make the book point at another file, which would lose the real one.
+func TestUpdateKeepsFileReadable(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	data := testEPUB(t)
+	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", data}), token, 201, nil)
+	s.stop()
+	const path = "/library/books/1"
+	var book bookAnswer
+	s.do(t, jsonRequest(t, "GET", path, ""), token, 200, &book)
+	put := func(wantStatus int, change func(*bookAnswer)) {
+		t.Helper()
+		sent := book
+		change(&sent)
+		body, err := json.Marshal(sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.do(t, jsonRequest(t, "PUT", path, string(body)), token, wantStatus, nil)
+		if w := s.read(t, path+"/file", token, nil); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
+			t.Errorf("the file answers %d with %d bytes", w.Code, w.Body.Len())
+		}
+	}
+	put(400, func(b *bookAnswer) { b.StorageKey = "gone.epub" })
+	put(400, func(b *bookAnswer) { b.Format = "pdf" })
+	put(200, func(b *bookAnswer) { b.Title = "Sent back as it came" })
+	put(200, func(b *bookAnswer) { b.Format, b.StorageKey = "", "" })
 }
 
 func checkSignedCover(t *testing.T, s *testServer, cover, token string) {

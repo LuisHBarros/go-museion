@@ -33,7 +33,9 @@ type Guard = func(http.Handler) http.Handler
 //	GET    /library/books?limit=50&offset=0 -> 200 {items, total}
 //	GET    /library/books/{id}              -> 200 book
 //	POST   /library/books       {title,...} -> 201 book
-//	PUT    /library/books/{id}  {title,...} -> 200 book; omitted fields are cleared
+//	PUT    /library/books/{id}  {title,...} -> 200 book; omitted fields are cleared,
+//	                                           except the format and storage_key of a
+//	                                           book, which cannot change
 //	DELETE /library/books/{id}              -> 204
 //
 // canRead guards the GET routes and canWrite the others. They are parameters

@@ -26,13 +26,15 @@ type Service struct {
 // NewService returns a Service that uses conn. dialect must match the database
 // behind conn; db.Open returns the two together.
 func NewService(conn *sql.DB, dialect db.Dialect, stores *storage.Registry) *Service {
+	books := newCatalog(conn, dialect, booksTable, buildBook)
+	books.onCreate, books.onUpdate = checkManualKey, keepFile
 	return &Service{
 		stores:     stores,
 		Authors:    newCatalog(conn, dialect, authorsTable, buildAuthor),
 		Genres:     newCatalog(conn, dialect, genresTable, buildGenre),
 		Publishers: newCatalog(conn, dialect, publishersTable, buildPublisher),
 		Series:     newCatalog(conn, dialect, seriesTable, buildSeries),
-		Books:      newCatalog(conn, dialect, booksTable, buildBook),
+		Books:      books,
 		conn:       conn,
 		dialect:    dialect,
 	}
@@ -45,6 +47,12 @@ type Catalog[T, In any] struct {
 	dialect db.Dialect
 	table   *table[T]
 	build   func(In) (*T, error) // validates In; sets both timestamps to now
+
+	// onCreate, if set, refuses input that only an update accepts.
+	onCreate func(In) error
+	// onUpdate, if set, completes in from the stored item, or refuses a change that
+	// is not allowed.
+	onUpdate func(in In, stored *T) (In, error)
 }
 
 func newCatalog[T, In any](conn *sql.DB, d db.Dialect, t *table[T], build func(In) (*T, error)) *Catalog[T, In] {
@@ -55,6 +63,11 @@ func newCatalog[T, In any](conn *sql.DB, d db.Dialect, t *table[T], build func(I
 // ErrEmpty errors for invalid input, ErrExists for a duplicate, and
 // ErrUnknownReference for a book that refers to something that does not exist.
 func (c *Catalog[T, In]) Create(ctx context.Context, in In) (*T, error) {
+	if c.onCreate != nil {
+		if err := c.onCreate(in); err != nil {
+			return nil, err
+		}
+	}
 	item, err := c.build(in)
 	if err != nil {
 		return nil, err
@@ -64,17 +77,23 @@ func (c *Catalog[T, In]) Create(ctx context.Context, in In) (*T, error) {
 	})
 }
 
-// Update replaces everything a client can set on the item with this id: a field
-// left empty in in is cleared. What only an import sets, such as the hash of a
-// book's file, stays. It returns ErrNotFound if there is no such item,
-// and otherwise the same errors as Create.
+// Update replaces everything a client can change on the item with this id: a field
+// left empty in in is cleared. What describes the file of a book stays: its format
+// and storage key can be left empty, and another value is an *InputError. It returns
+// ErrNotFound if there is no such item, and otherwise the same errors as Create.
 func (c *Catalog[T, In]) Update(ctx context.Context, id int64, in In) (*T, error) {
-	item, err := c.build(in)
-	if err != nil {
-		return nil, err
-	}
 	return c.write(ctx, func(repo *Repository[T]) (int64, error) {
-		if _, err := repo.Get(ctx, id); err != nil {
+		stored, err := repo.Get(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if c.onUpdate != nil {
+			if in, err = c.onUpdate(in, stored); err != nil {
+				return 0, err
+			}
+		}
+		item, err := c.build(in)
+		if err != nil {
 			return 0, err
 		}
 		return id, repo.Update(ctx, id, item)

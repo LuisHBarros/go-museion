@@ -176,6 +176,11 @@ CRUD for five resources: **authors, genres, publishers, series and books**.
 - Deleting an author, genre, publisher or series that a book still uses
   answers `409`.
 - Formats: `epub`, `pdf`, `cbz`, `cbr`.
+- The `format` and `storage_key` of a book describe its stored file, so they are
+  set once, when the book is created. A `PUT` can leave them out or send back the
+  same values; anything else answers `400`.
+- A book created with `POST` can't have a `storage_key` under `books/` or
+  `covers/`, where the server keeps its own files.
 
 ### Collections
 
@@ -315,7 +320,7 @@ The same five routes exist for `authors`, `genres`, `publishers`, `series` and
 | GET    | `/library/{resource}`   | 🔑   | `200 {items, total}` (`?limit=50&offset=0`, limit 1–200) |
 | GET    | `/library/{resource}/{id}` | 🔑 | `200` item                               |
 | POST   | `/library/{resource}`   | 🛡️   | `201` item                                 |
-| PUT    | `/library/{resource}/{id}` | 🛡️ | `200` item (omitted fields are cleared)  |
+| PUT    | `/library/{resource}/{id}` | 🛡️ | `200` item (omitted fields are cleared, except the `format` and `storage_key` of a book) |
 | DELETE | `/library/{resource}/{id}` | 🛡️ | `204`                                    |
 
 Request bodies:

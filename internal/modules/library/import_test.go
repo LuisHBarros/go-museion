@@ -230,7 +230,7 @@ func TestUpdateKeepsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("books/%d", before.ID)
-	body := a.do(t, "PUT", path, `{"title":"New","format":"epub","storage_key":"new"}`, http.StatusOK, nil)
+	body := a.do(t, "PUT", path, `{"title":"New"}`, http.StatusOK, nil)
 	if strings.Contains(body, "sha256") || strings.Contains(body, "cover_key") || strings.Contains(body, "cover_backend") {
 		t.Errorf("response has new fields: %s", body)
 	}
@@ -238,10 +238,10 @@ func TestUpdateKeepsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Title != "New" || after.StorageKey != "new" || !after.CreatedAt.Equal(before.CreatedAt) {
+	if after.Title != "New" || !after.CreatedAt.Equal(before.CreatedAt) {
 		t.Errorf("updated = %+v", after)
 	}
-	if after.SHA256 != "aa" || after.SizeBytes != 5<<30 || after.OriginalName != "hobbit.epub" || after.CoverKey != "covers/1/600.jpg" ||
+	if after.StorageKey != before.StorageKey || after.Format != FormatEPUB || after.SHA256 != "aa" || after.SizeBytes != 5<<30 || after.OriginalName != "hobbit.epub" || after.CoverKey != "covers/1/600.jpg" ||
 		after.CoverBackend != api.BackendS3 {
 		t.Errorf("updated = %+v, want the file columns kept", after)
 	}

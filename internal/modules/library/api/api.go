@@ -31,6 +31,13 @@ func ValidBackend(name string) bool {
 	return name == BackendLocal || name == BackendS3
 }
 
+// The prefixes of the storage keys the server chooses: those of imported files and
+// of covers. Clients cannot create books there.
+const (
+	BookKeyPrefix  = "books/"
+	CoverKeyPrefix = "covers/"
+)
+
 // The widths, in pixels, of the cover files made for a book. A book records the
 // key of the large one; the small one sits next to it, as CoverKey names them.
 const (
@@ -40,7 +47,7 @@ const (
 
 // CoverKey returns the storage key of the cover of a book in one width.
 func CoverKey(bookID int64, width int) string {
-	return "covers/" + strconv.FormatInt(bookID, 10) + "/" + strconv.Itoa(width) + ".jpg"
+	return CoverKeyPrefix + strconv.FormatInt(bookID, 10) + "/" + strconv.Itoa(width) + ".jpg"
 }
 
 // Errors callers can check for with errors.Is:
