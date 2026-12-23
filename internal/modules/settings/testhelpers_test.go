@@ -167,8 +167,8 @@ func (c *fakeCatalog) BookIDBySHA256(context.Context, string) (int64, bool, erro
 	return 0, false, errors.New("not implemented")
 }
 
-func (c *fakeCatalog) ImportBook(context.Context, api.BookDraft) (int64, error) {
-	return 0, errors.New("not implemented")
+func (c *fakeCatalog) ImportBook(context.Context, api.BookDraft) (id int64, uid string, err error) {
+	return 0, "", errors.New("not implemented")
 }
 
 func (c *fakeCatalog) SetCover(_ context.Context, id int64, uid, key, backend string) error {
@@ -225,9 +225,9 @@ func (c *fakeCatalog) CountFilesToMove(_ context.Context, target string) (int64,
 	return n, nil
 }
 
-func (c *fakeCatalog) MoveFile(_ context.Context, id int64, key, from, to string) error {
-	return c.move(id, key, func(f *api.StoredFiles) bool {
-		ok := f.StorageKey == key && f.StorageBackend == from
+func (c *fakeCatalog) MoveFile(_ context.Context, book api.StoredFiles, to string) error {
+	return c.move(book, book.StorageKey, func(f *api.StoredFiles) bool {
+		ok := f.StorageKey == book.StorageKey && f.StorageBackend == book.StorageBackend
 		if ok {
 			f.StorageBackend = to
 		}
@@ -235,9 +235,9 @@ func (c *fakeCatalog) MoveFile(_ context.Context, id int64, key, from, to string
 	})
 }
 
-func (c *fakeCatalog) MoveCover(_ context.Context, id int64, key, from, to string) error {
-	return c.move(id, key, func(f *api.StoredFiles) bool {
-		ok := f.CoverKey == key && f.CoverBackend == from
+func (c *fakeCatalog) MoveCover(_ context.Context, book api.StoredFiles, to string) error {
+	return c.move(book, book.CoverKey, func(f *api.StoredFiles) bool {
+		ok := f.CoverKey == book.CoverKey && f.CoverBackend == book.CoverBackend
 		if ok {
 			f.CoverBackend = to
 		}
@@ -245,20 +245,20 @@ func (c *fakeCatalog) MoveCover(_ context.Context, id int64, key, from, to strin
 	})
 }
 
-func (c *fakeCatalog) move(id int64, key string, change func(*api.StoredFiles) bool) error {
+func (c *fakeCatalog) move(book api.StoredFiles, key string, change func(*api.StoredFiles) bool) error {
 	if c.beforeMove != nil {
-		c.beforeMove(id, key)
+		c.beforeMove(book.BookID, key)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	f, ok := c.books[id]
+	f, ok := c.books[book.BookID]
 	if !ok {
 		return api.ErrNotFound
 	}
-	if !change(&f) {
+	if f.BookUID != book.BookUID || !change(&f) {
 		return api.ErrChanged
 	}
-	c.books[id] = f
+	c.books[book.BookID] = f
 	return nil
 }
 

@@ -184,9 +184,10 @@ CRUD for five resources: **authors, genres, publishers, series and books**.
   answers `409`.
 - Formats: `epub`, `pdf`, `cbz`, `cbr`.
 - The `format` and `storage_key` of a book describe its stored file, so they are
-  set once, when the book is created. A `PUT` can leave them out or send back the
-  same values; anything else answers `400`.
-- A book created with `POST` can't have a `storage_key` under `books/` or
+  set once, when the book is created. A `PUT` can leave them out, send them empty
+  (which counts as left out) or send back the same values; anything else answers `400`.
+- The `storage_key` of a book created with `POST` is a relative path in its simplest
+  form: `comics/one.cbz`, not `/comics//one.cbz`. It can't be under `books/` or
   `covers/`, where the server keeps its own files.
 
 ### Collections
@@ -357,7 +358,9 @@ that book is deleted it answers `401`, even if a new book gets the same id.
 Browsers keep what a signed link gives them (files and pages for good, covers for a
 day). With a Bearer token the URL only has the id, so the answer is
 `Cache-Control: private, no-cache`: the browser asks each time, and gets a `304`
-if its copy is still right.
+if its copy is still right. Only the `ETag` tells that; there is no `Last-Modified`,
+since two files can have the same time. The file of a book created with `POST` has no
+`ETag`, so it is sent in full each time.
 
 > **Upgrading:** the `0011_book_uid` migration gives each book a `uid`, which the
 > links now cover. Links issued before the upgrade stop working; clients get new

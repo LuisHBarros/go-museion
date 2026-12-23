@@ -106,7 +106,7 @@ func (s *Service) Get(ctx context.Context, userID, id int64, limit, offset int) 
 	if err != nil {
 		return nil, nil, err
 	}
-	ids, err := repo.BookIDs(ctx, id, limit, offset)
+	ids, err := repo.BookIDs(ctx, userID, id, limit, offset)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Service) Reorder(ctx context.Context, userID, id int64, bookIDs []int64
 		if err := repo.Owned(ctx, userID, id); err != nil {
 			return err
 		}
-		current, err := repo.BookIDs(ctx, id, maxBooks+1, 0)
+		current, err := repo.BookIDs(ctx, userID, id, maxBooks+1, 0)
 		if err != nil {
 			return err
 		}

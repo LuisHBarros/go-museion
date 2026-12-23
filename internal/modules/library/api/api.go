@@ -132,9 +132,10 @@ type Books interface {
 	// Summaries returns the books with these ids in the same order, with two
 	// queries. Unknown ids are skipped. More than MaxSummaries ids is an error.
 	Summaries(ctx context.Context, ids []int64) ([]BookSummary, error)
-	// BookFormat returns the format of the book, or ErrNotFound. It is one
-	// lookup by primary key.
-	BookFormat(ctx context.Context, bookID int64) (string, error)
+	// BookFormat returns the format and the uid of the book, or ErrNotFound. What
+	// is stored because of the format must name the uid: another book, of another
+	// format, can get the id meanwhile. It is one lookup by primary key.
+	BookFormat(ctx context.Context, bookID int64) (format, bookUID string, err error)
 }
 
 // Catalog is the part of the library that creates books from files and keeps
@@ -147,7 +148,8 @@ type Catalog interface {
 	// and creates the book with its links, all in one transaction. Names
 	// without a letter or digit are skipped. It returns an *InputError for
 	// invalid input, such as an unknown genre, and ErrExists for a duplicate.
-	ImportBook(ctx context.Context, d BookDraft) (bookID int64, err error)
+	// Later work on this book, and not on the next one with its id, takes the uid.
+	ImportBook(ctx context.Context, d BookDraft) (bookID int64, bookUID string, err error)
 	// SetCover records the storage key of the book's cover and the backend
 	// that holds it. It returns ErrNotFound if there is no book with this id
 	// and uid, also if another book has the id now.
@@ -162,10 +164,11 @@ type Catalog interface {
 	FilesToMove(ctx context.Context, target string, afterID int64, limit int) ([]StoredFiles, error)
 	// CountFilesToMove returns how many books FilesToMove would return in all.
 	CountFilesToMove(ctx context.Context, target string) (int64, error)
-	// MoveFile records that the file at key moved between two different
-	// backends, and MoveCover the same for the cover. They return ErrNotFound if
-	// there is no such book, and ErrChanged, changing nothing, if it no longer
-	// has that key on that backend. Neither changes the book's updated_at.
-	MoveFile(ctx context.Context, bookID int64, key, from, to string) error
-	MoveCover(ctx context.Context, bookID int64, key, from, to string) error
+	// MoveFile records that the file of book, as FilesToMove returned it, moved to
+	// another backend, and MoveCover the same for the cover. They return
+	// ErrNotFound if no book has its id, and ErrChanged, changing nothing, if
+	// another book has it now, or if the key or the backend is not the same any
+	// more. Neither changes the book's updated_at.
+	MoveFile(ctx context.Context, book StoredFiles, to string) error
+	MoveCover(ctx context.Context, book StoredFiles, to string) error
 }

@@ -48,10 +48,12 @@ type CoverQueue struct {
 	senders  sync.RWMutex  // read-locked while sending, so Run can close jobs
 }
 
+// coverJob is the cover to make for one import. SQLite gives the id of a deleted book to
+// the next one, even to the same file imported again, so the uid says which book it is for.
 type coverJob struct {
-	bookID int64
-	sha256 string // of the book's file
-	image  []byte
+	bookID  int64
+	bookUID string
+	image   []byte
 }
 
 // NewCoverQueue returns a queue with 1 or 2 workers, which start with Run.
@@ -67,11 +69,11 @@ func NewCoverQueue(stores Stores, catalog api.Catalog, log *slog.Logger, workers
 	}
 }
 
-// Enqueue adds an encoded image as the cover of the book whose file has the hash
-// sha256, and reports whether it was accepted. If the queue is full it waits a few seconds for a free slot. The image
-// must not be modified afterwards.
-func (q *CoverQueue) Enqueue(ctx context.Context, bookID int64, sha256 string, image []byte) bool {
-	if err := q.send(ctx, coverJob{bookID: bookID, sha256: sha256, image: image}); err != nil {
+// Enqueue adds an encoded image as the cover of the book with this id and uid, and
+// reports whether it was accepted. If the queue is full it waits a few seconds for a free
+// slot. The image must not be modified afterwards.
+func (q *CoverQueue) Enqueue(ctx context.Context, bookID int64, bookUID string, image []byte) bool {
+	if err := q.send(ctx, coverJob{bookID: bookID, bookUID: bookUID, image: image}); err != nil {
 		q.log.WarnContext(ctx, "cover dropped", "book_id", bookID, "err", err)
 		return false
 	}
@@ -148,40 +150,49 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 	large := scaleCover(source, api.CoverLargeWidth)
 	small := scaleCover(large, api.CoverSmallWidth)
 
-	// The book may have been deleted meanwhile. SQLite then gives its id to the
-	// next book, which must not get this cover. The uid is read before the hash is
-	// checked: if the book is replaced after either, SetCover finds no such uid.
+	// The book may have been deleted meanwhile, and its id be another book's, which has
+	// its own job. If that happens after this check, SetCover finds no such uid.
 	old, err := q.catalog.BookFiles(ctx, job.bookID)
-	if errors.Is(err, api.ErrNotFound) {
+	if errors.Is(err, api.ErrNotFound) || err == nil && old.BookUID != job.bookUID {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("look up cover: %w", err)
 	}
-	id, found, err := q.catalog.BookIDBySHA256(ctx, job.sha256)
-	if err != nil {
-		return fmt.Errorf("look up book: %w", err)
-	}
-	if !found || id != job.bookID {
-		return nil
-	}
 
 	backend, store := q.stores.Active()
-	smallKey, largeKey := api.CoverKey(old.BookUID, api.CoverSmallWidth), api.CoverKey(old.BookUID, api.CoverLargeWidth)
-	err = putCover(ctx, store, smallKey, small)
+	smallKey, largeKey := api.CoverKey(job.bookUID, api.CoverSmallWidth), api.CoverKey(job.bookUID, api.CoverLargeWidth)
+	created, err := putNew(ctx, store, nil, smallKey, small)
 	if err == nil {
-		err = putCover(ctx, store, largeKey, large)
+		created, err = putNew(ctx, store, created, largeKey, large)
 	}
 	if err == nil {
-		err = q.catalog.SetCover(ctx, job.bookID, old.BookUID, largeKey, backend)
+		err = q.catalog.SetCover(ctx, job.bookID, job.bookUID, largeKey, backend)
 	}
 	if err != nil {
-		return errors.Join(err, store.Delete(ctx, smallKey), store.Delete(ctx, largeKey))
+		for _, key := range created {
+			err = errors.Join(err, store.Delete(ctx, key))
+		}
+		return err
 	}
 	if old.CoverKey == largeKey && old.CoverBackend != backend {
 		q.deleteOldCover(ctx, job.bookID, old.CoverBackend, backend, [2]string{smallKey, largeKey})
 	}
 	return nil
+}
+
+// putNew stores img under key and returns created with key added, if nothing was there
+// before: only those may be deleted when a later step fails. A cover that was there is
+// the one the book shows, and a Put that fails leaves it as it was.
+func putNew(ctx context.Context, store storage.Storage, created []string, key string, img image.Image) ([]string, error) {
+	existed, err := store.Exists(ctx, key)
+	if err != nil {
+		return created, fmt.Errorf("look for cover: %w", err)
+	}
+	if err := putCover(ctx, store, key, img); err != nil || existed {
+		return created, err
+	}
+	return append(created, key), nil
 }
 
 // deleteOldCover deletes the files of a cover replaced by one on another backend,

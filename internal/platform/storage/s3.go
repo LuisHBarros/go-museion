@@ -104,7 +104,7 @@ func checkS3Options(opts S3Options) (string, error) {
 		return "", nil
 	}
 	prefix := strings.TrimSuffix(opts.Prefix, "/")
-	if !validKey(prefix) {
+	if !ValidKey(prefix) {
 		return "", fmt.Errorf("storage: invalid S3 prefix %q", opts.Prefix)
 	}
 	return prefix + "/", nil

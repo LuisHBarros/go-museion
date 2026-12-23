@@ -8,8 +8,10 @@ import (
 	"slices"
 	"testing"
 
+	"go-museion/internal/modules/collections"
 	"go-museion/internal/modules/library"
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/modules/reading"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
 )
@@ -50,6 +52,7 @@ func TestReaderDialect(t *testing.T) {
 	}
 	checkBackendDefaults(t, s, db.Dialect(driver))
 	checkMoves(t, s, db.Dialect(driver))
+	checkUserData(t, s, db.Dialect(driver), token)
 	checkBookUIDMigration(t, s, db.Dialect(driver))
 }
 
@@ -90,6 +93,58 @@ func TestSQLiteMoves(t *testing.T) {
 	checkMoves(t, s, db.SQLite)
 }
 
+func TestSQLiteUserData(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), token, 201, nil)
+	s.stop()
+	checkUserData(t, s, db.SQLite, token)
+}
+
+// checkUserData saves the progress of user 1 in the uploaded book 1, and lists it in a
+// collection, with the statements that check whose the book and the collection are.
+func checkUserData(t *testing.T, s *testServer, dialect db.Dialect, token string) {
+	t.Helper()
+	ctx := t.Context()
+	_, uid, err := library.NewService(s.conn, dialect, nil).BookFormat(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress := reading.NewRepository(s.conn, dialect)
+	save := func(locator, bookUID string) error {
+		p, err := reading.NewProgress(1, 1, locator, 0.5, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return progress.Save(ctx, p, bookUID)
+	}
+	for _, tt := range []struct {
+		locator, uid string
+		want         error
+	}{
+		{"cfi:other", "other", reading.ErrBookNotFound},
+		{"cfi:first", uid, nil},
+		{"cfi:second", uid, nil},
+		{"cfi:other", "other", reading.ErrBookNotFound},
+	} {
+		if err := save(tt.locator, tt.uid); !errors.Is(err, tt.want) {
+			t.Errorf("save %s: %v, want %v", tt.locator, err, tt.want)
+		}
+	}
+	if p, err := progress.Get(ctx, 1, 1); err != nil || p.Locator != "cfi:second" || p.Percent != 0.5 || p.Finished {
+		t.Errorf("progress = %+v, %v; want the second save", p, err)
+	}
+
+	s.do(t, jsonRequest(t, "POST", "/collections", `{"name":"Mine"}`), token, 201, nil)
+	s.do(t, jsonRequest(t, "PUT", "/collections/1/books/1", ""), token, 204, nil)
+	collected := collections.NewRepository(s.conn, dialect)
+	for user, want := range map[int64]int{1: 1, 2: 0} {
+		if ids, err := collected.BookIDs(ctx, user, 1, 10, 0); err != nil || len(ids) != want {
+			t.Errorf("user %d sees books %v, %v; want %d", user, ids, err, want)
+		}
+	}
+}
+
 // checkMoves moves the file and the cover of the uploaded book 1, and sets its cover,
 // with the conditions that MySQL answers by the number of rows it changed.
 func checkMoves(t *testing.T, s *testServer, dialect db.Dialect) {
@@ -100,19 +155,25 @@ func checkMoves(t *testing.T, s *testServer, dialect db.Dialect) {
 	if err != nil || book.CoverKey == "" || book.BookUID == "" {
 		t.Fatalf("book = %+v, %v; want one with a cover", book, err)
 	}
-	type step struct {
+	other := func(change func(*api.StoredFiles)) api.StoredFiles {
+		b := book
+		change(&b)
+		return b
+	}
+	ctx := t.Context()
+	for _, tt := range []struct {
 		name string
 		err  error
 		want error
-	}
-	ctx := t.Context()
-	for _, tt := range []step{
-		{"file with another key", svc.MoveFile(ctx, 1, "other", local, s3), api.ErrChanged},
-		{"file from another backend", svc.MoveFile(ctx, 1, book.StorageKey, s3, local), api.ErrChanged},
-		{"file of an unknown book", svc.MoveFile(ctx, 99, book.StorageKey, local, s3), api.ErrNotFound},
-		{"file", svc.MoveFile(ctx, 1, book.StorageKey, local, s3), nil},
-		{"file again", svc.MoveFile(ctx, 1, book.StorageKey, local, s3), api.ErrChanged},
-		{"cover", svc.MoveCover(ctx, 1, book.CoverKey, local, s3), nil},
+	}{
+		{"file with another key", svc.MoveFile(ctx, other(func(b *api.StoredFiles) { b.StorageKey = "other" }), s3), api.ErrChanged},
+		{"file from another backend", svc.MoveFile(ctx, other(func(b *api.StoredFiles) { b.StorageBackend = s3 }), local), api.ErrChanged},
+		{"file of the book before", svc.MoveFile(ctx, other(func(b *api.StoredFiles) { b.BookUID = "other" }), s3), api.ErrChanged},
+		{"file of an unknown book", svc.MoveFile(ctx, other(func(b *api.StoredFiles) { b.BookID = 99 }), s3), api.ErrNotFound},
+		{"file", svc.MoveFile(ctx, book, s3), nil},
+		{"file again", svc.MoveFile(ctx, book, s3), api.ErrChanged},
+		{"cover of the book before", svc.MoveCover(ctx, other(func(b *api.StoredFiles) { b.BookUID = "other" }), s3), api.ErrChanged},
+		{"cover", svc.MoveCover(ctx, book, s3), nil},
 		{"new cover of another uid", svc.SetCover(ctx, 1, "other", "c.jpg", local), api.ErrNotFound},
 		{"new cover", svc.SetCover(ctx, 1, book.BookUID, "c.jpg", local), nil},
 	} {

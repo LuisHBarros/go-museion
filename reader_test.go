@@ -2,15 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"go-museion/internal/modules/auth"
+	"go-museion/internal/modules/library"
+	"go-museion/internal/modules/settings"
+	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/storage"
 )
 
 type readerLinks struct {
@@ -89,7 +99,7 @@ func TestUpdateKeepsFileReadable(t *testing.T) {
 	put(400, func(b *bookAnswer) { b.StorageKey = "gone.epub" })
 	put(400, func(b *bookAnswer) { b.Format = "pdf" })
 	put(200, func(b *bookAnswer) { b.Title = "Sent back as it came" })
-	put(200, func(b *bookAnswer) { b.Format, b.StorageKey = "", "" })
+	put(200, func(b *bookAnswer) { b.Format, b.StorageKey = "", "" }) // as if left out
 }
 
 // SQLite gives the id of the last book, once deleted, to the next one. The links to
@@ -126,6 +136,76 @@ func TestLinksDoNotSurviveTheirBook(t *testing.T) {
 	for _, link := range paths(current) {
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 200, nil)
 	}
+}
+
+// hookBooks calls after once it has the uid of a book, when the guard has checked a link
+// and before the handler reads the book.
+type hookBooks struct {
+	auth.Books
+	after func()
+}
+
+func (b hookBooks) BookUID(ctx context.Context, id int64) (string, error) {
+	uid, err := b.Books.BookUID(ctx, id)
+	b.after()
+	return uid, err
+}
+
+// The next book can also get the id right after the link was checked.
+func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	comic := func(width int) []byte { return zipFile(t, testFile{"1.png", pngImage(t, width, 3)}) }
+	s.do(t, uploadRequest(t, "", testFile{"old.cbz", comic(2)}), token, 201, nil)
+	s.stop() // finishes the cover
+	var links readerLinks
+	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
+
+	local, err := storage.NewLocal(s.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, err := settings.NewServerOptions(t.Context(), s.conn, db.SQLite, settings.EnvDefaults{UploadMaxMB: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.DiscardHandler)
+	lib := library.NewService(s.conn, db.SQLite, storage.NewRegistry(local))
+	books := &hookBooks{Books: lib, after: func() {}}
+	mux := http.NewServeMux()
+	library.NewHandler(lib, log).ReaderRoutes(mux,
+		auth.NewHandler(auth.NewService(s.conn, db.SQLite, options), log).RequireReader(books))
+	s.handler = mux
+
+	// The next book has the files of the old one, so only its uid tells it apart.
+	replaced := 0
+	replace := func() {
+		replaced++
+		if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET uid = ? WHERE id = 1", fmt.Sprint("next", replaced)); err != nil {
+			t.Error(err)
+		}
+	}
+	remove := func() {
+		if _, err := s.conn.ExecContext(t.Context(), "DELETE FROM books"); err != nil {
+			t.Error(err)
+		}
+	}
+	paths := []string{links.File, links.Cover, links.Pages, strings.Replace(links.Pages, "?", "/0?", 1)}
+	uid := s.bookUID(t, 1)
+	for _, link := range paths {
+		books.after = func() {}
+		s.do(t, jsonRequest(t, "GET", link, ""), "", 200, nil)
+		books.after = replace
+		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil)
+		if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET uid = ? WHERE id = 1", uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if replaced != len(paths) {
+		t.Errorf("the book was replaced %d times, want %d", replaced, len(paths))
+	}
+	books.after = remove
+	s.do(t, jsonRequest(t, "GET", links.File, ""), "", 401, nil) // as for a link to a deleted book
 }
 
 func (s *testServer) bookUID(t *testing.T, id int) string {
@@ -203,6 +283,81 @@ func TestCacheControl(t *testing.T) {
 	if got := w.Header().Get("Cache-Control"); w.Code != 200 || got != ask || w.Header().Get("ETag") != "" {
 		t.Errorf("manual entry = %d, %q, tag %q; want %q and no tag", w.Code, got, w.Header().Get("ETag"), ask)
 	}
+}
+
+// Every reader route asks, also for the answers that no tag identifies: the list of pages
+// and the errors, which would be wrong for the next book with the id.
+func TestReaderAnswersAreNotReused(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	s.do(t, uploadRequest(t, "", testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 2, 3)})}, testFile{"two.pdf", testPDF(t)}), token, 201, nil)
+	s.stop()
+	var links readerLinks
+	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
+	for _, tt := range []struct {
+		path, token string
+		want        int
+	}{
+		{"/library/books/1/file", token, 200},
+		{"/library/books/1/cover", token, 200},
+		{"/library/books/1/pages", token, 200},
+		{links.Pages, "", 200},
+		{"/library/books/1/pages/0", token, 200},
+		{"/library/books/1/pages/9", token, 404},
+		{"/library/books/2/pages", token, 400},
+		{"/library/books/1/cover?size=42", token, 400},
+		{"/library/books/9/file", token, 404},
+	} {
+		w := s.read(t, tt.path, tt.token, nil)
+		if got := w.Header().Get("Cache-Control"); w.Code != tt.want || got != "private, no-cache" {
+			t.Errorf("%s = %d, %q; want %d and to ask each time", tt.path, w.Code, got, tt.want)
+		}
+	}
+}
+
+// Files put in the folder together can have the same time, so it does not tell the file
+// of a book from that of the next one with its id.
+func TestSameTimeIsNotTheSameFile(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	modified := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	add := func(name, format string, data []byte) {
+		t.Helper()
+		path := filepath.Join(s.dataDir, name)
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, modified, modified); err != nil {
+			t.Fatal(err)
+		}
+		var book struct{ ID int }
+		s.do(t, jsonRequest(t, "POST", "/library/books", `{"title":"Manual","format":"`+format+`","storage_key":"`+name+`"}`), token, 201, &book)
+		if book.ID != 1 {
+			t.Fatalf("%s is book %d, want 1", name, book.ID)
+		}
+	}
+	since := map[string]string{"If-Modified-Since": modified.Format(http.TimeFormat)}
+	check := func(path string, want []byte) {
+		t.Helper()
+		w := s.read(t, path, token, since)
+		if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), want) || w.Header().Get("Last-Modified") != "" {
+			t.Errorf("%s = %d with %d bytes, Last-Modified %q; want 200 with %d and no time",
+				path, w.Code, w.Body.Len(), w.Header().Get("Last-Modified"), len(want))
+		}
+		// Part of the old file and part of the new one would be neither.
+		w = s.read(t, path, token, map[string]string{"Range": "bytes=1-", "If-Range": modified.Format(http.TimeFormat)})
+		if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), want) {
+			t.Errorf("the rest of %s = %d with %d bytes, want 200 with %d", path, w.Code, w.Body.Len(), len(want))
+		}
+	}
+	pdf, img := testPDF(t), pngImage(t, 2, 3)
+	add("one.pdf", "pdf", pdf)
+	check("/library/books/1/file", pdf)
+	s.do(t, jsonRequest(t, "DELETE", "/library/books/1", ""), token, 204, nil)
+	cbz := zipFile(t, testFile{"1.png", img})
+	add("two.cbz", "cbz", cbz)
+	check("/library/books/1/file", cbz)
+	check("/library/books/1/pages/0", img)
 }
 
 func checkSignedCover(t *testing.T, s *testServer, cover, token string) {

@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/storage"
 )
 
 // The named kinds share their code, so one test covers the life of each.
@@ -199,6 +201,7 @@ func TestUpdateCannotChangeFile(t *testing.T) {
 		"left out":  ``,
 		"the same":  `,"format":"epub","storage_key":"` + b.StorageKey + `"`,
 		"both null": `,"format":null,"storage_key":null`,
+		"empty":     `,"format":"","storage_key":""`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got bookResponse
@@ -220,6 +223,43 @@ func TestCreateRefusesServerKeys(t *testing.T) {
 	}
 	a.checkCount(t, 0, "books")
 	a.do(t, "POST", "books", `{"title":"T","format":"epub","storage_key":"mybooks/covers/a.epub"}`, http.StatusCreated, nil)
+}
+
+// A key that no storage takes could never be read, nor corrected later. Whatever Create
+// accepts, a storage must take.
+func TestCreateRefusesKeysNoStorageTakes(t *testing.T) {
+	a := newTestAPI(t)
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]int{
+		"manual//a.pdf":            400,
+		"/a.pdf":                   400,
+		"manual/":                  400,
+		"./a.pdf":                  400,
+		"manual/../a.pdf":          400,
+		"../a.pdf":                 400,
+		".":                        400,
+		`manual\\a.pdf`:            400, // one \, in JSON
+		"a.pdf":                    201,
+		"manual/a.pdf":             201,
+		"manual/Tomo 1, ação.pdf":  201,
+		"manual/..a.pdf":           201,
+		"manual/.hidden/a...b.pdf": 201,
+	} {
+		body := `{"title":"T","format":"pdf","storage_key":"` + key + `"}`
+		if want == 400 {
+			a.fails(t, "POST", "books", body, 400, "storage_key must be a relative path such as comics/one.cbz, without empty, . or .. parts and without \\")
+			continue
+		}
+		var b bookResponse
+		a.do(t, "POST", "books", body, want, &b)
+		if _, _, err := local.Open(t.Context(), b.StorageKey); !errors.Is(err, storage.ErrNotFound) {
+			t.Errorf("open %q: %v, want only that it is missing", b.StorageKey, err)
+		}
+	}
+	a.fails(t, "POST", "books", `{"title":"T","format":"pdf","storage_key":" "}`, 400, "storage_key is required")
 }
 
 // A new column of books has to be added to one of these lists: fixed if it is set

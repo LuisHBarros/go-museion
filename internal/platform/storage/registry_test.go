@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"crypto/rand"
 	"errors"
 	"sync"
 	"testing"
@@ -75,4 +76,26 @@ func newLocalForRegistry(t *testing.T) *Local {
 		t.Fatal(err)
 	}
 	return l
+}
+
+func TestRegistryLockKey(t *testing.T) {
+	r := NewRegistry(newLocalForRegistry(t))
+	var wg sync.WaitGroup
+	n := 0 // the race detector complains if the lock does not guard it
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				unlock := r.LockKey("books/a.epub")
+				n++
+				unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if n != 800 {
+		t.Errorf("n = %d, want 800", n)
+	}
+	for range 1000 { // released: no key waits for one locked before
+		r.LockKey(rand.Text())()
+	}
 }

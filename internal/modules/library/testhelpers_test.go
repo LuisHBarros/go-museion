@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 )
 
@@ -63,6 +64,16 @@ func (a *testAPI) uid(t *testing.T, id int64) string {
 		t.Fatalf("uid of book %d = %q, %v", id, uid, err)
 	}
 	return uid
+}
+
+// files returns where the file and the cover of the book are.
+func (a *testAPI) files(t *testing.T, id int64) api.StoredFiles {
+	t.Helper()
+	f, err := a.svc.BookFiles(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
 }
 
 // do sends a request, checks the status and decodes the answer into dst, which

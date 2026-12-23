@@ -25,13 +25,13 @@ func draft(sum string) api.BookDraft {
 // imports imports d and returns the stored book.
 func (a *testAPI) imports(t *testing.T, d api.BookDraft) *Book {
 	t.Helper()
-	id, err := a.svc.ImportBook(t.Context(), d)
+	id, uid, err := a.svc.ImportBook(t.Context(), d)
 	if err != nil {
 		t.Fatalf("import %q: %v", d.StorageKey, err)
 	}
 	b, err := a.svc.Books.Get(t.Context(), id)
-	if err != nil {
-		t.Fatalf("get book %d: %v", id, err)
+	if err != nil || b.UID != uid || uid == "" {
+		t.Fatalf("get book %d %q: %+v, %v", id, uid, b, err)
 	}
 	return b
 }
@@ -174,7 +174,7 @@ func TestImportBookInvalidInput(t *testing.T) {
 			d := draft("aa")
 			d.Authors, d.Publisher, d.Series = []string{"New Author"}, "New Publisher", "New Series"
 			tt.change(&d)
-			id, err := a.svc.ImportBook(t.Context(), d)
+			id, _, err := a.svc.ImportBook(t.Context(), d)
 			inputErr, ok := errors.AsType[*api.InputError](err)
 			if !ok || inputErr.Error() != tt.want || id != 0 {
 				t.Errorf("import = %d, %v; want input error %q", id, err, tt.want)
@@ -192,7 +192,7 @@ func TestImportBookDuplicate(t *testing.T) {
 	sameKey.StorageKey = draft("aa").StorageKey
 	for name, d := range map[string]api.BookDraft{"hash": sameHash, "storage key": sameKey} {
 		d.Authors = []string{"New Author"}
-		if id, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, api.ErrExists) || id != 0 {
+		if id, _, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, api.ErrExists) || id != 0 {
 			t.Errorf("same %s: import = %d, %v; want ErrExists", name, id, err)
 		}
 	}
@@ -275,7 +275,7 @@ func TestImportBookConcurrently(t *testing.T) {
 		wg.Go(func() {
 			d := draft(fmt.Sprintf("%02d", i))
 			d.Authors, d.Publisher, d.Series = []string{"Same Author"}, "Same Publisher", "Same Series"
-			if _, err := a.svc.ImportBook(t.Context(), d); err != nil {
+			if _, _, err := a.svc.ImportBook(t.Context(), d); err != nil {
 				t.Errorf("import %d: %v", i, err)
 			}
 		})
@@ -296,7 +296,7 @@ func TestImportBookGivesUp(t *testing.T) {
 	}
 	d := draft("aa")
 	d.Authors = []string{"New Author"}
-	if _, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, errLostRace) || errors.Is(err, api.ErrExists) {
+	if _, _, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, errLostRace) || errors.Is(err, api.ErrExists) {
 		t.Errorf("import = %v, want errLostRace", err)
 	}
 	a.checkCount(t, 0, "books", "authors")
@@ -307,7 +307,7 @@ func TestImportDatabaseErrors(t *testing.T) {
 	if err := a.conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, importErr := a.svc.ImportBook(t.Context(), draft("aa"))
+	_, _, importErr := a.svc.ImportBook(t.Context(), draft("aa"))
 	_, _, findErr := a.svc.BookIDBySHA256(t.Context(), "aa")
 	coverErr := a.svc.SetCover(t.Context(), 1, "uid", "c.jpg", api.BackendLocal)
 	for _, err := range []error{importErr, findErr, coverErr} {

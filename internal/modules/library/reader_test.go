@@ -39,7 +39,7 @@ func (b fakeBucket) Open(context.Context, string) (io.ReadSeekCloser, storage.Ob
 func TestReaderS3(t *testing.T) {
 	a := newTestAPI(t)
 	a.do(t, "POST", "books", `{"title":"Book","format":"pdf","storage_key":"book.pdf"}`, 201, nil)
-	if err := a.svc.MoveFile(t.Context(), 1, "book.pdf", "local", "s3"); err != nil {
+	if err := a.svc.MoveFile(t.Context(), a.files(t, 1), "s3"); err != nil {
 		t.Fatal(err)
 	}
 	stores := storage.NewRegistry(nil)

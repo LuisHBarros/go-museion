@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -25,15 +26,18 @@ const alice, bob = 1, 2
 // The books of the tests, one of each format.
 const epub, pdf, cbz, cbr = 1, 2, 3, 4
 
-// fakeBooks has the books above.
-type fakeBooks struct{}
+// fakeBooks has the books above. after, if set, runs once BookFormat has its answer.
+type fakeBooks struct{ after func() }
 
-func (fakeBooks) BookFormat(_ context.Context, id int64) (string, error) {
+func (b fakeBooks) BookFormat(_ context.Context, id int64) (format, uid string, err error) {
 	format, ok := map[int64]string{epub: "epub", pdf: "pdf", cbz: "cbz", cbr: "cbr"}[id]
 	if !ok {
-		return "", libraryapi.ErrNotFound
+		return "", "", libraryapi.ErrNotFound
 	}
-	return format, nil
+	if b.after != nil {
+		b.after()
+	}
+	return format, "uid" + strconv.FormatInt(id, 10), nil
 }
 
 func (fakeBooks) Summaries(_ context.Context, ids []int64) ([]libraryapi.BookSummary, error) {
@@ -61,7 +65,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	a := &testAPI{conn: conn, svc: NewService(conn, dialect, fakeBooks{}), mux: http.NewServeMux()}
-	for _, f := range []string{"0001_auth.up.sql", "0002_library.up.sql", "0009_reading_progress.up.sql"} {
+	for _, f := range []string{"0001_auth.up.sql", "0002_library.up.sql", "0009_reading_progress.up.sql", "0011_book_uid.up.sql"} {
 		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
 		if err != nil {
 			t.Fatal(err)
@@ -70,8 +74,8 @@ func newTestAPI(t *testing.T) *testAPI {
 	}
 	a.exec(t, `INSERT INTO users (id, username, email, password_hash, role, created_at) VALUES
 		(1, 'alice', 'a', 'h', 'user', '2026-01-01'), (2, 'bob', 'b', 'h', 'user', '2026-01-01');
-		INSERT INTO books (id, title, sort_title, slug, isbn, description, language, format, storage_key, series_index, created_at, updated_at)
-		SELECT column1, 'T', 'T', 't', '', '', '', column2, 'key' || column1, 0, '2026-01-01', '2026-01-01'
+		INSERT INTO books (id, uid, title, sort_title, slug, isbn, description, language, format, storage_key, series_index, created_at, updated_at)
+		SELECT column1, 'uid' || column1, 'T', 'T', 't', '', '', '', column2, 'key' || column1, 0, '2026-01-01', '2026-01-01'
 		FROM (VALUES (1, 'epub'), (2, 'pdf'), (3, 'cbz'), (4, 'cbr'))`)
 	NewHandler(a.svc, slog.New(slog.DiscardHandler)).Routes(a.mux, func(next http.Handler) http.Handler { return next })
 	return a
@@ -267,11 +271,23 @@ func TestCascades(t *testing.T) {
 	a.checkList(t, bob, "", "3 of 1")
 }
 
-// The book can be deleted after its format was read.
-func TestSaveUnknownBookByForeignKey(t *testing.T) {
-	a := newTestAPI(t)
-	a.exec(t, `DELETE FROM books WHERE id = 2`) // fakeBooks still has it
-	a.do(t, alice, "PUT", progressPath(pdf), `{"locator":"page:1","percent":0}`, 404)
+// The book can be deleted after its format was read, and SQLite can give its id to the
+// next one, whose format can be another: the locator would not fit it.
+func TestSaveInABookGoneMeanwhile(t *testing.T) {
+	for name, after := range map[string]string{
+		"deleted":  `DELETE FROM books WHERE id = 1`,
+		"replaced": `UPDATE books SET uid = 'next', format = 'pdf' WHERE id = 1; DELETE FROM reading_progress`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newTestAPI(t)
+			a.save(t, alice, epub, `{"locator":"cfi:old","percent":0.1}`)
+			a.svc.books = fakeBooks{after: func() { a.exec(t, after) }}
+			if body := a.do(t, alice, "PUT", progressPath(epub), `{"locator":"cfi:epub","percent":0.2}`, 404); !strings.Contains(body, "book not found") {
+				t.Errorf("late save = %s", body)
+			}
+			a.do(t, alice, "GET", progressPath(epub), "", 404)
+		})
+	}
 }
 
 func TestTooManySaves(t *testing.T) {

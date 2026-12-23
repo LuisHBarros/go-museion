@@ -249,7 +249,7 @@ func TestReorderInChunks(t *testing.T) {
 	if err := a.svc.Reorder(t.Context(), alice, 1, want); err != nil {
 		t.Fatal(err)
 	}
-	got, err := NewRepository(a.conn, db.SQLite).BookIDs(t.Context(), 1, n+1, 0)
+	got, err := NewRepository(a.conn, db.SQLite).BookIDs(t.Context(), alice, 1, n+1, 0)
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("order was not reversed: %v", err)
 	}
@@ -366,5 +366,34 @@ func TestGetQueryCount(t *testing.T) {
 		if conn.n != 2 {
 			t.Errorf("%d queries for %d books, want 2", conn.n, limit)
 		}
+	}
+}
+
+// hookQuerier calls before ahead of each query for many rows.
+type hookQuerier struct {
+	db.Querier
+	before func()
+}
+
+func (h *hookQuerier) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	h.before()
+	return h.Querier.QueryContext(ctx, q, args...)
+}
+
+// SQLite can give the id of a deleted collection to the next one, which can be of
+// another user, also between the queries of Get.
+func TestGetNeverMixesOwners(t *testing.T) {
+	a := newTestAPI(t)
+	a.do(t, alice, `POST /collections {"name":"Mine"}`, 201)
+	a.do(t, alice, "PUT /collections/1/books/1", 204)
+	a.svc.reads = &hookQuerier{Querier: a.conn, before: func() {
+		a.do(t, alice, "DELETE /collections/1", 204)
+		if c := decode[collectionResponse](t, a.do(t, bob, `POST /collections {"name":"Secret"}`, 201)); c.ID != 1 {
+			t.Fatalf("bob's collection has id %d, want 1", c.ID)
+		}
+		a.do(t, bob, "PUT /collections/1/books/2", 204)
+	}}
+	if _, books, err := a.svc.Get(t.Context(), alice, 1, 10, 0); err != nil || len(books) != 0 {
+		t.Errorf("alice sees %+v, %v; want none of bob's books", books, err)
 	}
 }

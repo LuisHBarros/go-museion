@@ -234,7 +234,7 @@ func (m *Mover) moveBook(ctx context.Context, target string, b api.StoredFiles) 
 	if b.StorageBackend != target {
 		err := m.moveObjects(ctx, b.StorageBackend, target,
 			[]object{{key: b.StorageKey, required: true, verifyHash: true, shared: true}},
-			func() error { return m.catalog.MoveFile(ctx, b.BookID, b.StorageKey, b.StorageBackend, target) })
+			func() error { return m.catalog.MoveFile(ctx, b, target) })
 		if errors.Is(err, errBookGone) {
 			return err
 		}
@@ -244,7 +244,7 @@ func (m *Mover) moveBook(ctx context.Context, target string, b api.StoredFiles) 
 	}
 	if b.CoverKey != "" && b.CoverBackend != target {
 		err := m.moveObjects(ctx, b.CoverBackend, target, coverObjects(b.CoverKey),
-			func() error { return m.catalog.MoveCover(ctx, b.BookID, b.CoverKey, b.CoverBackend, target) })
+			func() error { return m.catalog.MoveCover(ctx, b, target) })
 		if errors.Is(err, errBookGone) {
 			return err
 		}
@@ -283,7 +283,8 @@ func coverObjects(coverKey string) []object {
 
 // moveObjects copies the objects from source to target, records them on target with
 // record, and then deletes them from source. If the book changed since it was read,
-// record changes nothing and both copies stay, as either may be in use.
+// record changes nothing and both copies stay, as either may be in use. The first object
+// is the one the book records.
 func (m *Mover) moveObjects(ctx context.Context, source, target string, objects []object, record func() error) error {
 	src, err := m.registry.Get(source)
 	if err != nil {
@@ -306,6 +307,10 @@ func (m *Mover) moveObjects(ctx context.Context, source, target string, objects 
 			}
 		}
 	}
+	// Once the move is recorded, the book can be deleted and its file imported again
+	// on source, under the same key. That import waits until the old copy is deleted.
+	unlock := m.registry.LockKey(objects[0].key)
+	defer unlock()
 	err = record()
 	switch {
 	case errors.Is(err, api.ErrNotFound):
