@@ -143,3 +143,25 @@ func TestTrustedProxies(t *testing.T) {
 		t.Fatal("invalid proxy network accepted")
 	}
 }
+
+func TestLoadSetupToken(t *testing.T) {
+	for _, tt := range []struct {
+		token string
+		ok    bool
+	}{
+		{"", true}, // the server makes one
+		{"0123456789abcdef", true},
+		{"0123456789abcde", false},
+		{"éééééééé", false}, // 16 bytes, but 8 characters
+	} {
+		chdirWith(t, nil)
+		t.Setenv("SETUP_TOKEN", tt.token)
+		cfg, err := Load()
+		if (err == nil) != tt.ok || (tt.ok && cfg.SetupToken != tt.token) {
+			t.Errorf("SETUP_TOKEN=%q: token %q, %v; want ok %v", tt.token, cfg.SetupToken, err, tt.ok)
+		}
+		if err != nil && strings.Contains(err.Error(), tt.token) {
+			t.Errorf("the error shows the token: %v", err)
+		}
+	}
+}

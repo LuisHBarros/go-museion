@@ -168,6 +168,9 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
 	authService := auth.NewService(conn, dialect, serverOptions)
+	if err := authService.InitSetupToken(ctx, cfg.SetupToken, logger); err != nil {
+		return nil, nil, fmt.Errorf("initialize the setup token: %w", err)
+	}
 	authHandler := auth.NewHandler(authService, logger, cfg.TrustedProxies...)
 	authHandler.Routes(mux)
 

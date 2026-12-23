@@ -32,7 +32,8 @@ func NewServerHandler(opts *ServerOptions, users Users, log *slog.Logger) *Serve
 // Routes registers the server options endpoints on mux. GET /setup is public;
 // the others are guarded by canChange:
 //
-//	GET /setup             -> 200 {needs_setup, server_name, registration_open}
+//	GET /setup             -> 200 {needs_setup, setup_token_required, server_name,
+//	                          registration_open}
 //	GET /settings/server   -> 200 options
 //	PUT /settings/server   -> 200 options; every field is replaced, and a null or
 //	                          omitted upload_max_mb or scan_interval_minutes
@@ -43,12 +44,13 @@ func (h *ServerHandler) Routes(mux *http.ServeMux, canChange func(http.Handler) 
 	mux.Handle("PUT /settings/server", canChange(http.HandlerFunc(h.update)))
 }
 
-// setupResponse is what the first-run screen needs. Registration is open while
-// no user exists, whatever the saved mode.
+// setupResponse is what the first-run screen needs. While no user exists,
+// registration is open, whatever the saved mode, but takes the setup token.
 type setupResponse struct {
-	NeedsSetup       bool   `json:"needs_setup"`
-	ServerName       string `json:"server_name"`
-	RegistrationOpen bool   `json:"registration_open"`
+	NeedsSetup         bool   `json:"needs_setup"`
+	SetupTokenRequired bool   `json:"setup_token_required"`
+	ServerName         string `json:"server_name"`
+	RegistrationOpen   bool   `json:"registration_open"`
 }
 
 type serverOptionsRequest struct {
@@ -87,9 +89,10 @@ func (h *ServerHandler) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	cur := h.opts.Current()
 	httpjson.Write(w, http.StatusOK, setupResponse{
-		NeedsSetup:       !hasUsers,
-		ServerName:       cur.ServerName,
-		RegistrationOpen: !hasUsers || cur.RegistrationOpen,
+		NeedsSetup:         !hasUsers,
+		SetupTokenRequired: !hasUsers,
+		ServerName:         cur.ServerName,
+		RegistrationOpen:   !hasUsers || cur.RegistrationOpen,
 	})
 }
 

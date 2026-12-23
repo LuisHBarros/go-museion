@@ -82,12 +82,24 @@ func TestServerStopsOnSIGTERM(t *testing.T) {
 	if !strings.Contains(log.String(), "Shutting down") {
 		t.Errorf("no graceful shutdown; log:\n%s", &log)
 	}
+	// There are no users and no SETUP_TOKEN, so it makes one, for the operator to read.
+	if n := strings.Count(log.String(), "setup_token="); n != 1 {
+		t.Errorf("logged %d setup tokens, want 1; log:\n%s", n, &log)
+	}
 }
 
 func TestServerFailsWithoutDatabase(t *testing.T) {
 	out, err := serverCommand(t, "DB_DRIVER=oracle").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "could not connect to database") {
 		t.Errorf("server: %v, want it to fail on the database; output:\n%s", err, out)
+	}
+}
+
+func TestServerRefusesShortSetupToken(t *testing.T) {
+	const token = "fifteen-letters"
+	out, err := serverCommand(t, "DB_DRIVER=sqlite", "DB_NAME=test.db", "SETUP_TOKEN="+token).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "SETUP_TOKEN must have at least 16 characters") || strings.Contains(string(out), token) {
+		t.Errorf("server: %v, want it to refuse the token without showing it; output:\n%s", err, out)
 	}
 }
 

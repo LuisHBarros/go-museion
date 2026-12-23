@@ -199,7 +199,7 @@ release notes; it is the safe default for a public VPS.
 
 | Method and path | Who | Body | Result |
 | --- | --- | --- | --- |
-| `GET /setup` | Anyone | | `200 {"needs_setup": bool, "server_name": "...", "registration_open": bool}`. `registration_open` is true while `needs_setup` is true. `Cache-Control: no-store`. |
+| `GET /setup` | Anyone | | `200 {"needs_setup": bool, "setup_token_required": bool, "server_name": "...", "registration_open": bool}`. `setup_token_required` and `registration_open` are true while `needs_setup` is true. `Cache-Control: no-store`. |
 | `GET /settings/server` | Sudo | | `200` all options, with both the saved value and the effective value for `upload_max_mb` and `scan_interval_minutes`, plus `upload_max_mb_ceiling` |
 | `PUT /settings/server` | Sudo | all fields; `null` for the two nullable ones means "use env" | `200` the new options; `400` with the field on invalid input |
 
@@ -259,7 +259,7 @@ interface instead.
 ## 12. Tests that must exist
 
 - Fresh database: `GET /setup` says `needs_setup: true, registration_open: true`; the first
-  registration succeeds as Sudo; after it, `needs_setup: false` and a second registration gets
+  registration, with the setup token, succeeds as Sudo; after it, `needs_setup: false` and a second registration gets
   `403` while mode is `closed`, and succeeds after Sudo sets `open`.
 - `PUT /settings/server` by a regular user -> `403`; with an invalid value -> `400` naming the field;
   the change is visible through `Current()` immediately and survives a restart.

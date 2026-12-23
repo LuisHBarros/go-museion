@@ -25,6 +25,8 @@ type Service struct {
 	dialect db.Dialect
 	opts    settingsapi.Options
 	limiter *loginLimiter
+	// setupHash is the hash of the setup token. Only InitSetupToken changes it.
+	setupHash string
 }
 
 // NewService returns a Service that uses conn. dialect must match the database
@@ -55,23 +57,18 @@ var dummyHash = sync.OnceValue(func() string {
 })
 
 // Register validates the input, hashes the password and stores a new user. The
-// first user of an empty database gets RoleSudo, all later ones RoleUser. Once
-// a user exists, it returns ErrRegistrationClosed unless the server options
+// first user of an empty database gets RoleSudo, all later ones RoleUser. The first
+// one needs the setup token, or it returns ErrSetupToken. Once a user exists, the
+// token does nothing, and it returns ErrRegistrationClosed unless the server options
 // allow registration. It returns ErrUserExists when the username or email is taken, ErrWeakPassword or
 // ErrPasswordTooLong for a rejected password, and the errors listed in user.go
 // for an invalid username or email.
-func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
-	// Refuse a closed registration before anything else, so it costs no
-	// hashing and does not reveal whether the username or email is taken.
-	// createUser checks again inside the transaction.
-	if !s.opts.Current().RegistrationOpen {
-		hasUsers, err := s.HasUsers(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if hasUsers {
-			return nil, ErrRegistrationClosed
-		}
+func (s *Service) Register(ctx context.Context, username, email, password, setupToken string) (*User, error) {
+	// Refuse before anything else, so it costs no hashing and does not reveal
+	// whether the username or email is taken. createUser checks again inside the
+	// transaction.
+	if _, err := s.mayRegister(ctx, NewRepository(s.conn, s.dialect), setupToken); err != nil {
+		return nil, err
 	}
 	username, email, hash, err := checkAccount(username, email, password)
 	if err != nil {
@@ -82,7 +79,7 @@ func (s *Service) Register(ctx context.Context, username, email, password string
 	// them, and the retry then sees the first user and gets RoleUser.
 	var user *User
 	err = s.serializable(ctx, func(tx db.Querier) (err error) {
-		user, err = s.createUser(ctx, tx, username, email, hash)
+		user, err = s.createUser(ctx, tx, username, email, hash, setupToken)
 		return err
 	})
 	if err != nil {
@@ -134,23 +131,19 @@ const (
 )
 
 // HasUsers reports whether at least one account exists. Until one does, the
-// server needs setup and anyone may register.
+// server needs setup, and whoever has the setup token may register.
 func (s *Service) HasUsers(ctx context.Context) (bool, error) {
 	return NewRepository(s.conn, s.dialect).HasUsers(ctx)
 }
 
 // createUser is Register's transaction body.
-func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email, hash string) (*User, error) {
+func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email, hash, setupToken string) (*User, error) {
 	repo := NewRepository(tx, s.dialect)
-	hasUsers, err := repo.HasUsers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// The first account is always allowed, so a fresh install can be set up.
 	// Checked before UserExists, so a closed registration never says which
 	// usernames or emails are taken.
-	if hasUsers && !s.opts.Current().RegistrationOpen {
-		return nil, ErrRegistrationClosed
+	hasUsers, err := s.mayRegister(ctx, repo, setupToken)
+	if err != nil {
+		return nil, err
 	}
 	// Friendly early check. Concurrent registrations can still race past
 	// it; the UNIQUE constraints (mapped to ErrUserExists in CreateUser)

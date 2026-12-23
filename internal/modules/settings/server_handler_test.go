@@ -91,7 +91,7 @@ func TestSetup(t *testing.T) {
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
-	if got != (setupResponse{NeedsSetup: true, ServerName: "Museion", RegistrationOpen: true}) {
+	if got != (setupResponse{NeedsSetup: true, SetupTokenRequired: true, ServerName: "Museion", RegistrationOpen: true}) {
 		t.Errorf("fresh database: %+v", got)
 	}
 

@@ -17,7 +17,7 @@ const testPassword = "some-password-1!"
 
 func registerTestUser(t *testing.T, svc *Service, username string) *User {
 	t.Helper()
-	u, err := svc.Register(context.Background(), username, username+"@example.com", testPassword)
+	u, err := svc.Register(context.Background(), username, username+"@example.com", testPassword, testSetupToken)
 	if err != nil {
 		t.Fatalf("register %s: %v", username, err)
 	}
@@ -38,7 +38,7 @@ func TestRegister(t *testing.T) {
 	svc := newTestService(t)
 	repo := NewRepository(svc.conn, svc.dialect)
 
-	u, err := svc.Register(context.Background(), "  Alice ", " Alice@Example.COM ", testPassword)
+	u, err := svc.Register(context.Background(), "  Alice ", " Alice@Example.COM ", testPassword, testSetupToken)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestRegisterInvalidInput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			u, err := svc.Register(context.Background(), tt.username, tt.email, tt.password)
+			u, err := svc.Register(context.Background(), tt.username, tt.email, tt.password, testSetupToken)
 			if u != nil || !errors.Is(err, tt.want) {
 				t.Errorf("Register = %v, %v; want nil, %v", u, err, tt.want)
 			}
@@ -108,7 +108,7 @@ func TestRegisterDuplicate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			u, err := svc.Register(context.Background(), tt.username, tt.email, testPassword)
+			u, err := svc.Register(context.Background(), tt.username, tt.email, testPassword, testSetupToken)
 			if u != nil || !errors.Is(err, ErrUserExists) {
 				t.Errorf("Register = %v, %v; want nil, ErrUserExists", u, err)
 			}
@@ -167,7 +167,7 @@ func TestRegisterRetriesSerializationFailures(t *testing.T) {
 			c := &flakyConnector{sqlite: newTestService(t).conn.Driver(), err: tt.err, failures: tt.failures}
 			svc := newTestServiceOn(t, sql.OpenDB(c))
 
-			u, err := svc.Register(context.Background(), "alice", "alice@example.com", testPassword)
+			u, err := svc.Register(context.Background(), "alice", "alice@example.com", testPassword, testSetupToken)
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("Register error = %v, want %v", err, tt.wantErr)
 			}

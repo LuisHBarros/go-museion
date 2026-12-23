@@ -30,8 +30,9 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 
 // Routes registers the auth endpoints on mux:
 //
-//	POST /auth/register  {username, email, password} -> 201 user; 403 once a user
-//	                     exists, unless registration is open
+//	POST /auth/register  {username, email, password, setup_token} -> 201 user; 403
+//	                     for the first user without the right setup_token, and once
+//	                     a user exists, unless registration is open
 //	POST /auth/login     {username, password}        -> 200 {token, expires_at};
 //	                     429 with Retry-After during a lockout
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
@@ -48,9 +49,10 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 }
 
 type registerRequest struct {
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Username   string `json:"username"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
+	SetupToken string `json:"setup_token"` // only for the first account
 }
 
 // userResponse is what clients see of a User: never the password hash.
@@ -67,7 +69,7 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	u, err := h.svc.Register(r.Context(), req.Username, req.Email, req.Password)
+	u, err := h.svc.Register(r.Context(), req.Username, req.Email, req.Password, req.SetupToken)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -190,6 +192,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		secs := int(math.Ceil(locked.RetryAfter.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(max(secs, 1)))
 		httpjson.Error(w, http.StatusTooManyRequests, "too many failed logins, try again later")
+	case errors.Is(err, ErrSetupToken):
+		httpjson.Error(w, http.StatusForbidden, "a valid setup token is required")
 	case errors.Is(err, ErrRegistrationClosed):
 		httpjson.Error(w, http.StatusForbidden, "registration is closed")
 	case errors.Is(err, ErrInvalidCredentials):

@@ -43,7 +43,11 @@ func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
 			t.Fatalf("apply %s: %v", f, err)
 		}
 	}
-	return NewService(conn, db.SQLite, newFakeOptions())
+	svc := NewService(conn, db.SQLite, newFakeOptions())
+	if err := svc.InitSetupToken(t.Context(), testSetupToken, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	return svc
 }
 
 const (

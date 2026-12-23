@@ -32,6 +32,9 @@ import (
 
 const testPassword = "Correct-Horse-9-Battery"
 
+// testSetupToken lets the first account of a test server register.
+const testSetupToken = "setup-token-for-tests"
+
 // testServer is the whole application on an empty SQLite database.
 type testServer struct {
 	conn    *sql.DB
@@ -65,7 +68,7 @@ func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *
 			t.Fatalf("%s: %v", path, err)
 		}
 	}
-	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths}
+	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
 	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -105,7 +108,7 @@ func jsonRequest(t *testing.T, method, path, body string) *http.Request {
 func (s *testServer) login(t *testing.T, name string) string {
 	t.Helper()
 	s.do(t, jsonRequest(t, "POST", "/auth/register",
-		`{"username":"`+name+`","email":"`+name+`@example.com","password":"`+testPassword+`"}`), "", 201, nil)
+		`{"username":"`+name+`","email":"`+name+`@example.com","password":"`+testPassword+`","setup_token":"`+testSetupToken+`"}`), "", 201, nil)
 	var got struct {
 		Token string `json:"token"`
 	}
@@ -412,19 +415,20 @@ func TestUploadOutlivesServerTimeouts(t *testing.T) {
 func TestSetupAndServerOptions(t *testing.T) {
 	s := newTestServer(t)
 	type setup struct {
-		NeedsSetup       bool   `json:"needs_setup"`
-		ServerName       string `json:"server_name"`
-		RegistrationOpen bool   `json:"registration_open"`
+		NeedsSetup         bool   `json:"needs_setup"`
+		SetupTokenRequired bool   `json:"setup_token_required"`
+		ServerName         string `json:"server_name"`
+		RegistrationOpen   bool   `json:"registration_open"`
 	}
 	var got setup
 	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
-	if got != (setup{NeedsSetup: true, ServerName: "Museion", RegistrationOpen: true}) {
+	if got != (setup{NeedsSetup: true, SetupTokenRequired: true, ServerName: "Museion", RegistrationOpen: true}) {
 		t.Errorf("fresh database: %+v", got)
 	}
 
 	owner := s.login(t, "owner")
 	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
-	if got.NeedsSetup || got.RegistrationOpen {
+	if got.NeedsSetup || got.SetupTokenRequired || got.RegistrationOpen {
 		t.Errorf("after the first user: %+v", got)
 	}
 
@@ -445,6 +449,43 @@ func TestSetupAndServerOptions(t *testing.T) {
 	user := s.login(t, "reader")
 	s.do(t, jsonRequest(t, "GET", "/settings/server", ""), user, 403, nil)
 	s.do(t, jsonRequest(t, "PUT", "/settings/server", body), user, 403, nil)
+}
+
+// Whoever finds a new server first must not become its sudo.
+func TestFirstAccountNeedsSetupToken(t *testing.T) {
+	s := newTestServer(t)
+	register := func(name, token string, wantStatus int) (got struct{ Role, Error string }) {
+		t.Helper()
+		s.do(t, jsonRequest(t, "POST", "/auth/register",
+			`{"username":"`+name+`","email":"`+name+`@example.com","password":"`+testPassword+`"`+token+`}`), "", wantStatus, &got)
+		return got
+	}
+	for _, token := range []string{``, `,"setup_token":""`, `,"setup_token":"wrong"`} {
+		if got := register("mallory", token, 403); got.Error != "a valid setup token is required" {
+			t.Errorf("register with %q: %+v", token, got)
+		}
+	}
+	var setup struct {
+		NeedsSetup bool `json:"needs_setup"`
+	}
+	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &setup)
+	if !setup.NeedsSetup {
+		t.Fatal("a refused registration made a user")
+	}
+	if got := register("owner", `,"setup_token":"`+testSetupToken+`"`, 201); got.Role != "sudo" {
+		t.Errorf("first user: %+v, want sudo", got)
+	}
+
+	// The token has no use any more: it opens nothing, and a wrong one does not matter.
+	if got := register("reader", `,"setup_token":"`+testSetupToken+`"`, 403); got.Error != "registration is closed" {
+		t.Errorf("second user while closed: %+v", got)
+	}
+	var sudo struct{ Token string }
+	s.do(t, jsonRequest(t, "POST", "/auth/login", `{"username":"owner","password":"`+testPassword+`"}`), "", 200, &sudo)
+	s.openRegistration(t, sudo.Token)
+	if got := register("reader", `,"setup_token":"wrong"`, 201); got.Role != "user" {
+		t.Errorf("second user: %+v, want user", got)
+	}
 }
 
 // Sudo adds a user while registration is closed; deleting that user also removes

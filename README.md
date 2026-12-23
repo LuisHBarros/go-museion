@@ -21,11 +21,13 @@ curl localhost:8000/health        # OK
 curl localhost:8000/health/db     # OK, or 503 if the database is down
 ```
 
-The first user to register becomes the administrator (`sudo`):
+The first user to register becomes the administrator (`sudo`), and needs the
+**setup token**. The server logs it at startup, as `setup_token=...`, while there
+are no users (`docker logs` shows it too); or choose your own with `SETUP_TOKEN`:
 
 ```sh
 curl -X POST localhost:8000/auth/register \
-  -d '{"username":"admin","email":"admin@example.com","password":"s3cret!"}'
+  -d '{"username":"admin","email":"admin@example.com","password":"s3cret!","setup_token":"<from the log>"}'
 
 curl -X POST localhost:8000/auth/login \
   -d '{"username":"admin","password":"s3cret!"}'
@@ -147,9 +149,14 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   even with the right password. Failures are counted per username and per
   client IP (with ten times the username limit). A
   successful login resets the username's count.
-- Registration is closed by default. The first account can always register;
-  after that, `POST /auth/register` answers `403` unless sudo sets
-  `registration_mode` to `open`.
+- The first account needs the setup token, so a stranger who finds a new server
+  first can't become its `sudo`; without it, `POST /auth/register` answers `403`.
+  A token the server made is only in memory: each restart logs a new one. Set
+  `SETUP_TOKEN` when several instances share a database. Once an account exists,
+  the token does nothing.
+- Registration is closed by default. After the first account,
+  `POST /auth/register` answers `403` unless sudo sets `registration_mode` to
+  `open`.
 - Login spends the same hashing work on unknown usernames, so they can't be
   discovered by timing.
 - Changing the password ends every other session of the user.
@@ -276,16 +283,16 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 |--------|--------------|------|-------------------------------|
 | GET    | `/health`    | 🌐   | `200 OK`                      |
 | GET    | `/health/db` | 🌐   | `200 OK`, or `503` if DB down |
-| GET    | `/setup`     | 🌐   | `200 {needs_setup, server_name, registration_open}` |
+| GET    | `/setup`     | 🌐   | `200 {needs_setup, setup_token_required, server_name, registration_open}` |
 
-`needs_setup` is true until the first account exists; `registration_open` is
-always true then.
+`needs_setup` is true until the first account exists; `setup_token_required` and
+`registration_open` are always true then.
 
 ### Auth
 
 | Method | Path             | Auth | Body                                    | Response                        |
 |--------|------------------|------|-----------------------------------------|---------------------------------|
-| POST   | `/auth/register` | 🌐   | `{username, email, password}`           | `201` user                      |
+| POST   | `/auth/register` | 🌐   | `{username, email, password}`; the first account also `setup_token` | `201` user |
 | POST   | `/auth/login`    | 🌐   | `{username, password}`                  | `200 {token, expires_at}`       |
 | POST   | `/auth/logout`   | 🔑\* | —                                       | `204`                           |
 | GET    | `/auth/me`       | 🔑   | —                                       | `200` user                      |
@@ -532,6 +539,7 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `DB_NAME`       | —        | Database name; for SQLite, the file path               |
 | `DB_USER`       | —        | Database user (not for SQLite)                         |
 | `DB_PASSWORD`   | —        | Database password (not for SQLite)                     |
+| `SETUP_TOKEN`   | empty    | What the first account needs to register, at least 16 characters; empty = the server makes one and logs it |
 | `CORS_ORIGINS`  | empty    | Allowed browser origins, comma-separated; empty = off  |
 | `TRUSTED_PROXIES` | empty | Comma-separated CIDRs of trusted reverse proxies |
 | `DATA_DIR`      | `./data` | Local backend, and temp files (always needed)          |
@@ -546,7 +554,7 @@ through [`/settings/storage`](#settings). `DATA_DIR` is needed with S3 too:
 uploads are staged in `DATA_DIR/tmp`.
 
 Everything else that can change at runtime is in the
-[server options](#server-options). Database settings, `CORS_ORIGINS`, S3
+[server options](#server-options). Database settings, `SETUP_TOKEN`, `CORS_ORIGINS`, S3
 credentials, `DATA_DIR` and `LIBRARY_PATHS` stay in the environment only:
 they are needed before the database opens, are secret, or are host paths.
 
