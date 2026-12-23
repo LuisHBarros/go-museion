@@ -49,6 +49,7 @@ main.go                     wires config, database, storage and modules; runs th
 commands.go                 the subcommands: migrate, healthcheck, version
 cmd/migrate/                runs the migrations of a folder, for development
 migrations/<dialect>/       SQL for sqlite, postgres and mysql, built into the server
+deploy/prometheus/          alert rules
 compose*.yaml               deployment with SQLite, PostgreSQL or MySQL
 internal/
   modules/
@@ -65,6 +66,8 @@ internal/
     config/                 settings from the environment and .env
     db/                     connection, dialects, transactions, error mapping
     migrate/                applies, rolls back and checks migrations
+    accesslog/              the logger, and one log line per request
+    metrics/                the numbers for Prometheus
     storage/                file storage: local disk and S3, behind a Storage interface
     httpjson/               JSON request decoding and responses
     cors/                   CORS middleware
@@ -569,7 +572,7 @@ Settings go in a `.env` file next to it:
 | `DB_PASSWORD`     | —           | Password of the database server; not for SQLite  |
 
 `SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`,
-`LIBRARY_PATHS`, `SCAN_INTERVAL` and the AWS credentials work as in
+`LIBRARY_PATHS`, `SCAN_INTERVAL`, `LOG_FORMAT`, `LOG_LEVEL`, `METRICS_ADDR` and the AWS credentials work as in
 [Configuration](#configuration). The compose files set the rest.
 
 To import a folder, mount it read-only in a `compose.override.yaml`, which survives
@@ -640,6 +643,42 @@ To restore, stop the server, empty the volume and unpack the archive into it. Al
 restore the database **and** the files of the same day: a database that is older than
 its files, or newer, no longer matches them. Try a restore once before you need it.
 
+### Monitoring
+
+**Logs** go to stderr, one line per request with its method, route, status, bytes,
+duration and `request_id`. The path and the query string are never logged, as the
+query has the signature of signed links. Every line about a request has its id, which
+the answer has too, as `X-Request-ID`. A proxy may choose the id: at most 64 letters,
+digits or dashes. Health checks only show with `LOG_LEVEL=debug`.
+
+**Metrics.** `METRICS_ADDR=:9090` serves `GET /metrics` on a port of its own. It has no
+authentication, so compose does not publish it: run Prometheus in the same Docker
+network.
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `museion_http_requests_total` | counter | `route`, `method`, `code` |
+| `museion_http_request_duration_seconds` | histogram | `route`, `method` |
+| `museion_imports_total` | counter | `source` (`upload`, `scan`), `result` (`added`, `duplicate`, `too_large`, `unsupported`, `failed`) |
+| `museion_storage_errors_total` | counter | `backend`, `operation` |
+| `museion_login_failures_total` | counter | `reason` (`invalid_credentials`, `locked_out`, `error`) |
+| `museion_last_scan_timestamp_seconds` | gauge | none; absent until a scan completes |
+| `museion_disk_free_bytes`, `museion_disk_size_bytes` | gauge | |
+| `museion_library_bytes` | gauge | |
+| `museion_build_info` | gauge | `version`, `commit` |
+
+The metrics of the Go runtime and of the process are there too.
+
+**Alerts.** [`deploy/prometheus/alerts.yml`](deploy/prometheus/alerts.yml) expects a
+job named `museion`:
+
+```yaml
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: museion
+    static_configs: [{targets: ["server:9090"]}]
+```
+
 ## Configuration
 
 Read from the environment and `.env` (or `.env.example` when there is no
@@ -661,6 +700,9 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file; default and ceiling of `upload_max_mb` |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
 | `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables; default of `scan_interval_minutes` |
+| `LOG_FORMAT`    | `text`   | `text` or `json`                                       |
+| `LOG_LEVEL`     | `info`   | `debug`, `info`, `warn` or `error`                     |
+| `METRICS_ADDR`  | empty    | Address of `GET /metrics`, e.g. `:9090`; empty = off   |
 
 For S3, the server reads the standard AWS variables (also from `.env`):
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_PROFILE`, or
@@ -709,6 +751,7 @@ make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
 make loadtest      # load tests (build tag loadtest)
+make alerts        # check the Prometheus alert rules (needs Docker)
 make smoke         # build the image and check it with compose (DB=postgres or mysql)
 ```
 

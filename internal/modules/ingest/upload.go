@@ -183,6 +183,7 @@ func (u *upload) readGenres(part io.Reader) *requestError {
 func (u *upload) addFile(ctx context.Context, part *multipart.Part) *requestError {
 	res := uploadResult{Name: part.FileName()}
 	id, err := u.svc.Ingest(ctx, Source{Name: res.Name, Reader: part}, u.genreIDs)
+	u.svc.imported(sourceUpload, err)
 	if errors.Is(err, errReadSource) {
 		return bodyError(err)
 	}

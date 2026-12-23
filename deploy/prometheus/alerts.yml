@@ -1,0 +1,33 @@
+# Alert rules for go-museion. They expect a scrape job named "museion".
+groups:
+  - name: museion
+    rules:
+      - alert: MuseionDown
+        expr: up{job="museion"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "go-museion on {{ $labels.instance }} does not answer"
+
+      - alert: MuseionErrors
+        expr: |
+          sum by (instance) (rate(museion_http_requests_total{code=~"5.."}[5m]))
+            / sum by (instance) (rate(museion_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the answers of {{ $labels.instance }} are errors"
+
+      - alert: MuseionDiskAlmostFull
+        expr: museion_disk_free_bytes / museion_disk_size_bytes < 0.10
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the disk of {{ $labels.instance }} is free"
+
+      - alert: MuseionStorageFailing
+        expr: sum by (instance, backend) (increase(museion_storage_errors_total[5m])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "The {{ $labels.backend }} storage of {{ $labels.instance }} keeps failing"

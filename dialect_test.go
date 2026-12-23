@@ -46,6 +46,9 @@ func TestReaderDialect(t *testing.T) {
 	if list.Total != 1 {
 		t.Fatal(list)
 	}
+	if n, err := library.NewService(s.conn, db.Dialect(driver), nil).TotalBytes(t.Context()); err != nil || n == 0 {
+		t.Errorf("size of the library = %d, %v; want the one of the book", n, err)
+	}
 	checkBackendDefaults(t, s, db.Dialect(driver))
 	checkMoves(t, s, db.Dialect(driver))
 	checkBookUIDMigration(t, s, db.Dialect(driver))

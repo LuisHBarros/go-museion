@@ -225,3 +225,13 @@ func (s *Service) OpenCover(ctx context.Context, id int64, width int) (io.ReadSe
 	}
 	return s.open(ctx, b, b.CoverBackend, key)
 }
+
+// TotalBytes returns the size of all book files. Manual entries, whose size is not
+// known, count as 0.
+func (s *Service) TotalBytes(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.dialect.QueryRow(ctx, s.conn, "SELECT COALESCE(SUM(size_bytes), 0) FROM books").Scan(&n); err != nil {
+		return 0, fmt.Errorf("sum the size of the books: %w", err)
+	}
+	return n, nil
+}

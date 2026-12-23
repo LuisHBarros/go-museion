@@ -42,8 +42,40 @@ type Stores interface {
 
 // Options configure a Service. TempDir holds each file while it is checked; no
 // other Service may use it at the same time.
+//
+// OnImport and OnScan, if set, are told of each file that was uploaded or scanned, with
+// one of the sources and results below, and of each scan that ran to its end.
 type Options struct {
-	TempDir string
+	TempDir  string
+	OnImport func(source, result string)
+	OnScan   func()
+}
+
+// Where a file came from, for OnImport.
+const (
+	sourceUpload = "upload"
+	sourceScan   = "scan"
+)
+
+// imported tells OnImport what happened to a file. The result is added, duplicate,
+// too_large, unsupported or failed.
+func (s *Service) imported(source string, err error) {
+	if s.opts.OnImport == nil {
+		return
+	}
+	result := "failed"
+	_, duplicate := errors.AsType[*DuplicateError](err)
+	switch {
+	case err == nil:
+		result = "added"
+	case duplicate:
+		result = "duplicate"
+	case errors.Is(err, ErrTooLarge):
+		result = "too_large"
+	case errors.Is(err, ErrUnsupportedFormat):
+		result = "unsupported"
+	}
+	s.opts.OnImport(source, result)
 }
 
 // Service runs the ingest pipeline. It can be shared between goroutines.

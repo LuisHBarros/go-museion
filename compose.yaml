@@ -20,6 +20,10 @@ services:
       UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-}
       LIBRARY_PATHS: ${LIBRARY_PATHS:-}
       SCAN_INTERVAL: ${SCAN_INTERVAL:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+      LOG_LEVEL: ${LOG_LEVEL:-}
+      # Such as :9090. The port is not published: Prometheus must share the network.
+      METRICS_ADDR: ${METRICS_ADDR:-}
       # Only for S3. Without a value they stay unset if .env does not have them.
       AWS_ACCESS_KEY_ID:
       AWS_SECRET_ACCESS_KEY:

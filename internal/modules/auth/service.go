@@ -27,6 +27,18 @@ type Service struct {
 	limiter *loginLimiter
 	// setupHash is the hash of the setup token. Only InitSetupToken changes it.
 	setupHash string
+	// onLoginFailure may be nil. Only OnLoginFailure changes it.
+	onLoginFailure func(reason string)
+}
+
+// OnLoginFailure has fn told of each failed login: invalid_credentials, locked_out, or
+// error if it was not the client's fault. Call it once, before the first request.
+func (s *Service) OnLoginFailure(fn func(reason string)) { s.onLoginFailure = fn }
+
+func (s *Service) loginFailed(reason string) {
+	if s.onLoginFailure != nil {
+		s.onLoginFailure(reason)
+	}
 }
 
 // NewService returns a Service that uses conn. dialect must match the database
@@ -191,17 +203,21 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 	// unless the credentials turn out to be wrong.
 	wait, at := s.limiter.reserve(opts.LoginMaxAttempts, opts.LoginLockout, keys...)
 	if wait > 0 {
+		s.loginFailed("locked_out")
 		return "", nil, &LockedOutError{RetryAfter: wait}
 	}
 	token, session, err = s.login(ctx, username, password, opts.SessionTTL)
 	switch {
 	case errors.Is(err, ErrInvalidCredentials):
-		// keep the counted failure
+		s.loginFailed("invalid_credentials") // keep the counted failure
 	case err == nil:
 		s.limiter.release(at, keys...)
 		s.limiter.reset(usernameKey(username))
 	default:
 		s.limiter.release(at, keys...) // not the client's fault
+		if ctx.Err() == nil {
+			s.loginFailed("error")
+		}
 	}
 	return token, session, err
 }

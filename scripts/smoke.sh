@@ -103,6 +103,7 @@ id=$("${compose[@]}" ps -q server)
 [[ $(docker top "$id" -eo pid,uid | awk 'NR > 1 {print $2}' | sort -u) == 65532 ]] || fail "the server does not run as nonroot"
 check_logs() {
   "${compose[@]}" logs --no-color >"$work/logs"
+  grep -qF 'route="GET /library/books/{id}/file"' "$work/logs" || fail "the requests are not in the logs"
   for secret in 'sig=' "$password" "$SETUP_TOKEN" "$DB_PASSWORD"; do
     if grep -qF -- "$secret" "$work/logs"; then fail "a secret is in the logs"; fi
   done

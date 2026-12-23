@@ -26,8 +26,10 @@ import (
 	"testing"
 	"time"
 
+	"go-museion/internal/platform/accesslog"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/metrics"
 	"go-museion/internal/platform/migrate"
 	"go-museion/migrations"
 )
@@ -39,6 +41,8 @@ const testSetupToken = "setup-token-for-tests"
 
 // testServer is the whole application on an empty SQLite database.
 type testServer struct {
+	numbers *metrics.Metrics
+	logs    *syncBuffer
 	conn    *sql.DB
 	handler http.Handler
 	dataDir string
@@ -66,15 +70,34 @@ func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *
 	}
 	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
+	numbers, logs := metrics.New("test", "abc"), new(syncBuffer)
+	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, accesslog.NewLogger(logs, false, slog.LevelDebug), numbers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{conn: conn, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{numbers: numbers, logs: logs, conn: conn, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
+}
+
+// syncBuffer is a log that can be read while the server writes to it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // do sends a request, checks the status and decodes the answer into dst.

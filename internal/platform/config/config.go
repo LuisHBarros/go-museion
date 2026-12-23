@@ -6,7 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/netip"
 	"os"
 	"strconv"
@@ -59,6 +59,12 @@ type Config struct {
 	LibraryPaths []string
 	// ScanInterval is the time between scans of LibraryPaths; 0 disables them.
 	ScanInterval time.Duration
+	// LogJSON and LogLevel are how the server logs.
+	LogJSON  bool
+	LogLevel slog.Level
+	// MetricsAddr is where GET /metrics listens, apart from the API, such as ":9090".
+	// Empty turns it off.
+	MetricsAddr string
 }
 
 // DBOptions returns the settings that db.Open needs.
@@ -75,16 +81,16 @@ func (c Config) DBOptions() db.Options {
 
 // Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS,
 // TRUSTED_PROXIES, SETUP_TOKEN, DATA_DIR,
-// UPLOAD_MAX_MB, LIBRARY_PATHS and SCAN_INTERVAL, after loading .env from the
+// UPLOAD_MAX_MB, LIBRARY_PATHS, SCAN_INTERVAL, LOG_FORMAT, LOG_LEVEL and METRICS_ADDR, after loading .env from the
 // working directory, or .env.example if there is no .env. Variables already set in
 // the environment win over the file. Having neither file is fine; an unreadable or
-// malformed one is an error, and so is an UPLOAD_MAX_MB or SCAN_INTERVAL that is
+// malformed one is an error, and so is an UPLOAD_MAX_MB, SCAN_INTERVAL, LOG_FORMAT or LOG_LEVEL that is
 // not valid, or a SETUP_TOKEN that is too short.
 func Load() (Config, error) {
 	err := godotenv.Load(".env")
 	if errors.Is(err, os.ErrNotExist) {
 		if err = godotenv.Load(".env.example"); err == nil {
-			log.Println("no .env file, using .env.example")
+			slog.Info("no .env file, using .env.example")
 		}
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -96,6 +102,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	scanInterval, err := parseScanInterval(os.Getenv("SCAN_INTERVAL"))
+	if err != nil {
+		return Config{}, err
+	}
+	logJSON, logLevel, err := parseLog(os.Getenv("LOG_FORMAT"), os.Getenv("LOG_LEVEL"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -126,6 +136,9 @@ func Load() (Config, error) {
 		UploadMaxMB:    uploadMaxMB,
 		LibraryPaths:   splitList(os.Getenv("LIBRARY_PATHS")),
 		ScanInterval:   scanInterval,
+		LogJSON:        logJSON,
+		LogLevel:       logLevel,
+		MetricsAddr:    os.Getenv("METRICS_ADDR"),
 	}, nil
 }
 
@@ -149,6 +162,29 @@ func parseScanInterval(v string) (time.Duration, error) {
 		return 0, fmt.Errorf("config: SCAN_INTERVAL is %q, want 0 or a duration of at least %v, such as 6h", v, minScanInterval)
 	}
 	return d, nil
+}
+
+func parseLog(format, level string) (json bool, l slog.Level, err error) {
+	switch format {
+	case "", "text":
+	case "json":
+		json = true
+	default:
+		return false, 0, fmt.Errorf("config: LOG_FORMAT is %q, want text or json", format)
+	}
+	switch level {
+	case "debug":
+		l = slog.LevelDebug
+	case "", "info":
+		l = slog.LevelInfo
+	case "warn":
+		l = slog.LevelWarn
+	case "error":
+		l = slog.LevelError
+	default:
+		return false, 0, fmt.Errorf("config: LOG_LEVEL is %q, want debug, info, warn or error", level)
+	}
+	return json, l, nil
 }
 
 // splitList splits a comma-separated value, dropping empty entries.

@@ -3,11 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,9 +21,11 @@ import (
 	"go-museion/internal/modules/library"
 	"go-museion/internal/modules/reading"
 	"go-museion/internal/modules/settings"
+	"go-museion/internal/platform/accesslog"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/metrics"
 	"go-museion/internal/platform/migrate"
 	"go-museion/internal/platform/storage"
 	"go-museion/migrations"
@@ -41,11 +42,14 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("could not load config: %w", err)
 	}
+	logger := accesslog.NewLogger(os.Stderr, cfg.LogJSON, cfg.LogLevel)
+	slog.SetDefault(logger)
 
 	// Cancelled on Ctrl-C or SIGTERM (docker stop): stops a running scan and
 	// starts a graceful shutdown of the HTTP server.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	logger.InfoContext(ctx, "museion", "version", version, "commit", commit, "database", cfg.DBDriver)
 
 	conn, dialect, err := db.Open(ctx, cfg.DBOptions())
 	if err != nil {
@@ -53,24 +57,16 @@ func run() error {
 	}
 	defer func() {
 		if err := conn.Close(); err != nil {
-			log.Printf("could not close database: %v", err)
+			logger.Error("could not close database", "err", err)
 		}
 	}()
 
-	// Before anything writes to the database. The server never migrates on its own, so
-	// that a failed migration stops an upgrade before the new version serves requests.
-	migrator, err := migrate.New(conn, dialect, migrations.Files, io.Discard)
-	if err != nil {
-		return err
-	}
-	if err := migrator.Check(ctx); err != nil {
+	if err := checkMigrations(ctx, conn, dialect); err != nil {
 		return err
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	logger.InfoContext(ctx, "museion", "version", version, "commit", commit)
-
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger)
+	numbers := metrics.New(version, commit)
+	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger, numbers)
 	if err != nil {
 		return err
 	}
@@ -86,35 +82,68 @@ func run() error {
 		jobs.Wait()
 	}()
 
-	server := &http.Server{
-		Addr:              ":" + cfg.Port,
+	serveErr := make(chan error, 2)
+	// On a listener of its own, so that it is never published by mistake with the API.
+	if cfg.MetricsAddr != "" {
+		metricsServer := newServer(cfg.MetricsAddr, numbers.Handler(), logger)
+		defer func() { _ = metricsServer.Close() }()
+		if err := start(ctx, metricsServer, serveErr, logger, "Serving metrics"); err != nil {
+			return err
+		}
+	}
+	server := newServer(":"+cfg.Port, handler, logger)
+	if err := start(ctx, server, serveErr, logger, "Starting server"); err != nil {
+		return err
+	}
+
+	select {
+	case err := <-serveErr:
+		return fmt.Errorf("server stopped: %w", err)
+	case <-ctx.Done():
+		logger.Info("Shutting down")
+		stop() // a second Ctrl-C now kills the process immediately
+		shutdownCtx, cancel := context.WithTimeout(jobsCtx, 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			logger.Error("graceful shutdown failed", "err", err)
+		}
+	}
+	return nil
+}
+
+// checkMigrations returns an error unless the database has the migrations of this
+// version. The server never migrates on its own, so that a failed migration stops an
+// upgrade before the new version serves requests.
+func checkMigrations(ctx context.Context, conn *sql.DB, dialect db.Dialect) error {
+	migrator, err := migrate.New(conn, dialect, migrations.Files, io.Discard)
+	if err != nil {
+		return err
+	}
+	return migrator.Check(ctx)
+}
+
+func newServer(addr string, handler http.Handler, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
+}
 
-	serveErr := make(chan error, 1)
-	go func() {
-		log.Println("Starting server on " + server.Addr + " (" + string(dialect) + ")")
-		serveErr <- server.ListenAndServe()
-	}()
-
-	select {
-	case err := <-serveErr:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("could not start server: %w", err)
-		}
-	case <-ctx.Done():
-		log.Println("Shutting down")
-		stop() // a second Ctrl-C now kills the process immediately
-		shutdownCtx, cancel := context.WithTimeout(jobsCtx, 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			log.Printf("graceful shutdown failed: %v", err)
-		}
+// start listens on the address of server and serves in the background. What ends that
+// goes to serveErr.
+func start(ctx context.Context, server *http.Server, serveErr chan<- error, logger *slog.Logger, message string) error {
+	var config net.ListenConfig
+	listener, err := config.Listen(ctx, "tcp", server.Addr) //nolint:gocritic // Serve closes it
+	if err != nil {
+		return fmt.Errorf("could not start server: %w", err)
 	}
+	logger.InfoContext(ctx, message, "addr", listener.Addr().String())
+	go func() { serveErr <- server.Serve(listener) }()
 	return nil
 }
 
@@ -124,14 +153,15 @@ func run() error {
 // runJobs runs the background jobs until its own context is cancelled. It then
 // finishes the covers of the books already added, so cancel it after the server has
 // shut down. It must be called only once.
-func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
+func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger, numbers *metrics.Metrics) (handler http.Handler, runJobs func(context.Context), err error) {
 	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
 	}
 	// The backends that hold book files and covers. Local is active until sudo
 	// picks another; files stay on the backend they were stored on.
-	stores := storage.NewRegistry(local)
+	stores := storage.NewObservedRegistry(local, numbers.StorageError)
+	numbers.ExpectStorage([]string{storage.BackendLocal, storage.BackendS3}, storage.Operations)
 	// The options sudo can change at runtime. UPLOAD_MAX_MB and SCAN_INTERVAL apply
 	// until sudo saves values of their own; UPLOAD_MAX_MB is also their ceiling.
 	serverOptions, err := settings.NewServerOptions(ctx, conn, dialect, settings.EnvDefaults{
@@ -145,9 +175,12 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err := libraryService.BackfillSearch(ctx); err != nil {
 		return nil, nil, fmt.Errorf("backfill book search: %w", err)
 	}
+	numbers.Sizes(cfg.DataDir, libraryService.TotalBytes, logger)
 	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
 	ingestService, err := ingest.NewService(stores, libraryService, covers, serverOptions, ingest.Options{
-		TempDir: filepath.Join(cfg.DataDir, "tmp"),
+		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
+		OnImport: numbers.Import,
+		OnScan:   numbers.ScanDone,
 	}, logger)
 	if err != nil {
 		return nil, nil, err
@@ -167,6 +200,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	mux.HandleFunc("GET /health/db", dbHealth(conn, logger))
 
 	authService := auth.NewService(conn, dialect, serverOptions)
+	authService.OnLoginFailure(numbers.LoginFailure)
 	if err := authService.InitSetupToken(ctx, cfg.SetupToken, logger); err != nil {
 		return nil, nil, fmt.Errorf("initialize the setup token: %w", err)
 	}
@@ -209,7 +243,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		stopCovers() // only now that no scan adds more
 		coverJobs.Wait()
 	}
-	return cors.Middleware(cfg.CORSOrigins, mux), runJobs, nil
+	return accesslog.Middleware(logger, numbers.Request, cors.Middleware(cfg.CORSOrigins, mux)), runJobs, nil
 }
 
 // dbHealth answers 200 when the database responds to a ping within 2 seconds,

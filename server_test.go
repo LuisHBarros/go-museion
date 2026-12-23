@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,16 +51,16 @@ func serverCommand(t *testing.T, env ...string) *exec.Cmd {
 	return cmd
 }
 
-func TestServerStopsOnSIGTERM(t *testing.T) {
-	// The server reads its options at the start, so its database needs the tables.
-	options := db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")}
-	migrated := newTestServerOn(t, options)
-	migrated.stop()
-	if err := migrated.conn.Close(); err != nil {
-		t.Fatal(err)
+// serveUntilReady starts the server on an empty database, calls ready with the addresses
+// it listens on, stops it with SIGTERM and returns its log. metrics is empty if it does
+// not serve any.
+func serveUntilReady(t *testing.T, ready func(api, metrics string), env ...string) string {
+	t.Helper()
+	database := []string{"DB_DRIVER=sqlite", "DB_NAME=" + filepath.Join(t.TempDir(), "test.db")}
+	if code, out := runServer(t, []string{"migrate", "up"}, database...); code != 0 {
+		t.Fatalf("migrate: exit code %d; output:\n%s", code, out)
 	}
-
-	cmd := serverCommand(t, "DB_DRIVER=sqlite", "DB_NAME="+options.Name)
+	cmd := serverCommand(t, append(database, env...)...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -68,9 +69,16 @@ func TestServerStopsOnSIGTERM(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log strings.Builder
+	var metrics string
 	for lines := bufio.NewScanner(stderr); lines.Scan(); {
-		log.WriteString(lines.Text() + "\n")
-		if strings.Contains(lines.Text(), "Starting server") {
+		line := lines.Text()
+		log.WriteString(line + "\n")
+		_, addr, _ := strings.Cut(line, "addr=")
+		switch {
+		case strings.Contains(line, "Serving metrics"):
+			metrics = addr
+		case strings.Contains(line, "Starting server"):
+			ready(addr, metrics)
 			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 				t.Fatal(err)
 			}
@@ -79,12 +87,45 @@ func TestServerStopsOnSIGTERM(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("server: %v, want a clean exit; log:\n%s", err, &log)
 	}
-	if !strings.Contains(log.String(), "Shutting down") {
-		t.Errorf("no graceful shutdown; log:\n%s", &log)
-	}
+	return log.String()
+}
+
+func TestServerStopsOnSIGTERM(t *testing.T) {
+	log := serveUntilReady(t, func(_, metrics string) {
+		if metrics != "" {
+			t.Errorf("metrics on %s without METRICS_ADDR", metrics)
+		}
+	})
 	// There are no users and no SETUP_TOKEN, so it makes one, for the operator to read.
-	if n := strings.Count(log.String(), "setup_token="); n != 1 {
-		t.Errorf("logged %d setup tokens, want 1; log:\n%s", n, &log)
+	if n := strings.Count(log, "setup_token="); n != 1 {
+		t.Errorf("logged %d setup tokens, want 1; log:\n%s", n, log)
+	}
+}
+
+// The metrics have an address of their own, and the API does not serve them.
+func TestServerMetricsAddress(t *testing.T) {
+	log := serveUntilReady(t, func(api, metrics string) {
+		for addr, want := range map[string]int{api: http.StatusNotFound, metrics: http.StatusOK} {
+			_, port, err := net.SplitHostPort(strings.Trim(addr, `"`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := http.NewRequestWithContext(t.Context(), "GET", "http://127.0.0.1:"+port+"/metrics", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != want {
+				t.Errorf("GET %s/metrics = %d, want %d", addr, res.StatusCode, want)
+			}
+		}
+	}, "METRICS_ADDR=127.0.0.1:0")
+	if !strings.Contains(log, "Shutting down") {
+		t.Errorf("no graceful shutdown; log:\n%s", log)
 	}
 }
 
