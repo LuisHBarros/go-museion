@@ -32,6 +32,7 @@ func TestServerOptionsValidate(t *testing.T) {
 			s.ServerName = strings.Repeat("é", MaxServerNameLength)
 			s.UploadMaxMB, s.ScanIntervalMinutes = ptr(1024), ptr(MaxScanIntervalMinutes)
 			s.SessionTTLHours, s.LoginMaxAttempts, s.LoginLockoutMinutes = 720, 50, 1440
+			s.CleanupIntervalHours = 720
 		}, ""},
 		{"lower limits", func(s *SavedServerOptions) {
 			s.UploadMaxMB, s.ScanIntervalMinutes = ptr(1), ptr(MinScanIntervalMinutes)
@@ -53,6 +54,8 @@ func TestServerOptionsValidate(t *testing.T) {
 		{"attempts 2", func(s *SavedServerOptions) { s.LoginMaxAttempts = 2 }, "login_max_attempts"},
 		{"attempts 51", func(s *SavedServerOptions) { s.LoginMaxAttempts = 51 }, "login_max_attempts"},
 		{"lockout 0", func(s *SavedServerOptions) { s.LoginLockoutMinutes = 0 }, "login_lockout_minutes"},
+		{"cleanup negative", func(s *SavedServerOptions) { s.CleanupIntervalHours = -1 }, "cleanup_interval_hours"},
+		{"cleanup 721", func(s *SavedServerOptions) { s.CleanupIntervalHours = 721 }, "cleanup_interval_hours"},
 		{"lockout 1441", func(s *SavedServerOptions) { s.LoginLockoutMinutes = 1441 }, "login_lockout_minutes"},
 	}
 	for _, tt := range tests {

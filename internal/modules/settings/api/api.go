@@ -14,6 +14,7 @@ type ServerOptions struct {
 	SessionTTL       time.Duration
 	LoginMaxAttempts int
 	LoginLockout     time.Duration
+	CleanupInterval  time.Duration // 0 = scheduled cleanups off
 }
 
 // Options gives the server options in effect.

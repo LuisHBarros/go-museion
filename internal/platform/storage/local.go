@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"syscall"
 )
 
@@ -132,6 +133,36 @@ func (l *Local) Exists(ctx context.Context, key string) (bool, error) {
 		return false, fmt.Errorf("storage: stat %q: %w", key, err)
 	}
 	return !info.IsDir(), nil
+}
+
+// List implements Storage.
+func (l *Local) List(ctx context.Context, prefix string, fn func(key string, info ObjectInfo) error) error {
+	dir := strings.TrimSuffix(prefix, "/")
+	if err := checkCall(ctx, dir); err != nil {
+		return err
+	}
+	return fs.WalkDir(l.root.FS(), dir, func(key string, d fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if isMissing(err) {
+			return nil // nothing stored there yet, or just deleted
+		}
+		if err != nil {
+			return fmt.Errorf("storage: list %q: %w", key, err)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		info, err := d.Info()
+		if isMissing(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("storage: list %q: %w", key, err)
+		}
+		return fn(key, ObjectInfo{Size: info.Size(), ModTime: info.ModTime()})
+	})
 }
 
 // isMissing reports whether err means there is no such file. ENOTDIR is returned

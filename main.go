@@ -199,8 +199,8 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		var jobs sync.WaitGroup
 		jobs.Go(func() { covers.Run(ctx) }) // interrupts a cover, which the next start makes
 		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
-		jobs.Go(func() { scanner.Run(ctx) })         // reads the interval every minute
-		jobs.Go(func() { settingsService.Run(ctx) }) // cancels a running move
+		jobs.Go(func() { scanner.Run(ctx) })                        // reads the interval every minute
+		jobs.Go(func() { settingsService.Run(ctx, serverOptions) }) // cancels a running move or cleanup
 
 		<-ctx.Done()
 		scanner.Stop()

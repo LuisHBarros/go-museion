@@ -30,10 +30,10 @@ func (r *ServerRepository) Load(ctx context.Context) (SavedServerOptions, error)
 	)
 	err := r.d.QueryRow(ctx, r.db, `
 		SELECT server_name, registration_mode, upload_max_mb, scan_interval_minutes,
-			session_ttl_hours, login_max_attempts, login_lockout_minutes, updated_at
+			session_ttl_hours, login_max_attempts, login_lockout_minutes, cleanup_interval_hours, updated_at
 		FROM server_options WHERE id = 1`).
 		Scan(&s.ServerName, &s.RegistrationMode, &uploadMB, &scanMins,
-			&s.SessionTTLHours, &s.LoginMaxAttempts, &s.LoginLockoutMinutes, &s.UpdatedAt)
+			&s.SessionTTLHours, &s.LoginMaxAttempts, &s.LoginLockoutMinutes, &s.CleanupIntervalHours, &s.UpdatedAt)
 	if err != nil {
 		return SavedServerOptions{}, fmt.Errorf("load server options: %w", err)
 	}
@@ -51,10 +51,10 @@ func (r *ServerRepository) Save(ctx context.Context, s SavedServerOptions) error
 	_, err := r.d.Exec(ctx, r.db, `
 		UPDATE server_options SET server_name = ?, registration_mode = ?, upload_max_mb = ?,
 			scan_interval_minutes = ?, session_ttl_hours = ?, login_max_attempts = ?,
-			login_lockout_minutes = ?, updated_at = ?
+			login_lockout_minutes = ?, cleanup_interval_hours = ?, updated_at = ?
 		WHERE id = 1`,
 		s.ServerName, s.RegistrationMode, nullInt(s.UploadMaxMB), nullInt(s.ScanIntervalMinutes),
-		s.SessionTTLHours, s.LoginMaxAttempts, s.LoginLockoutMinutes, s.UpdatedAt.UTC())
+		s.SessionTTLHours, s.LoginMaxAttempts, s.LoginLockoutMinutes, s.CleanupIntervalHours, s.UpdatedAt.UTC())
 	if err != nil {
 		return fmt.Errorf("save server options: %w", err)
 	}

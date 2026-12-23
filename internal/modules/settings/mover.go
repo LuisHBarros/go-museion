@@ -142,12 +142,6 @@ func (m *Mover) Stop() {
 	}
 }
 
-// Run waits for ctx to be cancelled, then calls Stop.
-func (m *Mover) Run(ctx context.Context) {
-	<-ctx.Done()
-	m.Stop()
-}
-
 // stopRunning cancels the running move, if any, and returns the channel closed
 // when the last move returns, or nil. m.mu must be held.
 func (m *Mover) stopRunning() chan struct{} {
