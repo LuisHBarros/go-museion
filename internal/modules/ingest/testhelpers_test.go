@@ -72,7 +72,7 @@ func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (int64, er
 	return int64(len(c.books)), nil
 }
 
-func (c *memCatalog) SetCover(context.Context, int64, string, string) error { return nil }
+func (c *memCatalog) SetCover(context.Context, int64, string, string, string) error { return nil }
 
 func (c *memCatalog) lookupCount() int {
 	c.mu.Lock()

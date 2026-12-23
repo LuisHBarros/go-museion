@@ -319,7 +319,7 @@ func TestUploadEndToEnd(t *testing.T) {
 
 	s.stop() // finishes the covers
 	for id := 1; id <= 4; id++ {
-		if n := countFiles(t, filepath.Join(s.dataDir, "covers", strconv.Itoa(id))); n != 2 {
+		if n := countFiles(t, filepath.Join(s.dataDir, "covers", s.bookUID(t, id))); n != 2 {
 			t.Errorf("book %d has %d cover files, want 2", id, n)
 		}
 	}

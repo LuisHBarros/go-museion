@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"errors"
+	"path"
 	"strconv"
 	"time"
 )
@@ -45,17 +46,26 @@ const (
 	CoverLargeWidth = 600
 )
 
-// CoverKey returns the storage key of the cover of a book in one width.
-func CoverKey(bookID int64, width int) string {
-	return CoverKeyPrefix + strconv.FormatInt(bookID, 10) + "/" + strconv.Itoa(width) + ".jpg"
+// CoverKey returns the storage key for a new cover, in one width, of the book with
+// this uid. Covers made before books had one keep the key their book records.
+func CoverKey(bookUID string, width int) string {
+	return CoverKeyPrefix + bookUID + "/" + strconv.Itoa(width) + ".jpg"
+}
+
+// CoverKeyNextTo returns the storage key, in another width, of the cover that a book
+// records at coverKey.
+func CoverKeyNextTo(coverKey string, width int) string {
+	return path.Join(path.Dir(coverKey), strconv.Itoa(width)+".jpg")
 }
 
 // Errors callers can check for with errors.Is:
 //   - ErrNotFound: there is no book with the id.
 //   - ErrExists: another book already has the hash or the storage key.
+//   - ErrChanged: the book is not as the caller last saw it, so nothing was done.
 var (
 	ErrNotFound = errors.New("library: not found")
 	ErrExists   = errors.New("library: already exists")
+	ErrChanged  = errors.New("library: changed meanwhile")
 )
 
 // InputError means a field has a value that is not accepted. The message is safe
@@ -89,10 +99,12 @@ type BookDraft struct {
 	GenreIDs       []int64
 }
 
-// StoredFiles says where the file and the cover of a book are. CoverKey is empty
+// StoredFiles says where the file and the cover of a book are. BookUID tells the book
+// from a later one with the same id. CoverKey is empty
 // if the book has no cover; CoverBackend then has no meaning.
 type StoredFiles struct {
 	BookID         int64
+	BookUID        string
 	StorageKey     string
 	StorageBackend string
 	CoverKey       string
@@ -137,8 +149,9 @@ type Catalog interface {
 	// invalid input, such as an unknown genre, and ErrExists for a duplicate.
 	ImportBook(ctx context.Context, d BookDraft) (bookID int64, err error)
 	// SetCover records the storage key of the book's cover and the backend
-	// that holds it. It returns ErrNotFound if there is no such book.
-	SetCover(ctx context.Context, bookID int64, coverKey, backend string) error
+	// that holds it. It returns ErrNotFound if there is no book with this id
+	// and uid, also if another book has the id now.
+	SetCover(ctx context.Context, bookID int64, bookUID, coverKey, backend string) error
 
 	// BookFiles returns where the file and cover of the book are, or
 	// ErrNotFound.
@@ -149,9 +162,10 @@ type Catalog interface {
 	FilesToMove(ctx context.Context, target string, afterID int64, limit int) ([]StoredFiles, error)
 	// CountFilesToMove returns how many books FilesToMove would return in all.
 	CountFilesToMove(ctx context.Context, target string) (int64, error)
-	// SetStorageBackend records the backend that holds the book's file, and
-	// SetCoverBackend the one that holds its cover. They return ErrNotFound if
-	// there is no such book. Neither changes the book's updated_at.
-	SetStorageBackend(ctx context.Context, bookID int64, backend string) error
-	SetCoverBackend(ctx context.Context, bookID int64, backend string) error
+	// MoveFile records that the file at key moved between two different
+	// backends, and MoveCover the same for the cover. They return ErrNotFound if
+	// there is no such book, and ErrChanged, changing nothing, if it no longer
+	// has that key on that backend. Neither changes the book's updated_at.
+	MoveFile(ctx context.Context, bookID int64, key, from, to string) error
+	MoveCover(ctx context.Context, bookID int64, key, from, to string) error
 }

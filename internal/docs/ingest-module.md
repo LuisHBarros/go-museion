@@ -65,7 +65,7 @@ flowchart TD
     LA --> LS --> DB
     P -->|4. enqueue| CQ
     CQ --> C
-    C -->|covers/id/300.jpg, 600.jpg| ST
+    C -->|covers/uid/300.jpg, 600.jpg| ST
     C -->|SetCover| LA
 ```
 
@@ -117,7 +117,7 @@ type Storage interface {
 ```
 
 - Keys are content-addressed: `books/<sha[0:2]>/<sha[2:4]>/<sha256>.<ext>`, covers at
-  `covers/<bookID>/<size>.jpg`.
+  `covers/<book uid>/<size>.jpg`.
 - `Local.Put` writes to a temp file in the same directory, `fsync`s, then `os.Rename`s, so a
   crash never leaves a half-written book. Reject keys containing `..` or starting with `/`.
 - `Open` returns `io.ReadSeekCloser` so HTTP range requests work later.

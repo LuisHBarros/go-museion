@@ -32,67 +32,88 @@ func otherBackend(target string) string {
 }
 
 // SetCover records the storage key of the book's cover and the backend that holds
-// it. It returns ErrNotFound if there is no such book.
-func (s *Service) SetCover(ctx context.Context, bookID int64, coverKey, backend string) error {
+// it. It returns ErrNotFound if there is no book with this id and uid.
+func (s *Service) SetCover(ctx context.Context, bookID int64, bookUID, coverKey, backend string) error {
 	if err := checkBackend("cover_backend", backend); err != nil {
 		return err
 	}
-	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, cover_backend = ?, updated_at = ? WHERE id = ?",
-		coverKey, backend, time.Now().UTC(), bookID)
-	return s.checkUpdated(ctx, "set cover", bookID, res, err)
-}
-
-// SetStorageBackend records the backend that holds the book's file. It returns
-// ErrNotFound if there is no such book. The book's updated_at stays.
-func (s *Service) SetStorageBackend(ctx context.Context, bookID int64, backend string) error {
-	if err := checkBackend("storage_backend", backend); err != nil {
-		return err
-	}
-	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET storage_backend = ? WHERE id = ?", backend, bookID)
-	return s.checkUpdated(ctx, "set storage backend", bookID, res, err)
-}
-
-// SetCoverBackend records the backend that holds the book's cover. It returns
-// ErrNotFound if there is no such book. The book's updated_at stays.
-func (s *Service) SetCoverBackend(ctx context.Context, bookID int64, backend string) error {
-	if err := checkBackend("cover_backend", backend); err != nil {
-		return err
-	}
-	res, err := s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_backend = ? WHERE id = ?", backend, bookID)
-	return s.checkUpdated(ctx, "set cover backend", bookID, res, err)
-}
-
-// checkUpdated takes what an UPDATE of the book with this id returned, and returns
-// ErrNotFound if there is no such book.
-func (s *Service) checkUpdated(ctx context.Context, op string, bookID int64, res sql.Result, err error) error {
+	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, cover_backend = ?, updated_at = ? WHERE id = ? AND uid = ?",
+		coverKey, backend, time.Now().UTC(), bookID, bookUID))
 	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
+		return fmt.Errorf("set cover: %w", err)
 	}
 	if n > 0 {
 		return nil
 	}
 	// MySQL counts the rows that changed, so the book may still be there.
-	err = s.dialect.QueryRow(ctx, s.conn, "SELECT id FROM books WHERE id = ?", bookID).Scan(&bookID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
+	current, err := s.BookUID(ctx, bookID)
 	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
+		return err
+	}
+	if current == "" || current != bookUID {
+		return ErrNotFound
 	}
 	return nil
 }
 
-const storedFilesColumns = "SELECT id, storage_key, storage_backend, cover_key, cover_backend FROM books"
+// MoveFile records that the file at key moved from one backend to another one. It
+// returns ErrNotFound if there is no such book, and ErrChanged, changing nothing, if
+// the book no longer has that key on that backend. The book's updated_at stays.
+func (s *Service) MoveFile(ctx context.Context, bookID int64, key, from, to string) error {
+	if err := firstError(checkBackend("storage_backend", from), checkBackend("storage_backend", to)); err != nil {
+		return err
+	}
+	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET storage_backend = ? WHERE id = ? AND storage_key = ? AND storage_backend = ?",
+		to, bookID, key, from))
+	if err != nil {
+		return fmt.Errorf("move file: %w", err)
+	}
+	return s.checkMoved(ctx, bookID, n)
+}
+
+// MoveCover is MoveFile for the cover.
+func (s *Service) MoveCover(ctx context.Context, bookID int64, key, from, to string) error {
+	if err := firstError(checkBackend("cover_backend", from), checkBackend("cover_backend", to)); err != nil {
+		return err
+	}
+	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_backend = ? WHERE id = ? AND cover_key = ? AND cover_backend = ?",
+		to, bookID, key, from))
+	if err != nil {
+		return fmt.Errorf("move cover: %w", err)
+	}
+	return s.checkMoved(ctx, bookID, n)
+}
+
+// checkMoved tells why a move changed no book, if n, the number that it did, is 0.
+func (s *Service) checkMoved(ctx context.Context, bookID, n int64) error {
+	if n > 0 {
+		return nil
+	}
+	uid, err := s.BookUID(ctx, bookID)
+	if err != nil {
+		return err
+	}
+	if uid == "" {
+		return ErrNotFound
+	}
+	return api.ErrChanged
+}
+
+// affected returns how many rows a statement changed. It takes what Exec returns.
+func affected(res sql.Result, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+const storedFilesColumns = "SELECT id, uid, storage_key, storage_backend, cover_key, cover_backend FROM books"
 
 // BookFiles returns where the file and cover of the book are, or ErrNotFound.
 func (s *Service) BookFiles(ctx context.Context, bookID int64) (api.StoredFiles, error) {
 	var f api.StoredFiles
 	err := s.dialect.QueryRow(ctx, s.conn, storedFilesColumns+" WHERE id = ?", bookID).
-		Scan(&f.BookID, &f.StorageKey, &f.StorageBackend, &f.CoverKey, &f.CoverBackend)
+		Scan(&f.BookID, &f.BookUID, &f.StorageKey, &f.StorageBackend, &f.CoverKey, &f.CoverBackend)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.StoredFiles{}, ErrNotFound
 	}
@@ -125,7 +146,7 @@ func (s *Service) FilesToMove(ctx context.Context, target string, afterID int64,
 	var files []api.StoredFiles
 	for rows.Next() {
 		var f api.StoredFiles
-		if err := rows.Scan(&f.BookID, &f.StorageKey, &f.StorageBackend, &f.CoverKey, &f.CoverBackend); err != nil {
+		if err := rows.Scan(&f.BookID, &f.BookUID, &f.StorageKey, &f.StorageBackend, &f.CoverKey, &f.CoverBackend); err != nil {
 			return nil, fmt.Errorf("list files to move: %w", err)
 		}
 		files = append(files, f)
@@ -200,7 +221,7 @@ func (s *Service) OpenCover(ctx context.Context, id int64, width int) (io.ReadSe
 	}
 	key := b.CoverKey
 	if width == api.CoverSmallWidth {
-		key = api.CoverKey(b.ID, width)
+		key = api.CoverKeyNextTo(b.CoverKey, width)
 	}
 	return s.open(ctx, b, b.CoverBackend, key)
 }

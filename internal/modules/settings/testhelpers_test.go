@@ -131,13 +131,13 @@ func (e *testEnv) configureS3(t *testing.T, active bool) {
 	}
 }
 
-// fakeCatalog keeps where the files of some books are. afterSet, if set, runs
-// after each Set*Backend call.
+// fakeCatalog keeps where the files of some books are. beforeMove, if set, runs
+// before each MoveFile and MoveCover, once the files are copied.
 type fakeCatalog struct {
-	mu       sync.Mutex
-	books    map[int64]api.StoredFiles
-	listErr  error
-	afterSet func(id int64)
+	mu         sync.Mutex
+	books      map[int64]api.StoredFiles
+	listErr    error
+	beforeMove func(id int64, key string)
 }
 
 func newFakeCatalog() *fakeCatalog { return &fakeCatalog{books: map[int64]api.StoredFiles{}} }
@@ -171,11 +171,11 @@ func (c *fakeCatalog) ImportBook(context.Context, api.BookDraft) (int64, error) 
 	return 0, errors.New("not implemented")
 }
 
-func (c *fakeCatalog) SetCover(_ context.Context, id int64, key, backend string) error {
+func (c *fakeCatalog) SetCover(_ context.Context, id int64, uid, key, backend string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f, ok := c.books[id]
-	if !ok {
+	if !ok || f.BookUID != uid {
 		return api.ErrNotFound
 	}
 	f.CoverKey, f.CoverBackend = key, backend
@@ -225,29 +225,40 @@ func (c *fakeCatalog) CountFilesToMove(_ context.Context, target string) (int64,
 	return n, nil
 }
 
-func (c *fakeCatalog) SetStorageBackend(_ context.Context, id int64, backend string) error {
-	return c.set(id, func(f *api.StoredFiles) { f.StorageBackend = backend })
+func (c *fakeCatalog) MoveFile(_ context.Context, id int64, key, from, to string) error {
+	return c.move(id, key, func(f *api.StoredFiles) bool {
+		ok := f.StorageKey == key && f.StorageBackend == from
+		if ok {
+			f.StorageBackend = to
+		}
+		return ok
+	})
 }
 
-func (c *fakeCatalog) SetCoverBackend(_ context.Context, id int64, backend string) error {
-	return c.set(id, func(f *api.StoredFiles) { f.CoverBackend = backend })
+func (c *fakeCatalog) MoveCover(_ context.Context, id int64, key, from, to string) error {
+	return c.move(id, key, func(f *api.StoredFiles) bool {
+		ok := f.CoverKey == key && f.CoverBackend == from
+		if ok {
+			f.CoverBackend = to
+		}
+		return ok
+	})
 }
 
-func (c *fakeCatalog) set(id int64, change func(*api.StoredFiles)) error {
-	c.mu.Lock()
-	f, ok := c.books[id]
-	if ok {
-		change(&f)
-		c.books[id] = f
+func (c *fakeCatalog) move(id int64, key string, change func(*api.StoredFiles) bool) error {
+	if c.beforeMove != nil {
+		c.beforeMove(id, key)
 	}
-	after := c.afterSet
-	c.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f, ok := c.books[id]
 	if !ok {
 		return api.ErrNotFound
 	}
-	if after != nil {
-		after(id)
+	if !change(&f) {
+		return api.ErrChanged
 	}
+	c.books[id] = f
 	return nil
 }
 

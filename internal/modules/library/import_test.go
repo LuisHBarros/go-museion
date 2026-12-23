@@ -226,7 +226,7 @@ func TestBookIDBySHA256(t *testing.T) {
 func TestUpdateKeepsFile(t *testing.T) {
 	a := newTestAPI(t)
 	before := a.imports(t, draft("aa"))
-	if err := a.svc.SetCover(t.Context(), before.ID, "covers/1/600.jpg", api.BackendS3); err != nil {
+	if err := a.svc.SetCover(t.Context(), before.ID, before.UID, "covers/1/600.jpg", api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("books/%d", before.ID)
@@ -251,7 +251,7 @@ func TestSetCover(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
 	for range 2 { // the same key again is not an error
-		if err := a.svc.SetCover(t.Context(), b.ID, "c.jpg", api.BackendS3); err != nil {
+		if err := a.svc.SetCover(t.Context(), b.ID, b.UID, "c.jpg", api.BackendS3); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,10 +259,10 @@ func TestSetCover(t *testing.T) {
 	if err != nil || got.CoverKey != "c.jpg" || got.CoverBackend != api.BackendS3 || !got.UpdatedAt.After(b.UpdatedAt) || got.Title != b.Title {
 		t.Errorf("book = %+v, %v; want the cover and a later updated_at", got, err)
 	}
-	if err := a.svc.SetCover(t.Context(), 99, "c.jpg", api.BackendLocal); !errors.Is(err, api.ErrNotFound) {
+	if err := a.svc.SetCover(t.Context(), 99, b.UID, "c.jpg", api.BackendLocal); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("cover of an unknown book: %v, want ErrNotFound", err)
 	}
-	err = a.svc.SetCover(t.Context(), b.ID, "d.jpg", "S3")
+	err = a.svc.SetCover(t.Context(), b.ID, b.UID, "d.jpg", "S3")
 	if inputErr, ok := errors.AsType[*api.InputError](err); !ok || inputErr.Error() != "cover_backend must be local or s3" {
 		t.Errorf("cover on an unknown backend: %v, want an input error", err)
 	}
@@ -309,7 +309,7 @@ func TestImportDatabaseErrors(t *testing.T) {
 	}
 	_, importErr := a.svc.ImportBook(t.Context(), draft("aa"))
 	_, _, findErr := a.svc.BookIDBySHA256(t.Context(), "aa")
-	coverErr := a.svc.SetCover(t.Context(), 1, "c.jpg", api.BackendLocal)
+	coverErr := a.svc.SetCover(t.Context(), 1, "uid", "c.jpg", api.BackendLocal)
 	for _, err := range []error{importErr, findErr, coverErr} {
 		if err == nil || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrExists) {
 			t.Errorf("error = %v, want the cause", err)

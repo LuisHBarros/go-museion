@@ -149,7 +149,15 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 	small := scaleCover(large, api.CoverSmallWidth)
 
 	// The book may have been deleted meanwhile. SQLite then gives its id to the
-	// next book, which must not get this cover.
+	// next book, which must not get this cover. The uid is read before the hash is
+	// checked: if the book is replaced after either, SetCover finds no such uid.
+	old, err := q.catalog.BookFiles(ctx, job.bookID)
+	if errors.Is(err, api.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look up cover: %w", err)
+	}
 	id, found, err := q.catalog.BookIDBySHA256(ctx, job.sha256)
 	if err != nil {
 		return fmt.Errorf("look up book: %w", err)
@@ -158,18 +166,14 @@ func (q *CoverQueue) makeCover(ctx context.Context, job coverJob) error {
 		return nil
 	}
 
-	old, err := q.catalog.BookFiles(ctx, job.bookID)
-	if err != nil {
-		return fmt.Errorf("look up cover: %w", err)
-	}
 	backend, store := q.stores.Active()
-	smallKey, largeKey := api.CoverKey(job.bookID, api.CoverSmallWidth), api.CoverKey(job.bookID, api.CoverLargeWidth)
+	smallKey, largeKey := api.CoverKey(old.BookUID, api.CoverSmallWidth), api.CoverKey(old.BookUID, api.CoverLargeWidth)
 	err = putCover(ctx, store, smallKey, small)
 	if err == nil {
 		err = putCover(ctx, store, largeKey, large)
 	}
 	if err == nil {
-		err = q.catalog.SetCover(ctx, job.bookID, largeKey, backend)
+		err = q.catalog.SetCover(ctx, job.bookID, old.BookUID, largeKey, backend)
 	}
 	if err != nil {
 		return errors.Join(err, store.Delete(ctx, smallKey), store.Delete(ctx, largeKey))

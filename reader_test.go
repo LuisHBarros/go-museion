@@ -128,6 +128,33 @@ func TestLinksDoNotSurviveTheirBook(t *testing.T) {
 	}
 }
 
+func (s *testServer) bookUID(t *testing.T, id int) string {
+	t.Helper()
+	var uid string
+	if err := s.conn.QueryRowContext(t.Context(), "SELECT uid FROM books WHERE id = ?", id).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	return uid
+}
+
+// Covers made before books had a uid are in a folder named by the id.
+func TestCoverFromBeforeUID(t *testing.T) {
+	s := newTestServer(t)
+	token := s.login(t, "owner")
+	s.do(t, uploadRequest(t, "", testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 2, 3)})}), token, 201, nil)
+	s.stop() // finishes the cover
+	covers := filepath.Join(s.dataDir, "covers")
+	if err := os.Rename(filepath.Join(covers, s.bookUID(t, 1)), filepath.Join(covers, "1")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET cover_key = 'covers/1/600.jpg'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []string{"300", "600"} {
+		s.do(t, jsonRequest(t, "GET", "/library/books/1/cover?size="+size, ""), token, 200, nil)
+	}
+}
+
 // With a bearer token the URL only has the id of the book, which another one can get
 // later, so a browser must ask before it uses its copy. A signed link is for one book.
 func TestCacheControl(t *testing.T) {

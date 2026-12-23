@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"go-museion/internal/modules/library"
+	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
 )
@@ -47,6 +49,7 @@ func TestReaderDialect(t *testing.T) {
 		t.Fatal(list)
 	}
 	checkBackendDefaults(t, s, db.Dialect(driver))
+	checkMoves(t, s, db.Dialect(driver))
 	checkBookUIDMigration(t, s, db.Dialect(driver))
 }
 
@@ -78,6 +81,50 @@ func TestSQLiteBookUIDMigration(t *testing.T) {
 	s := newTestServer(t)
 	s.stop()
 	checkBookUIDMigration(t, s, db.SQLite)
+}
+
+func TestSQLiteMoves(t *testing.T) {
+	s := newTestServer(t)
+	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), s.login(t, "owner"), 201, nil)
+	s.stop() // finishes the cover
+	checkMoves(t, s, db.SQLite)
+}
+
+// checkMoves moves the file and the cover of the uploaded book 1, and sets its cover,
+// with the conditions that MySQL answers by the number of rows it changed.
+func checkMoves(t *testing.T, s *testServer, dialect db.Dialect) {
+	t.Helper()
+	const local, s3 = storage.BackendLocal, storage.BackendS3
+	svc := library.NewService(s.conn, dialect, nil)
+	book, err := svc.BookFiles(t.Context(), 1)
+	if err != nil || book.CoverKey == "" || book.BookUID == "" {
+		t.Fatalf("book = %+v, %v; want one with a cover", book, err)
+	}
+	type step struct {
+		name string
+		err  error
+		want error
+	}
+	ctx := t.Context()
+	for _, tt := range []step{
+		{"file with another key", svc.MoveFile(ctx, 1, "other", local, s3), api.ErrChanged},
+		{"file from another backend", svc.MoveFile(ctx, 1, book.StorageKey, s3, local), api.ErrChanged},
+		{"file of an unknown book", svc.MoveFile(ctx, 99, book.StorageKey, local, s3), api.ErrNotFound},
+		{"file", svc.MoveFile(ctx, 1, book.StorageKey, local, s3), nil},
+		{"file again", svc.MoveFile(ctx, 1, book.StorageKey, local, s3), api.ErrChanged},
+		{"cover", svc.MoveCover(ctx, 1, book.CoverKey, local, s3), nil},
+		{"new cover of another uid", svc.SetCover(ctx, 1, "other", "c.jpg", local), api.ErrNotFound},
+		{"new cover", svc.SetCover(ctx, 1, book.BookUID, "c.jpg", local), nil},
+	} {
+		if !errors.Is(tt.err, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, tt.err, tt.want)
+		}
+	}
+	want := book
+	want.StorageBackend, want.CoverKey = s3, "c.jpg"
+	if got, err := svc.BookFiles(ctx, 1); err != nil || got != want {
+		t.Errorf("book = %+v, %v; want %+v", got, err, want)
+	}
 }
 
 // checkBookUIDMigration applies 0011 again on a database that has books, as an

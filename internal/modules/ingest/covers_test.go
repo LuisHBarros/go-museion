@@ -84,7 +84,9 @@ type coverFakeCatalog struct {
 	covers   map[int64]string // keys by book
 	backends map[int64]string // of the covers
 	err      error
-	gone     bool // the books were deleted, and their ids may be of other books
+	gone     bool   // the books were deleted, and their ids may be of other books
+	replaced bool   // the same, but only once a job has checked its book
+	onLookup func() // runs after BookIDBySHA256 has its answer
 }
 
 // coverSum stands for the hash of a book.
@@ -94,14 +96,29 @@ func (c *coverFakeCatalog) BookIDBySHA256(_ context.Context, sum string) (int64,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	id, err := strconv.ParseInt(sum, 10, 64)
-	return id, !c.gone, err
+	found := !c.gone
+	if c.onLookup != nil {
+		c.onLookup()
+	}
+	return id, found, err
 }
 
-func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, key, backend string) error {
+// uid returns the uid of the book that has this id now.
+func (c *coverFakeCatalog) uid(bookID int64) string {
+	if c.gone || c.replaced {
+		return "next" + strconv.FormatInt(bookID, 10)
+	}
+	return "uid" + strconv.FormatInt(bookID, 10)
+}
+
+func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, bookUID, key, backend string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return c.err
+	}
+	if bookUID != c.uid(bookID) {
+		return api.ErrNotFound
 	}
 	c.covers[bookID] = key
 	c.backends[bookID] = backend
@@ -111,7 +128,7 @@ func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, key, back
 func (c *coverFakeCatalog) BookFiles(_ context.Context, bookID int64) (api.StoredFiles, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return api.StoredFiles{BookID: bookID, CoverKey: c.covers[bookID], CoverBackend: c.backends[bookID]}, nil
+	return api.StoredFiles{BookID: bookID, BookUID: c.uid(bookID), CoverKey: c.covers[bookID], CoverBackend: c.backends[bookID]}, nil
 }
 
 type coverFixture struct {
@@ -218,9 +235,9 @@ func TestCoverQueueSizes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newCoverFixture(1)
 			f.coverRunAll(t, tt.image)
-			f.checkCoverSize(t, "covers/1/300.jpg", tt.small)
-			f.checkCoverSize(t, "covers/1/600.jpg", tt.large)
-			if got := f.catalog.covers[1]; got != "covers/1/600.jpg" {
+			f.checkCoverSize(t, "covers/uid1/300.jpg", tt.small)
+			f.checkCoverSize(t, "covers/uid1/600.jpg", tt.large)
+			if got := f.catalog.covers[1]; got != "covers/uid1/600.jpg" {
 				t.Errorf("cover key = %q", got)
 			}
 			if got := f.catalog.backends[1]; got != storage.BackendLocal {
@@ -241,10 +258,10 @@ func TestCoverQueueFlattensTransparency(t *testing.T) {
 		coverPNG(t, 1000, 1000, color.NRGBA{R: 255, A: 255}),
 	)
 	for key, want := range map[string]color.RGBA{
-		"covers/1/600.jpg": {255, 255, 255, 255},
-		"covers/1/300.jpg": {255, 255, 255, 255},
-		"covers/2/600.jpg": {255, 255, 255, 255},
-		"covers/3/300.jpg": {255, 0, 0, 255},
+		"covers/uid1/600.jpg": {255, 255, 255, 255},
+		"covers/uid1/300.jpg": {255, 255, 255, 255},
+		"covers/uid2/600.jpg": {255, 255, 255, 255},
+		"covers/uid3/300.jpg": {255, 0, 0, 255},
 	} {
 		img, err := jpeg.Decode(bytes.NewReader(f.store.objects[key]))
 		if err != nil {
@@ -287,7 +304,7 @@ func TestCoverQueueBadImages(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newCoverFixture(1)
 			f.coverRunAll(t, tt.image, good)
-			if got, want := f.store.keys(), []string{"covers/2/300.jpg", "covers/2/600.jpg"}; !slices.Equal(got, want) {
+			if got, want := f.store.keys(), []string{"covers/uid2/300.jpg", "covers/uid2/600.jpg"}; !slices.Equal(got, want) {
 				t.Errorf("stored %q, want %q", got, want)
 			}
 			if _, ok := f.catalog.covers[1]; ok {
@@ -332,8 +349,8 @@ func TestCoverQueueCleansUpAfterFailure(t *testing.T) {
 		log   string
 	}{
 		{"SetCover", func(f *coverFixture) { f.catalog.err = api.ErrNotFound }, "library: not found"},
-		{"first Put", func(f *coverFixture) { f.store.failPut = "covers/1/300.jpg" }, "disk full"},
-		{"second Put", func(f *coverFixture) { f.store.failPut = "covers/1/600.jpg" }, "disk full"},
+		{"first Put", func(f *coverFixture) { f.store.failPut = "covers/uid1/300.jpg" }, "disk full"},
+		{"second Put", func(f *coverFixture) { f.store.failPut = "covers/uid1/600.jpg" }, "disk full"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -499,17 +516,29 @@ func TestCoverQueueConcurrentShutdown(t *testing.T) {
 	}
 }
 
-// SQLite gives the id of a deleted book to the next one.
-func TestCoverQueueSkipsDeletedBook(t *testing.T) {
-	f := newCoverFixture(1)
-	f.store.objects["covers/1/600.jpg"] = []byte("of the new book 1")
-	f.catalog.gone = true
-	f.coverRunAll(t, coverPNG(t, 10, 10, color.Black))
-	if got := string(f.store.objects["covers/1/600.jpg"]); got != "of the new book 1" {
-		t.Errorf("the cover of another book was replaced by %d bytes", len(got))
-	}
-	if len(f.catalog.covers) != 0 {
-		t.Errorf("covers = %v, want none", f.catalog.covers)
+// SQLite gives the id of a deleted book to the next one, whose cover must stay
+// whenever that happens.
+func TestCoverQueueSkipsReplacedBook(t *testing.T) {
+	for name, replace := range map[string]func(*coverFakeCatalog){
+		"before the job": func(c *coverFakeCatalog) { c.gone = true },
+		"during the job": func(c *coverFakeCatalog) { c.onLookup = func() { c.replaced = true } },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(1)
+			f.store.objects["covers/next1/600.jpg"] = []byte("of the next book 1")
+			f.catalog.covers[1], f.catalog.backends[1] = "covers/next1/600.jpg", storage.BackendLocal
+			replace(f.catalog)
+			f.coverRunAll(t, coverPNG(t, 10, 10, color.Black))
+			if got := f.store.keys(); !slices.Equal(got, []string{"covers/next1/600.jpg"}) {
+				t.Errorf("stored %q, want only the cover of the next book", got)
+			}
+			if got := string(f.store.objects["covers/next1/600.jpg"]); got != "of the next book 1" {
+				t.Errorf("the cover of the next book was replaced by %d bytes", len(got))
+			}
+			if got := f.catalog.covers[1]; got != "covers/next1/600.jpg" {
+				t.Errorf("cover key = %q, want the one of the next book", got)
+			}
+		})
 	}
 }
 
@@ -517,10 +546,10 @@ func TestCoverQueueSkipsDeletedBook(t *testing.T) {
 // the old cover on another backend is deleted.
 func TestCoverQueueUsesActiveBackend(t *testing.T) {
 	f := newCoverFixture(1)
-	f.store.objects["covers/1/300.jpg"] = []byte("old")
-	f.store.objects["covers/1/600.jpg"] = []byte("old")
-	f.store.objects["covers/2/600.jpg"] = []byte("of another book")
-	f.catalog.covers[1], f.catalog.backends[1] = "covers/1/600.jpg", storage.BackendLocal
+	f.store.objects["covers/uid1/300.jpg"] = []byte("old")
+	f.store.objects["covers/uid1/600.jpg"] = []byte("old")
+	f.store.objects["covers/uid2/600.jpg"] = []byte("of another book")
+	f.catalog.covers[1], f.catalog.backends[1] = "covers/uid1/600.jpg", storage.BackendLocal
 	if err := f.stores.SetActive(storage.BackendS3); err != nil {
 		t.Fatal(err)
 	}
@@ -528,10 +557,10 @@ func TestCoverQueueUsesActiveBackend(t *testing.T) {
 	if got := f.catalog.backends[1]; got != storage.BackendS3 {
 		t.Errorf("cover backend = %q, want s3", got)
 	}
-	if got, want := f.s3.keys(), []string{"covers/1/300.jpg", "covers/1/600.jpg"}; !slices.Equal(got, want) {
+	if got, want := f.s3.keys(), []string{"covers/uid1/300.jpg", "covers/uid1/600.jpg"}; !slices.Equal(got, want) {
 		t.Errorf("s3 has %q, want %q", got, want)
 	}
-	if got, want := f.store.keys(), []string{"covers/2/600.jpg"}; !slices.Equal(got, want) {
+	if got, want := f.store.keys(), []string{"covers/uid2/600.jpg"}; !slices.Equal(got, want) {
 		t.Errorf("local has %q, want %q", got, want)
 	}
 	if f.logs.Len() != 0 {

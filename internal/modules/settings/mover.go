@@ -232,10 +232,9 @@ func (m *Mover) finish(ctx context.Context, err error) {
 func (m *Mover) moveBook(ctx context.Context, target string, b api.StoredFiles) error {
 	var errs []error
 	if b.StorageBackend != target {
-		err := m.moveObjects(ctx, b.BookID, b.StorageBackend, target,
-			[]object{{key: b.StorageKey, required: true, verifyHash: true}},
-			func() error { return m.catalog.SetStorageBackend(ctx, b.BookID, target) },
-			func(f api.StoredFiles) bool { return f.StorageBackend == target && f.StorageKey == b.StorageKey })
+		err := m.moveObjects(ctx, b.StorageBackend, target,
+			[]object{{key: b.StorageKey, required: true, verifyHash: true, shared: true}},
+			func() error { return m.catalog.MoveFile(ctx, b.BookID, b.StorageKey, b.StorageBackend, target) })
 		if errors.Is(err, errBookGone) {
 			return err
 		}
@@ -244,9 +243,8 @@ func (m *Mover) moveBook(ctx context.Context, target string, b api.StoredFiles) 
 		}
 	}
 	if b.CoverKey != "" && b.CoverBackend != target {
-		err := m.moveObjects(ctx, b.BookID, b.CoverBackend, target, coverObjects(b),
-			func() error { return m.catalog.SetCoverBackend(ctx, b.BookID, target) },
-			func(f api.StoredFiles) bool { return f.CoverBackend == target && f.CoverKey == b.CoverKey })
+		err := m.moveObjects(ctx, b.CoverBackend, target, coverObjects(b.CoverKey),
+			func() error { return m.catalog.MoveCover(ctx, b.BookID, b.CoverKey, b.CoverBackend, target) })
 		if errors.Is(err, errBookGone) {
 			return err
 		}
@@ -258,34 +256,35 @@ func (m *Mover) moveBook(ctx context.Context, target string, b api.StoredFiles) 
 }
 
 // object is a stored object to move. One that is not required, such as a smaller
-// cover, may be missing.
+// cover, may be missing. One that is shared can get a new owner under the same key:
+// the key of a book's file comes from its content, so importing the file again after
+// its book was deleted gives it to another book.
 type object struct {
 	key        string
 	required   bool
 	verifyHash bool
+	shared     bool
 }
 
-// coverObjects returns the cover files of the book: the one it records and, if
-// that is one the ingest module made, the other widths.
-func coverObjects(b api.StoredFiles) []object {
-	objects := []object{{key: b.CoverKey, required: true}}
-	if b.CoverKey != api.CoverKey(b.BookID, api.CoverLargeWidth) {
+// coverObjects returns the cover files of a book that records coverKey: that one and,
+// if the ingest module made it, the other widths next to it.
+func coverObjects(coverKey string) []object {
+	objects := []object{{key: coverKey, required: true}}
+	if coverKey != api.CoverKeyNextTo(coverKey, api.CoverLargeWidth) {
 		return objects
 	}
 	for _, w := range coverWidths {
-		if key := api.CoverKey(b.BookID, w); key != b.CoverKey {
+		if key := api.CoverKeyNextTo(coverKey, w); key != coverKey {
 			objects = append(objects, object{key: key})
 		}
 	}
 	return objects
 }
 
-// moveObjects copies the objects from source to target, records them on target
-// with setBackend, and deletes them from source once onTarget confirms the book
-// still says they are on target: a cover written meanwhile may have changed it.
-func (m *Mover) moveObjects(ctx context.Context, bookID int64, source, target string, objects []object,
-	setBackend func() error, onTarget func(api.StoredFiles) bool,
-) error {
+// moveObjects copies the objects from source to target, records them on target with
+// record, and then deletes them from source. If the book changed since it was read,
+// record changes nothing and both copies stay, as either may be in use.
+func (m *Mover) moveObjects(ctx context.Context, source, target string, objects []object, record func() error) error {
 	src, err := m.registry.Get(source)
 	if err != nil {
 		return err
@@ -294,7 +293,7 @@ func (m *Mover) moveObjects(ctx context.Context, bookID int64, source, target st
 	if err != nil {
 		return err
 	}
-	var copied []string
+	var copied, notShared []string
 	for _, o := range objects {
 		found, err := copyObject(ctx, src, dst, o)
 		if err != nil {
@@ -302,29 +301,27 @@ func (m *Mover) moveObjects(ctx context.Context, bookID int64, source, target st
 		}
 		if found {
 			copied = append(copied, o.key)
+			if !o.shared {
+				notShared = append(notShared, o.key)
+			}
 		}
 	}
-	if err := setBackend(); errors.Is(err, api.ErrNotFound) {
-		m.deleteAll(ctx, dst, target, copied)
+	err = record()
+	switch {
+	case errors.Is(err, api.ErrNotFound):
+		// A shared copy stays: it can be the file of a book imported just now.
+		m.deleteAll(ctx, dst, target, notShared)
 		return errBookGone
-	} else if err != nil {
-		return fmt.Errorf("record the move: %w", err)
-	}
-	f, err := m.catalog.BookFiles(ctx, bookID)
-	if errors.Is(err, api.ErrNotFound) {
-		return errBookGone
-	}
-	if err != nil {
-		return fmt.Errorf("read the book back: %w", err)
-	}
-	if !onTarget(f) {
+	case errors.Is(err, api.ErrChanged):
 		return fmt.Errorf("changed while it was moved; the copies on %s and %s are both kept", source, target)
+	case err != nil:
+		return fmt.Errorf("record the move: %w", err)
 	}
 	m.deleteAll(ctx, src, source, copied)
 	return nil
 }
 
-// deleteAll deletes the keys from s. The book no longer points to them, so a
+// deleteAll deletes the keys from s. No book points to them there, so a
 // failure only leaves a file behind, which is logged.
 func (m *Mover) deleteAll(ctx context.Context, s storage.Storage, backend string, keys []string) {
 	for _, key := range keys {

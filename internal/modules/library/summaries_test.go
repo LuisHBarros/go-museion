@@ -36,7 +36,7 @@ func TestSummaries(t *testing.T) {
 	a.do(t, "POST", "books", `{"title":"Good Omens","format":"epub","storage_key":"a","author_ids":[2,1]}`, 201, nil)
 	a.do(t, "POST", "books", `{"title":"Mort","format":"pdf","storage_key":"b","author_ids":[1]}`, 201, nil)
 	a.do(t, "POST", "books", `{"title":"Beowulf","format":"cbz","storage_key":"c"}`, 201, nil)
-	if err := a.svc.SetCover(t.Context(), 2, "covers/2/600.jpg", api.BackendLocal); err != nil {
+	if err := a.svc.SetCover(t.Context(), 2, a.uid(t, 2), "covers/2/600.jpg", api.BackendLocal); err != nil {
 		t.Fatal(err)
 	}
 	uid := a.uid(t, 2)

@@ -226,8 +226,9 @@ Turns a file into a book, from an upload or a folder scan:
    backend.
 6. Create the book, finding or creating its authors, publisher and series by
    slug, in one transaction.
-7. Queue the embedded cover; it is resized to `covers/<book id>/300.jpg` and
-   `covers/<book id>/600.jpg`.
+7. Queue the embedded cover; it is resized to `covers/<book uid>/300.jpg` and
+   `covers/<book uid>/600.jpg`. Covers made before books had a `uid` stay in
+   `covers/<book id>/`.
 
 Scanned folders are only read, never changed.
 
@@ -261,7 +262,8 @@ cover, so existing files stay readable after a switch.
 active backend (the target must be the active one). Each file is copied, its
 size (and SHA-256, for book files) checked, the book updated, and only then is
 the original deleted. A book that fails is left where it is and counted; the
-job goes on. One move runs at a time, and settings can't change meanwhile. A
+job goes on. If a book's file or cover changes during its move, both copies are
+kept and the book counts as failed; start the move again to retry. One move runs at a time, and settings can't change meanwhile. A
 cancelled or interrupted move resumes where it stopped when started again.
 
 ## Routes
