@@ -54,7 +54,7 @@ internal/
     ingest/                 turns files into books: upload, folder scan, covers
       metadata/             EPUB, PDF, CBZ, CBR and ComicInfo parsers
     collections/            personal, ordered lists of books
-    reading/                where each user is in each book
+    reading/                where each user is in each book, and their bookmarks
     settings/               sudo settings: storage backend, moving files between backends
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
@@ -170,8 +170,8 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   demoting, disabling or deleting the last one answers `409`. No sudo can disable
   or delete their own account.
 - A disabled user can't log in and loses their sessions at once; enabling the
-  account undoes it. Deleting a user also deletes their collections and reading
-  progress.
+  account undoes it. Deleting a user also deletes everything that is theirs:
+  collections, favorites, bookmarks and reading progress.
 
 ### Library
 
@@ -220,6 +220,13 @@ book.
 - The last save wins, also between devices.
 - Each user can save twice a second; more answers `429`. Clients should save at
   most every 5 seconds.
+
+### Bookmarks
+
+Places a user marked in a book, each with an optional note of up to 1,000
+characters. They are private and go away with the user or the book, like progress,
+and use the same `locator` and `percent`. `percent` gives their order. Several can be
+at the same place; the limit is 1,000 per user in one book.
 
 ### Ingest
 
@@ -428,6 +435,20 @@ Progress is `{book_id, locator, percent, finished, updated_at}`. In `/me/reading
 each item also has `book`, its summary; `status` is `in_progress` or `finished`.
 
 Errors: `400` invalid percent or locator, `404` no such book, `429` too many saves.
+
+### Bookmarks
+
+| Method | Path                                          | Auth | Body                       | Response             |
+|--------|-----------------------------------------------|------|----------------------------|----------------------|
+| GET    | `/library/books/{id}/bookmarks`               | 🔑   | —                          | `200 {items, total}`, from the start of the book to its end (`?limit=100&offset=0`) |
+| POST   | `/library/books/{id}/bookmarks`               | 🔑   | `{locator, percent, note}` | `201` bookmark       |
+| PUT    | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | `{note}`                   | `200` bookmark       |
+| DELETE | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | —                          | `204`                |
+
+A bookmark is `{id, book_id, locator, percent, note, created_at, updated_at}`.
+
+Errors: `400` invalid percent, locator or note, `404` no such book, or no such
+bookmark of yours in it, `422` the limit is reached.
 
 ### Ingest
 

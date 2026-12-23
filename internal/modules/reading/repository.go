@@ -9,7 +9,7 @@ import (
 	"go-museion/internal/platform/db"
 )
 
-// Repository reads and writes reading progress. Every query asks for the user.
+// Repository reads and writes reading progress and bookmarks. Every query asks for the user.
 type Repository struct {
 	db db.Querier
 	d  db.Dialect
