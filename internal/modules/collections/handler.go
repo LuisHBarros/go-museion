@@ -38,6 +38,14 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 //	DELETE /collections/{id}/books/{bookId}                 -> 204
 //	PUT    /collections/{id}/order   {book_ids}             -> 204
 //
+// and on their favorites:
+//
+//	PUT    /library/books/{id}/favorite -> 204, also if it already was one
+//	DELETE /library/books/{id}/favorite -> 204, also if it was not
+//	GET    /me/favorites?limit=50&offset=0 -> 200 {items, total}, newest first
+//	GET    /me/favorites/ids?book_id=1&book_id=2 -> 200 {book_ids}, those that are
+//	       favorites; at most 200
+//
 // requireAuth must put the current user in the context as an auth/api.Principal.
 func (h *Handler) Routes(mux *http.ServeMux, requireAuth func(http.Handler) http.Handler) {
 	for pattern, serve := range map[string]func(http.ResponseWriter, *http.Request, int64){
@@ -49,6 +57,10 @@ func (h *Handler) Routes(mux *http.ServeMux, requireAuth func(http.Handler) http
 		"PUT /collections/{id}/books/{bookId}":    h.addBook,
 		"DELETE /collections/{id}/books/{bookId}": h.removeBook,
 		"PUT /collections/{id}/order":             h.reorder,
+		"PUT /library/books/{id}/favorite":        h.addFavorite,
+		"DELETE /library/books/{id}/favorite":     h.removeFavorite,
+		"GET /me/favorites":                       h.listFavorites,
+		"GET /me/favorites/ids":                   h.favoritesAmong,
 	} {
 		mux.Handle(pattern, requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, ok := authapi.PrincipalFrom(r.Context())

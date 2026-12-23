@@ -53,7 +53,7 @@ internal/
       api/                  what other modules may use of library (Catalog and Books interfaces)
     ingest/                 turns files into books: upload, folder scan, covers
       metadata/             EPUB, PDF, CBZ, CBR and ComicInfo parsers
-    collections/            personal, ordered lists of books
+    collections/            personal, ordered lists of books, and favorites
     reading/                where each user is in each book, and their bookmarks
     settings/               sudo settings: storage backend, moving files between backends
   platform/                 shared infrastructure, no business logic
@@ -200,6 +200,10 @@ change it: for anyone else, `sudo` included, it answers `404`.
 - Deleting a book removes it from every collection; deleting a user removes
   their collections.
 - Limits: 500 collections per user and 10,000 books per collection.
+
+**Favorites** are a flag of each user on a book, not a collection, so they cannot be
+renamed or deleted by mistake. They are private too. To show which books of a list are
+favorites, ask `/me/favorites/ids` about the ids of that list.
 
 ### Reading progress
 
@@ -421,6 +425,17 @@ if the book has no cover.
 
 Errors: `400` invalid input, `404` no such collection or book, `409` name taken,
 `422` a limit is reached.
+
+### Favorites
+
+| Method | Path                           | Auth | Response                                    |
+|--------|--------------------------------|------|---------------------------------------------|
+| PUT    | `/library/books/{id}/favorite` | 🔑   | `204`, also if it already was one           |
+| DELETE | `/library/books/{id}/favorite` | 🔑   | `204`, also if it was not                   |
+| GET    | `/me/favorites`                | 🔑   | `200 {items, total}` of book summaries, newest first (`?limit=50&offset=0`) |
+| GET    | `/me/favorites/ids`            | 🔑   | `200 {book_ids}`, those of `?book_id=1&book_id=2` (at most 200) that are favorites |
+
+Errors: `400` invalid id or too many of them, `404` no such book.
 
 ### Reading progress
 

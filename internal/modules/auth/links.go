@@ -62,6 +62,7 @@ var linkRoutes = map[string]bool{
 	"GET /library/books/{id}": true,
 	"GET /collections/{id}":   true,
 	"GET /me/reading":         true,
+	"GET /me/favorites":       true,
 }
 
 // RequireLibrary is RequireAuth for reads that show books: on linkRoutes, it also

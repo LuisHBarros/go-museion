@@ -15,7 +15,7 @@ import (
 // reorderChunk is how many books one UPDATE of SetOrder moves.
 const reorderChunk = 500
 
-// Repository reads and writes collections. Every query on a collection also asks
+// Repository reads and writes collections and favorites. Every query on a collection also asks
 // for its owner, so the collection of another user is simply not found. The methods
 // on the books of a collection take its id alone, except BookIDs: call Owned first, in
 // the same transaction, or SQLite can give the id to the collection of another user in
@@ -231,21 +231,26 @@ func (r *Repository) BookIDs(ctx context.Context, userID, id int64, limit, offse
 	const q = `SELECT book_id FROM collection_books
 		WHERE collection_id = (SELECT id FROM collections WHERE id = ? AND user_id = ?)
 		ORDER BY position, added_at, book_id LIMIT ? OFFSET ?`
-	rows, err := r.db.QueryContext(ctx, r.d.Rebind(q), id, userID, limit, offset)
+	return r.ids(ctx, "list collection books", q, id, userID, limit, offset)
+}
+
+// ids returns the ids that the query q selects. op says what for, in the errors.
+func (r *Repository) ids(ctx context.Context, op, q string, args ...any) ([]int64, error) {
+	rows, err := r.db.QueryContext(ctx, r.d.Rebind(q), args...) //nolint:gocritic // ruleguard: the callers pass constants and placeholders.
 	if err != nil {
-		return nil, fmt.Errorf("list collection books: %w", err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
-		var bookID int64
-		if err := rows.Scan(&bookID); err != nil {
-			return nil, fmt.Errorf("list collection books: %w", err)
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		ids = append(ids, bookID)
+		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list collection books: %w", err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	return ids, nil
 }
