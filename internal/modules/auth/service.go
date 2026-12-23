@@ -260,6 +260,11 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return nil
 }
 
+// LogoutEverywhere ends every session of the user.
+func (s *Service) LogoutEverywhere(ctx context.Context, userID int64) error {
+	return NewRepository(s.conn, s.dialect).DeleteUserSessions(ctx, userID)
+}
+
 // Authenticate resolves a raw session token to its user. It returns
 // ErrSessionNotFound when the token is unknown or expired, or its user is disabled;
 // an expired session is deleted on the way out. Expiry is checked here, in Go, rather than in SQL,

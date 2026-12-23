@@ -124,7 +124,8 @@ migration folder; `cmd/migrate` picks the one that matches the driver.
 Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 
 - **Session cleanup** — deletes expired sessions every 30 minutes.
-- **Session cleanup** also forgets failed logins older than the lockout window.
+- **Session cleanup** also forgets failed logins older than the lockout window, and
+  deletes the entries of the audit log older than 180 days.
 - **Folder scan** — checks every minute and scans `LIBRARY_PATHS` once the scan
   interval has passed since the last scan (off when `0`). The interval comes from
   the [server options](#server-options), so a change applies within a minute.
@@ -159,13 +160,17 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   `open`.
 - Login spends the same hashing work on unknown usernames, so they can't be
   discovered by timing.
-- Changing the password ends every other session of the user.
+- Changing the password ends every other session of the user. `DELETE /auth/sessions`
+  ends all of them, this one included. Links already signed to books still work until
+  they expire, at most an hour later.
 - Roles: `user` and `sudo`. The first registered user is `sudo` (guarded by a
   serializable transaction, so two concurrent first registrations can't both
   win).
 - `sudo` manages the accounts under [`/admin/users`](#user-management): adds
   people while registration is closed, changes roles, resets passwords, and
-  disables or deletes users. These actions are logged, without passwords.
+  disables or deletes users. Each action goes to the server log and to the **audit
+  log**, `GET /admin/audit`, without passwords. The audit log keeps the names of who did
+  it and to whom, also after they are deleted, and forgets an action after 180 days.
 - **There is always at least one active sudo.** There can be several, but
   demoting, disabling or deleting the last one answers `409`. No sudo can disable
   or delete their own account.
@@ -307,6 +312,7 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 | POST   | `/auth/register` | 🌐   | `{username, email, password}`; the first account also `setup_token` | `201` user |
 | POST   | `/auth/login`    | 🌐   | `{username, password}`                  | `200 {token, expires_at}`       |
 | POST   | `/auth/logout`   | 🔑\* | —                                       | `204`                           |
+| DELETE | `/auth/sessions` | 🔑   | —                                       | `204`; logs the user out everywhere, here too |
 | GET    | `/auth/me`       | 🔑   | —                                       | `200` user                      |
 | POST   | `/auth/password` | 🔑   | `{current_password, new_password}`      | `204`                           |
 
@@ -324,9 +330,15 @@ A user is `{id, username, email, role, created_at}`.
 | PUT    | `/admin/users/{id}/disabled` | 🛡️   | `{disabled}`                        | `200` user; disabling ends their sessions |
 | POST   | `/admin/users/{id}/password` | 🛡️   | `{password}`                        | `204`; ends their sessions |
 | DELETE | `/admin/users/{id}`          | 🛡️   | —                                   | `204`                |
+| GET    | `/admin/audit`               | 🛡️   | —                                   | `200 {items, total}`, newest first (`?limit=50&offset=0`) |
 
 Here a user is `{id, username, email, role, created_at, last_login_at, disabled}`,
 and `role` is `user` or `sudo`.
+
+An audit entry is `{id, created_at, actor_id, actor_name, action, target_id,
+target_name, detail, client_ip}`. `action` is `create_user`, `set_role`,
+`disable_user`, `enable_user`, `reset_password` or `delete_user`; `detail` is the role
+for the first two, and empty for the others.
 
 Errors: `400` invalid input, `404` no such user, `409` username or email taken, the
 last active sudo, or your own account.

@@ -36,15 +36,18 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 //	POST /auth/login     {username, password}        -> 200 {token, expires_at};
 //	                     429 with Retry-After during a lockout
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
+//	DELETE /auth/sessions  Authorization: Bearer <token> -> 204; ends every session of
+//	                     the user, this one included
 //	GET  /auth/me        Authorization: Bearer <token> -> 200 user
 //
-// and those for sudo under /admin/users, which adminRoutes lists.
+// and those for sudo under /admin, which adminRoutes lists.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/register", h.register)
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.Handle("GET /auth/me", h.RequireAuth(http.HandlerFunc(h.me)))
 	mux.Handle("POST /auth/password", h.RequireAuth(http.HandlerFunc(h.changePassword)))
+	mux.Handle("DELETE /auth/sessions", h.RequireAuth(http.HandlerFunc(h.logoutEverywhere)))
 	h.adminRoutes(mux)
 }
 
@@ -123,6 +126,15 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.svc.Logout(r.Context(), token); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context()) // RequireAuth already checked it
+	if err := h.svc.LogoutEverywhere(r.Context(), u.ID); err != nil {
 		h.fail(w, r, err)
 		return
 	}
