@@ -804,7 +804,7 @@ network.
 | --- | --- | --- |
 | `museion_http_requests_total` | counter | `route`, `method`, `code` |
 | `museion_http_request_duration_seconds` | histogram | `route`, `method` |
-| `museion_imports_total` | counter | `source` (`upload`, `scan`), `result` (`added`, `duplicate`, `too_large`, `unsupported`, `failed`) |
+| `museion_imports_total` | counter | `source` (`upload`, `scan`), `result` (`added`, `duplicate`, `too_large`, `unsupported`, `no_room`, `failed`) |
 | `museion_storage_errors_total` | counter | `backend`, `operation` |
 | `museion_login_failures_total` | counter | `reason` (`invalid_credentials`, `locked_out`, `error`) |
 | `museion_last_scan_timestamp_seconds` | gauge | none; absent until a scan completes |

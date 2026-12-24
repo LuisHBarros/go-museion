@@ -9,9 +9,10 @@ groups:
         annotations:
           summary: "go-museion on {{ $labels.instance }} does not answer"
 
+      # 507 is a full disk or library: the server works, but needs room.
       - alert: MuseionErrors
         expr: |
-          sum by (instance) (rate(museion_http_requests_total{code=~"5.."}[5m]))
+          sum by (instance) (rate(museion_http_requests_total{code=~"5..", code!="507"}[5m]))
             / sum by (instance) (rate(museion_http_requests_total[5m])) > 0.05
         for: 10m
         labels: {severity: warning}

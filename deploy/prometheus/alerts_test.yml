@@ -49,3 +49,24 @@ tests:
       - {eval_time: 25m, alertname: MuseionDiskAlmostFull}
       - {eval_time: 12m, alertname: MuseionStorageFailing}
       - {eval_time: 25m, alertname: MuseionStorageFailing}
+
+  - name: a full library
+    interval: 1m
+    input_series:
+      - {series: 'museion_http_requests_total{instance="a", code="200"}', values: "0+10x30"}
+      - {series: 'museion_http_requests_total{instance="a", code="507"}', values: "0+90x30"}
+    alert_rule_test:
+      - {eval_time: 25m, alertname: MuseionErrors}
+
+  - name: a full library and errors
+    interval: 1m
+    input_series:
+      - {series: 'museion_http_requests_total{instance="a", code="200"}', values: "0+50x30"}
+      - {series: 'museion_http_requests_total{instance="a", code="507"}', values: "0+40x30"}
+      - {series: 'museion_http_requests_total{instance="a", code="500"}', values: "0+10x30"}
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: MuseionErrors
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: {summary: "10% of the answers of a are errors"}

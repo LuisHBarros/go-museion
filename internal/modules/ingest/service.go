@@ -67,7 +67,7 @@ const (
 )
 
 // imported tells OnImport what happened to a file. The result is added, duplicate,
-// too_large, unsupported or failed.
+// too_large, unsupported, no_room (the disk or the library is full) or failed.
 func (s *Service) imported(source string, err error) {
 	if s.opts.OnImport == nil {
 		return
@@ -83,6 +83,8 @@ func (s *Service) imported(source string, err error) {
 		result = "too_large"
 	case errors.Is(err, ErrUnsupportedFormat):
 		result = "unsupported"
+	case noRoom(err):
+		result = "no_room"
 	}
 	s.opts.OnImport(source, result)
 }
