@@ -101,6 +101,15 @@ func (r *Repository) CountBookmarks(ctx context.Context, userID, bookID int64) (
 	return n, nil
 }
 
+// CountBookmarksForUpdate is CountBookmarks for a limit. No other request of the user can
+// count here until the transaction ends, so it must be the first statement of it.
+func (r *Repository) CountBookmarksForUpdate(ctx context.Context, userID, bookID int64) (int64, error) {
+	if err := r.d.LockRow(ctx, r.db, `SELECT id FROM users WHERE id = ?`, userID); err != nil {
+		return 0, err
+	}
+	return r.CountBookmarks(ctx, userID, bookID)
+}
+
 // ListBookmarks returns one page of the user's bookmarks in the book, in the order of
 // their places.
 func (r *Repository) ListBookmarks(ctx context.Context, userID, bookID int64, limit, offset int) ([]Bookmark, error) {

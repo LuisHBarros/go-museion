@@ -1,5 +1,5 @@
 // Package api is what other modules can use of the auth module: who is making the
-// current request, and signed links to books for them.
+// current request, signed links to books for them, and the audit log of what they change.
 package api
 
 import "context"
@@ -12,8 +12,10 @@ const (
 
 // Principal is the user a request was authenticated as.
 type Principal struct {
-	UserID int64
-	Role   string // RoleUser | RoleSudo
+	UserID   int64
+	Username string
+	Role     string // RoleUser | RoleSudo
+	ClientIP string // where the request came from
 }
 
 type ctxKey struct{}

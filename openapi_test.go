@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -24,9 +25,7 @@ type recordingMux struct {
 }
 
 func (m *recordingMux) Handle(pattern string, handler http.Handler) {
-	if pattern != webPattern { // not of the API
-		m.patterns = append(m.patterns, pattern)
-	}
+	m.patterns = append(m.patterns, pattern)
 	m.ServeMux.Handle(pattern, handler)
 }
 
@@ -103,7 +102,7 @@ func (s *testServer) serve(t *testing.T, req *http.Request) *httptest.ResponseRe
 	}
 	rec := httptest.NewRecorder()
 	s.handler.ServeHTTP(rec, req)
-	if req.Pattern == "" || req.Pattern == webPattern { // not a route of the API
+	if req.Pattern == "" { // not a route
 		return rec
 	}
 	route := operations(t)[req.Pattern]
@@ -117,7 +116,21 @@ func (s *testServer) serve(t *testing.T, req *http.Request) *httptest.ResponseRe
 	if rec.Code < 400 {
 		s.worked[req.Pattern] = true
 	}
+	checkPrivate(t, route, req, rec)
 	return rec
+}
+
+// checkPrivate wants every answer that needs a login to say so to the caches: one of them
+// could give what came with the cookie of a user to another.
+func checkPrivate(t *testing.T, route *routers.Route, req *http.Request, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	security, control := route.Operation.Security, rec.Header().Get("Cache-Control")
+	if req.Method != http.MethodGet || rec.Code >= 400 || security != nil && len(*security) == 0 {
+		return
+	}
+	if !strings.Contains(control, "private") && !strings.Contains(control, "no-store") {
+		t.Errorf("GET %s has Cache-Control %q, want private or no-store", req.URL, control)
+	}
 }
 
 func checkExchange(ctx context.Context, route *routers.Route, req *http.Request, body []byte, rec *httptest.ResponseRecorder) (errs []error) {
@@ -170,6 +183,10 @@ func TestEveryAnswerIsAsDescribed(t *testing.T) {
 	sudo := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)},
 		testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 20, 30)})}, testFile{"notes.txt", []byte("no book")}), sudo, 201, nil)
+	// So that saving the local backend without S3 changes something.
+	if _, err := s.conn.ExecContext(t.Context(), "UPDATE storage_settings SET s3_bucket = 'books' WHERE id = 1"); err != nil {
+		t.Fatal(err)
+	}
 	const password, manual = `"password":"` + testPassword + `"`, `{"title":"Manual","format":"pdf","storage_key":"manual.pdf"}`
 	for _, tt := range []struct {
 		request string
@@ -251,7 +268,9 @@ func TestEveryAnswerIsAsDescribed(t *testing.T) {
 		{"GET /settings/storage/migrate", 200},
 	} {
 		parts := append(strings.SplitN(tt.request, " ", 3), "")
-		s.do(t, jsonRequest(t, parts[0], parts[1], parts[2]), sudo, tt.want, nil)
+		req, before := jsonRequest(t, parts[0], parts[1], parts[2]), s.auditEntries(t)
+		s.do(t, req, sudo, tt.want, nil)
+		s.checkAudited(t, req, tt.want, s.auditEntries(t)-before)
 	}
 	s.stop() // finishes the covers
 	s.do(t, jsonRequest(t, "GET", "/library/books/1/cover", ""), sudo, 200, nil)
@@ -266,6 +285,30 @@ func TestEveryAnswerIsAsDescribed(t *testing.T) {
 		if !s.worked[pattern] && pattern != "DELETE /settings/storage/migrate" {
 			t.Errorf("%s was not tried: add it to this test", pattern)
 		}
+	}
+}
+
+func (s *testServer) auditEntries(t *testing.T) (n int) {
+	t.Helper()
+	if err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM audit_log").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// checkAudited wants one more entry in the audit log for each change that only sudo can
+// make. The exceptions are all under /library: catalog edits, uploads and scans happen all
+// the time and would bury the rest.
+func (s *testServer) checkAudited(t *testing.T, req *http.Request, status, added int) {
+	t.Helper()
+	refusal := operations(t)[req.Pattern].Operation.Responses.Status(http.StatusForbidden)
+	want := 0
+	if req.Method != http.MethodGet && status < 400 && refusal != nil && path.Base(refusal.Ref) == "Forbidden" &&
+		!strings.HasPrefix(req.URL.Path, "/library/") {
+		want = 1
+	}
+	if added != want {
+		t.Errorf("%s added %d entries to the audit log, want %d", req.Pattern, added, want)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -272,6 +273,43 @@ func TestLimits(t *testing.T) {
 	a.exec(t, `INSERT INTO collection_books SELECT 1, id, id, '2026-01-01' FROM books WHERE id <= ?`, maxBooks)
 	a.do(t, alice, "PUT /collections/1/books/"+strconv.Itoa(maxBooks+1), 422)
 	a.do(t, alice, "PUT /collections/1/books/1", 204) // already there
+}
+
+// Requests at the same time do not all see the last free place. It can only fail on
+// Postgres and MySQL: on SQLite, transactions never overlap.
+func TestLimitRaces(t *testing.T) {
+	a := newTestAPI(t)
+	a.insert(t, `INSERT INTO collections (user_id, name, name_key, description, created_at, updated_at) VALUES `,
+		`(1, '%[1]d', '%[1]d', '', '2026-01-01', '2026-01-01')`, 1, maxCollections-1)
+	const requests = 30 // MySQL takes 151 connections, and other packages are tested meanwhile
+	a.addBooks(t, maxBooks+requests)
+	a.exec(t, `INSERT INTO collection_books SELECT 1, id, id, '2026-01-01' FROM books WHERE id < ?`, maxBooks)
+
+	for _, tt := range []struct {
+		name, table string
+		limit       int
+		request     func(i int) error
+	}{
+		{"collections", "collections", maxCollections, func(i int) error {
+			_, err := a.svc.Create(t.Context(), alice, fmt.Sprint("new ", i), "")
+			return err
+		}},
+		{"books of a collection", "collection_books", maxBooks, func(i int) error {
+			return a.svc.AddBook(t.Context(), alice, 1, int64(maxBooks+i))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dbtest.Race(t, a.conn, requests, func(i int) {
+				if err := tt.request(i); err != nil && !errors.Is(err, ErrTooManyCollections) && !errors.Is(err, ErrTooManyBooks) {
+					t.Error(err)
+				}
+			})
+			var n int
+			if err := a.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+tt.table).Scan(&n); err != nil || n != tt.limit {
+				t.Errorf("%d rows, %v; want %d", n, err, tt.limit)
+			}
+		})
+	}
 }
 
 func TestListContains(t *testing.T) {

@@ -46,6 +46,24 @@ func WithTransaction(ctx context.Context, conn *sql.DB, opts *sql.TxOptions, fn 
 	return tx.Commit()
 }
 
+// LockRow makes every other transaction that locks the same row wait until tx ends. q
+// selects that row, by its key and with ? placeholders. No such row is not an error, and
+// locks nothing. On SQLite there is nothing to do: its transactions never overlap.
+//
+// Call it before anything else in the transaction. MySQL reads everything as it was at the
+// first plain SELECT, so after one, it would not see what the others changed meanwhile.
+func (d Dialect) LockRow(ctx context.Context, tx Querier, q string, args ...any) error {
+	if d == SQLite {
+		return nil
+	}
+	var column any
+	err := d.QueryRow(ctx, tx, q+" FOR UPDATE", args...).Scan(&column)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lock row: %w", err)
+	}
+	return nil
+}
+
 // IsSerializationFailure reports whether err means the database aborted a
 // transaction to keep it serializable, so running it again may succeed:
 // Postgres serialization_failure or deadlock_detected, MySQL deadlock.

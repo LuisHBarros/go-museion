@@ -4,7 +4,7 @@ MIN_FUNC_COVERAGE := 50 # percent of each function, like Qodana's GoCoverageInsp
 DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/go.mod
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules deadcode vuln tidy-check test cover-check loadtest migrate-up migrate-down
+.PHONY: help start build lint lint-modules lint-readme deadcode vuln tidy-check test cover-check loadtest migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -15,7 +15,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code, govulncheck and golangci-lint, like CI
+lint: lint-modules lint-readme deadcode vuln ## gofmt, go vet, module boundaries, README tree, dead code, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -23,6 +23,9 @@ lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code,
 
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
+
+lint-readme: ## Fail if the project tree in the README does not match the packages
+	@./scripts/check-readme.sh
 
 deadcode: ## Fail if a function is used by neither the commands nor the tests
 	@out=$$(go run $(DEADCODE) -test ./...) || exit 1; \

@@ -87,7 +87,6 @@ func (h *Handler) RequireLibrary(next http.Handler) http.Handler {
 			}
 			return fmt.Sprintf("/library/books/%d/%s?uid=%d&exp=%d&sig=%s", id, path, user.ID, exp, signature(key, user.ID, id, bookUID, kind, exp))
 		})
-		w.Header().Set("Cache-Control", "private, no-store")
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}))
 }

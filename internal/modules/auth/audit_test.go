@@ -32,7 +32,10 @@ func TestAuditLog(t *testing.T) {
 	}{
 		{`POST /admin/users {"username":"carol","email":"carol@example.com","password":"` + newPassword + `","role":"user"}`, 201},
 		{`PUT /admin/users/3/role {"role":"sudo"}`, 200},
+		{`PUT /admin/users/3/role {"role":"sudo"}`, 200}, // changes nothing, so no entry
 		{`PUT /admin/users/3/disabled {"disabled":true}`, 200},
+		{`PUT /admin/users/3/disabled {"disabled":true}`, 200},
+		{`PUT /admin/users/3/disabled {"disabled":false}`, 200},
 		{`PUT /admin/users/3/disabled {"disabled":false}`, 200},
 		{`POST /admin/users/3/password {"password":"` + newPassword + `"}`, 204},
 		{"DELETE /admin/users/3", 204},
@@ -50,7 +53,7 @@ func TestAuditLog(t *testing.T) {
 	got := ""
 	for _, e := range list.Items {
 		got += e.Action + ":" + e.Detail + " "
-		if e.ActorID != 1 || e.ActorName != "root" || e.TargetID != 3 || e.TargetName != "carol" ||
+		if e.ActorID != 1 || e.ActorName != "root" || e.TargetID == nil || *e.TargetID != 3 || e.TargetName != "carol" ||
 			e.ClientIP != testIP || time.Since(e.CreatedAt) > time.Minute {
 			t.Errorf("entry = %+v", e)
 		}
@@ -69,7 +72,7 @@ func TestAuditLog(t *testing.T) {
 
 func TestPurgeAudit(t *testing.T) {
 	a := newAdminTest(t)
-	a.do(t, a.root, `PUT /admin/users/2/role {"role":"user"}`, 200)
+	a.do(t, a.root, `PUT /admin/users/2/role {"role":"sudo"}`, 200)
 	for days, name := range map[int]string{179: "recent", 181: "old", 400: "older"} {
 		_, err := a.svc.dialect.Exec(t.Context(), a.svc.conn, `INSERT INTO audit_log
 			(created_at, actor_id, actor_name, action, target_id, target_name, detail, client_ip) VALUES (?, 1, ?, 'x', 2, 'y', '', '')`,

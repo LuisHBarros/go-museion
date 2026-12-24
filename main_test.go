@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"go-museion/internal/platform/config"
@@ -54,12 +55,19 @@ func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
 // newTestServerOn is newTestServer on a migrated database.
 func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *testServer {
 	t.Helper()
+	return newTestServerWith(t, options, fstest.MapFS{}, libraryPaths...)
+}
+
+// newTestServerWith is newTestServerOn with the web app in dist. The others have none,
+// whatever is in web/dist.
+func newTestServerWith(t *testing.T, options db.Options, dist fs.FS, libraryPaths ...string) *testServer {
+	t.Helper()
 	dir := t.TempDir()
 	conn, dialect := dbtest.Connect(t, options)
 	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
 	routes := &recordingMux{ServeMux: http.NewServeMux()}
-	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, slog.New(slog.DiscardHandler))
+	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, dist, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

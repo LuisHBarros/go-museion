@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"net/http"
@@ -35,9 +36,6 @@ import (
 // coverWorkers is how many covers are made at once. Decoding a large image takes
 // a lot of memory, so it is 1 by default and at most 2.
 const coverWorkers = 1
-
-// webPattern is for what no route of the API takes: the pages and files of the web app.
-const webPattern = "GET /"
 
 func main() {
 	if err := run(); err != nil {
@@ -77,7 +75,11 @@ func run() error {
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	handler, runJobs, err := newApp(ctx, http.NewServeMux(), cfg, conn, dialect, logger)
+	dist, err := web.Dist()
+	if err != nil {
+		return fmt.Errorf("could not read the web app: %w", err)
+	}
+	handler, runJobs, err := newApp(ctx, http.NewServeMux(), cfg, conn, dialect, dist, logger)
 	if err != nil {
 		return err
 	}
@@ -132,13 +134,14 @@ type routerHandler interface {
 	http.Handler
 }
 
-// newApp builds the modules, registers their routes on mux and returns the handler of
-// the whole API. When ctx is cancelled, scans stop and no new ones start.
+// newApp builds the modules, registers their routes and those of the web app in dist on
+// mux, and returns the handler of all. When ctx is cancelled, scans stop and no new ones
+// start.
 //
 // runJobs runs the background jobs until its own context is cancelled. It then
 // finishes the covers of the books already added, so cancel it after the server has
 // shut down. It must be called only once.
-func newApp(ctx context.Context, mux routerHandler, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
+func newApp(ctx context.Context, mux routerHandler, cfg config.Config, conn *sql.DB, dialect db.Dialect, dist fs.FS, logger *slog.Logger) (handler http.Handler, runJobs func(context.Context), err error) {
 	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
@@ -206,12 +209,8 @@ func newApp(ctx context.Context, mux routerHandler, cfg config.Config, conn *sql
 	readingService := reading.NewService(conn, dialect, libraryService)
 	reading.NewHandler(readingService, logger).Routes(mux, authHandler.RequireLibrary)
 
-	app, err := web.Handler()
-	if err != nil {
+	if err := web.Routes(mux, dist); err != nil {
 		return nil, nil, fmt.Errorf("could not read the web app: %w", err)
-	}
-	if app != nil {
-		mux.Handle(webPattern, app)
 	}
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan

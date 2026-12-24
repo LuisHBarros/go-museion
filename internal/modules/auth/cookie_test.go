@@ -102,6 +102,39 @@ func TestCookieLoginNeedsTheHeader(t *testing.T) {
 	}
 }
 
+// A browser drops the cookie of a page on plain HTTP, unless it is from the same machine.
+func TestCookieLoginNeedsHTTPS(t *testing.T) {
+	c := newCookieTest(t)
+	for origin, want := range map[string]int{
+		"http://museion.lan":        400,
+		"http://192.168.1.20:8000":  400,
+		"http://localhost.evil.com": 400,
+		"http://localhost:8000":     200,
+		"http://127.0.0.1:8000":     200,
+		"http://[::1]:8000":         200,
+		"https://books.example.com": 200,
+		"":                          200, // not a browser
+	} {
+		for _, cookie := range []bool{true, false} {
+			body := cookieLogin
+			if !cookie { // the token is in the answer, so any origin will do
+				body, want = strings.Replace(body, `"cookie":true`, `"cookie":false`, 1), 200
+			}
+			req := httptest.NewRequestWithContext(t.Context(), "POST", "/auth/login", strings.NewReader(body))
+			req.Header.Set(clientHeader, "web")
+			req.Header.Set("Origin", origin)
+			rec := httptest.NewRecorder()
+			c.mux.ServeHTTP(rec, req)
+			if rec.Code != want || (rec.Header().Get("Set-Cookie") != "") != (cookie && want == 200) {
+				t.Errorf("login from %q, cookie %v = %d %s %v, want %d", origin, cookie, rec.Code, rec.Body, rec.Header(), want)
+			}
+			if want == 400 && !strings.Contains(rec.Body.String(), "HTTPS") {
+				t.Errorf("error = %s", rec.Body)
+			}
+		}
+	}
+}
+
 // Clients with a bearer token do not need the header, whatever cookie comes along.
 func TestBearerTokenGoesBeforeTheCookie(t *testing.T) {
 	c := newCookieTest(t)
@@ -110,13 +143,15 @@ func TestBearerTokenGoesBeforeTheCookie(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Token == "" || rec.Header().Get("Set-Cookie") != "" {
 		t.Fatalf("login = %s, %v, %v", rec.Body, rec.Header(), err)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), "POST", "/auth/logout", nil)
-	req.Header.Set("Authorization", "Bearer "+got.Token)
-	req.AddCookie(c.cookie)
-	rec = httptest.NewRecorder()
-	c.mux.ServeHTTP(rec, req)
-	if rec.Code != 204 {
-		t.Errorf("logout = %d %s", rec.Code, rec.Body)
+	for _, request := range [][2]string{{"POST", "/auth/logout"}, {"GET", "/auth/me"}} {
+		req := httptest.NewRequestWithContext(t.Context(), request[0], request[1], nil)
+		req.Header.Set("Authorization", "Bearer "+got.Token)
+		req.AddCookie(c.cookie)
+		rec = httptest.NewRecorder()
+		c.mux.ServeHTTP(rec, req)
+		if want := map[string]int{"POST": 204, "GET": 401}[request[0]]; rec.Code != want || rec.Header().Get("Set-Cookie") != "" {
+			t.Errorf("%s = %d %s %v, want %d and the cookie left alone", request[1], rec.Code, rec.Body, rec.Header(), want)
+		}
 	}
 	c.check(t, "GET", "/auth/me", "", "", 200) // the session of the cookie
 }

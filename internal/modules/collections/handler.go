@@ -220,12 +220,16 @@ func (h *Handler) reorder(w http.ResponseWriter, r *http.Request, userID int64) 
 		return
 	}
 	var req struct {
-		BookIDs []int64 `json:"book_ids"`
+		BookIDs *[]int64 `json:"book_ids"` // a pointer, so that {} is not the order of no books
 	}
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	h.done(w, r, h.svc.Reorder(r.Context(), userID, id, req.BookIDs))
+	if req.BookIDs == nil {
+		httpjson.Error(w, http.StatusBadRequest, "book_ids is required")
+		return
+	}
+	h.done(w, r, h.svc.Reorder(r.Context(), userID, id, *req.BookIDs))
 }
 
 // done answers 204, or the error if there is one.

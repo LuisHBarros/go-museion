@@ -30,7 +30,7 @@ func newTestAPI(t *testing.T) *testAPI {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(withSudo(r.Context())))
 		})
 	}
 	NewHandler(e.svc, discard).Routes(mux, requireSudo)

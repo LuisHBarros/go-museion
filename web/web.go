@@ -14,6 +14,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"go-museion/internal/platform/router"
 )
 
 //go:embed all:dist
@@ -33,64 +35,73 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 	"worker-src 'self'; frame-src 'self' blob:; manifest-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'"
 
 type file struct {
+	name string
 	body []byte
 	etag string
 }
 
-type handler map[string]file
+// Dist returns the files of the embedded app. There are none if it was not built.
+func Dist() (fs.FS, error) { return fs.Sub(embedded, "dist") }
 
-// Handler returns the handler of the embedded app, or nil if it was not built.
-func Handler() (http.Handler, error) {
-	dist, err := fs.Sub(embedded, "dist")
+// Routes registers the app in dist on mux, or nothing if it was not built:
+//
+//	GET /{$}, GET /app/  -> index.html; the app draws its own pages, all under /app/
+//	GET /<file>          -> each file of dist, such as /assets/main-1a2b.js
+//
+// There is no route for everything else, which would answer in place of the 404 and the
+// 405 of the API. A file with the path of a route of the API is a panic at startup.
+func Routes(mux router.Router, dist fs.FS) error {
+	files, err := readFiles(dist)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return newHandler(dist)
+	for _, f := range files {
+		mux.Handle("GET /"+f.name, f)
+		if f.name == index {
+			mux.Handle("GET /{$}", f)
+			mux.Handle("GET /app/", f)
+		}
+	}
+	return nil
 }
 
-func newHandler(dist fs.FS) (http.Handler, error) {
+// readFiles returns the files of dist, without the hidden ones and those in hidden
+// folders, or none if there is no index.html.
+func readFiles(dist fs.FS) ([]file, error) {
 	if _, err := fs.Stat(dist, index); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	h := handler{}
+	var files []file
 	err := fs.WalkDir(dist, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), ".") {
+		switch {
+		case err != nil:
 			return err
+		case name != "." && strings.HasPrefix(d.Name(), "."):
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		case d.IsDir():
+			return nil
 		}
 		body, err := fs.ReadFile(dist, name)
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(body)
-		h[name] = file{body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`}
+		files = append(files, file{name: name, body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`})
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return h, nil
+	return files, err
 }
 
-// ServeHTTP answers with the file of the path. The app draws its own pages, so any other
-// path gets index.html, except under assets: a page of an older version asks there for
-// files that are gone, and HTML in their place would only confuse it.
-func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-	f, ok := h[name]
-	if !ok {
-		if strings.HasPrefix(name, assets) {
-			http.NotFound(w, r)
-			return
-		}
-		name = index
-		f = h[index]
-	}
+func (f file) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Cache-Control", "no-cache")
-	if strings.HasPrefix(name, assets) {
+	if strings.HasPrefix(f.name, assets) {
 		header.Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
-	header.Set("Content-Type", contentType(name))
+	header.Set("Content-Type", contentType(f.name))
 	header.Set("Content-Security-Policy", contentSecurityPolicy)
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Referrer-Policy", "no-referrer")

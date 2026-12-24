@@ -133,7 +133,7 @@ func (m *moveTest) run(prefix string, hook func()) settings.MoveStatus {
 	m.t.Helper()
 	m.hookTarget.prefix, m.hookTarget.hook = prefix, hook
 	mover := settings.NewMover(m.registry, m.lib, slog.New(slog.DiscardHandler))
-	if _, err := mover.Start(m.t.Context(), m.to); err != nil {
+	if _, err := mover.Start(m.t.Context(), m.to, func() error { return nil }); err != nil {
 		m.t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); mover.Running(); time.Sleep(time.Millisecond) {

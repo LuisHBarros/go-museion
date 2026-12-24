@@ -49,7 +49,7 @@ migrations/<dialect>/       SQL for sqlite, postgres and mysql
 internal/
   modules/
     auth/                   users, roles, sessions, auth middleware
-      api/                  what other modules may use of auth (the current user)
+      api/                  what other modules may use of auth (the current user, the audit log)
     library/                catalog: authors, genres, publishers, series, books
       api/                  what other modules may use of library (Catalog and Books interfaces)
     ingest/                 turns files into books: upload, folder scan, covers
@@ -57,15 +57,20 @@ internal/
     collections/            personal, ordered lists of books, and favorites
     reading/                where each user is in each book, and their bookmarks
     settings/               sudo settings: storage backend, moving files between backends
+      api/                  what other modules may use of settings (the server options in effect)
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
     db/                     connection, dialects, transactions, error mapping
     storage/                file storage: local disk and S3, behind a Storage interface
+    comic/                  the pages of CBZ and CBR files
     httpjson/               JSON request decoding and responses
+    router/                 what the modules need of a router to register their routes
     cors/                   CORS middleware
     slug/                   slugs for names and titles
+web/                        serves the web app, embedded from web/dist
 lint/rules.go               go-ruleguard rules used by golangci-lint
 scripts/check-modules.sh    enforces module boundaries
+scripts/check-readme.sh     checks this tree against the packages
 ```
 
 ### Module boundaries
@@ -91,6 +96,7 @@ flowchart LR
     settings -->|library/api.Catalog| library
     collections -->|library/api.Books| library
     collections -->|auth/api| auth
+    settings -->|auth/api| auth
     reading -->|library/api.Books| library
     reading -->|auth/api| auth
     ingest --> storage[(platform/storage)]
@@ -100,6 +106,17 @@ flowchart LR
     collections --> db
     reading --> db
 ```
+
+### Web app
+
+The binary also serves a web app: every file in `web/dist` when it is built is embedded
+in it. The app has `/` and everything under `/app/`, which all answer `index.html`, and one
+route for each of its other files, such as `/assets/main-1a2b.js`. Any other path belongs
+to the API, so a wrong one still answers `404`, or `405` for a wrong method.
+
+The app is not in this repository yet, and the server works without it: with no
+`index.html` in `web/dist`, it has the API only. Its build will write to `web/dist`,
+which git ignores, and has to run before `make build`.
 
 ### Layers inside a module
 
@@ -150,7 +167,10 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   login. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, so scripts cannot read
   it and other sites cannot use it. Requests with it that are not a `GET` also need the
   header `X-Museion-Client`, with any value; without it they answer `403`. The login
-  itself needs it too. Browsers only keep the cookie over HTTPS or on `localhost`.
+  itself needs it too. Browsers only keep the cookie over HTTPS or on `localhost`, so a
+  login with `"cookie": true` from a page on plain HTTP answers `400`.
+- A logout ends the session of the bearer token if there is one, and then leaves the cookie
+  alone.
 - After `login_max_attempts` failed logins (default 5) within
   `login_lockout_minutes` (default 15), login answers `429` with `Retry-After`,
   even with the right password. Failures are counted per username and per
@@ -175,8 +195,10 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - `sudo` manages the accounts under [`/admin/users`](#user-management): adds
   people while registration is closed, changes roles, resets passwords, and
   disables or deletes users. Each action goes to the server log and to the **audit
-  log**, `GET /admin/audit`, without passwords. The audit log keeps the names of who did
-  it and to whom, also after they are deleted, and forgets an action after 180 days.
+  log**, `GET /admin/audit`, without passwords. The audit log also has the changes to the
+  [settings](#settings) and the moves of files, but not edits of the catalog, uploads or
+  scans, nor a request that changed nothing. It keeps the names of who did it and to whom,
+  also after they are deleted, and forgets an action after 180 days.
 - **There is always at least one active sudo.** There can be several, but
   demoting, disabling or deleting the last one answers `409`. No sudo can disable
   or delete their own account.
@@ -344,8 +366,11 @@ and `role` is `user` or `sudo`.
 
 An audit entry is `{id, created_at, actor_id, actor_name, action, target_id,
 target_name, detail, client_ip}`. `action` is `create_user`, `set_role`,
-`disable_user`, `enable_user`, `reset_password` or `delete_user`; `detail` is the role
-for the first two, and empty for the others.
+`disable_user`, `enable_user`, `reset_password`, `delete_user`, `set_server_options`,
+`set_storage`, `start_move` or `cancel_move`. `detail` is the role for the first two, the
+names of the options that changed (never their values) for `set_server_options` and
+`set_storage`, the target for `start_move`, and empty for the others. The last four have no
+target user: `target_id` is `null` and `target_name` is empty.
 
 Errors: `400` invalid input, `404` no such user, `409` username or email taken, the
 last active sudo, or your own account.
@@ -476,7 +501,7 @@ Errors: `400` invalid percent or locator, `404` no such book, `429` too many sav
 |--------|-----------------------------------------------|------|----------------------------|----------------------|
 | GET    | `/library/books/{id}/bookmarks`               | 🔑   | —                          | `200 {items, total}`, from the start of the book to its end (`?limit=100&offset=0`) |
 | POST   | `/library/books/{id}/bookmarks`               | 🔑   | `{locator, percent, note}` | `201` bookmark       |
-| PUT    | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | `{note}`                   | `200` bookmark       |
+| PUT    | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | `{note}`, required; `""` erases it | `200` bookmark |
 | DELETE | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | —                          | `204`                |
 
 A bookmark is `{id, book_id, locator, percent, note, created_at, updated_at}`.
@@ -632,7 +657,7 @@ An empty list (default) uses the connection address.
 make help          # list targets
 make test          # tests with -race, writes coverage.out
 make cover-check   # tests + minimum coverage (65% in total, 50% per function)
-make lint          # gofmt, go vet, module boundaries, dead code, govulncheck, golangci-lint
+make lint          # gofmt, go vet, module boundaries, README tree, dead code, govulncheck, golangci-lint
 make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
@@ -672,7 +697,9 @@ each database. New tests get theirs from `dbtest.Open`.
 
 [`api/openapi.yaml`](api/openapi.yaml) is written by hand, and the tests keep it true:
 they fail for a route that is not in it, or an answer with a status or a field that it
-does not describe. A new route also goes in `TestEveryAnswerIsAsDescribed`.
+does not describe. A new route also goes in `TestEveryAnswerIsAsDescribed`, and one with a
+JSON body in `TestRequiredFieldsAreRequired`. What only sudo can change has to be in the
+audit log, unless it is under `/library/`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
 every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.

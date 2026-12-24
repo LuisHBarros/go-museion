@@ -102,6 +102,9 @@ paths:
       operationId: login
       tags: [auth]
       summary: Open a session
+      description: |-
+        With `cookie: true`, a page on plain HTTP answers `400`, unless it is on `localhost`:
+        browsers keep the session cookie only over HTTPS. The header `Origin` tells.
       security: []
       requestBody:
         required: true
@@ -303,9 +306,10 @@ paths:
     get:
       operationId: listAudit
       tags: [admin]
-      summary: "What sudo did to the accounts, newest first"
+      summary: "What sudo did to the accounts and the settings, newest first"
       description: |-
-        Entries are kept for 180 days.
+        Entries are kept for 180 days. Changes to the catalog, uploads and scans are not
+        here, nor a request that changed nothing.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -1663,10 +1667,10 @@ components:
         created_at: {type: string, format: date-time}
         actor_id: {type: integer, format: int64}
         actor_name: {type: string, description: "As it was then"}
-        action: {type: string, enum: [create_user, set_role, disable_user, enable_user, reset_password, delete_user]}
-        target_id: {type: integer, format: int64}
-        target_name: {type: string}
-        detail: {type: string, description: "The role for create_user and set_role. Empty otherwise"}
+        action: {type: string, enum: [create_user, set_role, disable_user, enable_user, reset_password, delete_user, set_server_options, set_storage, start_move, cancel_move]}
+        target_id: {type: integer, format: int64, nullable: true, description: "The user. null for a change to the settings"}
+        target_name: {type: string, description: "Empty for a change to the settings"}
+        detail: {type: string, description: "The role for create_user and set_role, the names of what changed for set_server_options and set_storage, the target for start_move. Empty otherwise"}
         client_ip: {type: string}
     AuditList:
       type: object
@@ -1996,7 +2000,7 @@ components:
         login_max_attempts: {type: integer, minimum: 3, maximum: 50}
         login_lockout_minutes: {type: integer, minimum: 1, maximum: 1440}
         upload_max_mb: {type: integer, format: int64, nullable: true, description: "null for the value of the environment"}
-        scan_interval_minutes: {type: integer, format: int64, nullable: true, description: "0 for no scans. null for the value of the environment"}
+        scan_interval_minutes: {type: integer, format: int64, nullable: true, minimum: 0, maximum: 10080, description: "0 for no scans, or at least 15. null for the value of the environment"}
     ServerOptions:
       type: object
       required: [server_name, registration_mode, upload_max_mb, scan_interval_minutes, upload_max_mb_effective, upload_max_mb_ceiling, scan_interval_minutes_effective, session_ttl_hours, login_max_attempts, login_lockout_minutes, updated_at]
@@ -2004,7 +2008,7 @@ components:
         server_name: {type: string, maxLength: 60}
         registration_mode: {type: string, enum: [open, closed]}
         upload_max_mb: {type: integer, format: int64, nullable: true, description: "null for the value of the environment"}
-        scan_interval_minutes: {type: integer, format: int64, nullable: true, description: "0 for no scans. null for the value of the environment"}
+        scan_interval_minutes: {type: integer, format: int64, nullable: true, minimum: 0, maximum: 10080, description: "0 for no scans, or at least 15. null for the value of the environment"}
         upload_max_mb_effective: {type: integer, format: int64}
         upload_max_mb_ceiling: {type: integer, format: int64}
         scan_interval_minutes_effective: {type: integer, format: int64}

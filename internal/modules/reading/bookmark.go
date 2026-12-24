@@ -79,11 +79,11 @@ func (s *Service) AddBookmark(ctx context.Context, userID, bookID int64, locator
 		return nil, err
 	}
 	err = s.inTx(ctx, func(repo *Repository) error {
-		if err := repo.checkBook(ctx, bookID, bookUID); err != nil {
+		n, err := repo.CountBookmarksForUpdate(ctx, userID, bookID) // first, for its lock
+		if err != nil {
 			return err
 		}
-		n, err := repo.CountBookmarks(ctx, userID, bookID)
-		if err != nil {
+		if err := repo.checkBook(ctx, bookID, bookUID); err != nil {
 			return err
 		}
 		if n >= maxBookmarks {

@@ -121,7 +121,7 @@ func (h *Handler) moveStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) cancelMove(w http.ResponseWriter, r *http.Request) {
-	status, err := h.svc.CancelMove()
+	status, err := h.svc.CancelMove(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
 		return

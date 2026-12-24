@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"go-museion/internal/modules/auth/api"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/httpjson"
 )
@@ -13,7 +14,7 @@ import (
 // auditRetention is how long the audit log keeps an entry.
 const auditRetention = 180 * 24 * time.Hour
 
-// The actions in the audit log.
+// The actions on accounts in the audit log. Other modules have their own, see api.Audit.
 const (
 	actionCreateUser    = "create_user"
 	actionSetRole       = "set_role"
@@ -24,37 +25,28 @@ const (
 )
 
 // Actor is the sudo who asks for a change, and from where.
-type Actor struct {
-	ID       int64
-	Username string
-	ClientIP string
-}
+type Actor = api.Actor
 
-// AuditEntry is one change that sudo made to an account. The names are those at the
-// time, so the entry makes sense after the users are gone. Detail is the new value of
-// what changed, if it says more than Action. It must not hold a password or a token.
+// AuditEntry is one change that sudo made to an account or to the settings. The names are
+// those at the time, so the entry makes sense after the users are gone. A change to the
+// settings has no target. Detail says what changed, if that is more than Action: the new
+// role, or the names of the options. It must not hold a password or a token.
 type AuditEntry struct {
 	ID         int64     `json:"id"`
 	CreatedAt  time.Time `json:"created_at"`
 	ActorID    int64     `json:"actor_id"`
 	ActorName  string    `json:"actor_name"`
 	Action     string    `json:"action"`
-	TargetID   int64     `json:"target_id"`
+	TargetID   *int64    `json:"target_id"`
 	TargetName string    `json:"target_name"`
 	Detail     string    `json:"detail"`
 	ClientIP   string    `json:"client_ip"`
 }
 
-// Audit adds an entry to the audit log. Call it in the transaction of the change, so
+// Audit adds an entry about the user target to the audit log. Call it in the transaction of the change, so
 // that there is never one without the other.
 func (r *Repository) Audit(ctx context.Context, by Actor, action string, target *User, detail string) error {
-	_, err := r.d.Exec(ctx, r.db, `INSERT INTO audit_log
-		(created_at, actor_id, actor_name, action, target_id, target_name, detail, client_ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		db.Now(), by.ID, by.Username, action, target.ID, target.Username, detail, by.ClientIP)
-	if err != nil {
-		return fmt.Errorf("write audit log: %w", err)
-	}
-	return nil
+	return api.WriteAudit(ctx, r.db, r.d, by, action, api.AuditTarget{ID: target.ID, Username: target.Username}, detail)
 }
 
 // ListAudit returns one page of the audit log, the newest entry first.

@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/httpjson"
 )
 
@@ -109,13 +111,19 @@ func TestBookmarksArePrivate(t *testing.T) {
 	a.checkBookmarks(t, alice, pdf, "", "mine of 1")
 }
 
-func TestBookmarkLimit(t *testing.T) {
-	a := newTestAPI(t)
-	rows := make([]string, maxBookmarks-1)
+// fillBookmarks gives alice n bookmarks in the pdf.
+func (a *testAPI) fillBookmarks(t *testing.T, n int) {
+	t.Helper()
+	rows := make([]string, n)
 	for i := range rows {
 		rows[i] = `(1, 2, 'page:1', 0, '', '2026-01-01', '2026-01-01')`
 	}
 	a.exec(t, `INSERT INTO bookmarks (user_id, book_id, locator, percent, note, created_at, updated_at) VALUES `+strings.Join(rows, ", "))
+}
+
+func TestBookmarkLimit(t *testing.T) {
+	a := newTestAPI(t)
+	a.fillBookmarks(t, maxBookmarks-1)
 	const body = `{"locator":"page:1","percent":0}`
 	a.bookmark(t, alice, pdf, body)
 	if got := a.do(t, alice, "POST", bookmarksPath(pdf), body, 422); !strings.Contains(got, "maximum of 1000 bookmarks") {
@@ -123,6 +131,29 @@ func TestBookmarkLimit(t *testing.T) {
 	}
 	a.bookmark(t, alice, cbz, body)
 	a.bookmark(t, bob, pdf, body)
+}
+
+// Requests at the same time do not all see the last free place. It can only fail on
+// Postgres and MySQL: on SQLite, transactions never overlap.
+func TestBookmarkLimitRace(t *testing.T) {
+	a := newTestAPI(t)
+	a.fillBookmarks(t, maxBookmarks-1)
+	var added, refused atomic.Int64
+	const requests = 30 // MySQL takes 151 connections, and other packages are tested meanwhile
+	dbtest.Race(t, a.conn, requests, func(int) {
+		switch rec := a.send(t, alice, "POST", bookmarksPath(pdf), `{"locator":"page:1","percent":0}`); rec.Code {
+		case 201:
+			added.Add(1)
+		case 422:
+			refused.Add(1)
+		default:
+			t.Errorf("add = %d %s", rec.Code, rec.Body)
+		}
+	})
+	var n int
+	if err := a.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM bookmarks`).Scan(&n); err != nil || n != maxBookmarks || added.Load() != 1 {
+		t.Errorf("%d bookmarks, %d added, %d refused, %v; want %d", n, added.Load(), refused.Load(), err, maxBookmarks)
+	}
 }
 
 func TestBookmarkCascades(t *testing.T) {

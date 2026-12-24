@@ -31,7 +31,7 @@ func (s *Service) ListUsers(ctx context.Context, search string, limit, offset in
 
 // CreateUser stores a new user with this role, also while registration is closed.
 // It returns the same errors as Register, or ErrInvalidRole. Like every change below, it
-// goes to the audit log as made by the sudo by.
+// goes to the audit log as made by the sudo by, unless it changes nothing.
 func (s *Service) CreateUser(ctx context.Context, by Actor, username, email, password string, role Role) (*User, error) {
 	if !role.Valid() {
 		return nil, ErrInvalidRole // before the hashing
@@ -64,6 +64,9 @@ func (s *Service) SetRole(ctx context.Context, by Actor, id int64, role Role) (*
 		return nil, ErrInvalidRole
 	}
 	return s.changeUser(ctx, id, role != RoleSudo, func(repo *Repository, u *User) error {
+		if u.Role == role {
+			return nil
+		}
 		u.Role = role
 		if err := repo.SetRole(ctx, id, role); err != nil {
 			return err
@@ -79,15 +82,15 @@ func (s *Service) SetDisabled(ctx context.Context, by Actor, id int64, disabled 
 		return nil, ErrOwnAccount
 	}
 	return s.changeUser(ctx, id, disabled, func(repo *Repository, u *User) error {
+		if disabled == u.Disabled() {
+			return nil // keeps the time they were first disabled
+		}
 		action := actionEnableUser
 		if disabled {
 			action = actionDisableUser
 		}
 		if err := repo.Audit(ctx, by, action, u, ""); err != nil {
 			return err
-		}
-		if disabled == u.Disabled() {
-			return nil // keeps the time they were first disabled
 		}
 		u.DisabledAt = nil
 		if disabled {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
@@ -27,6 +28,16 @@ func newTestLocal(t *testing.T) *storage.Local {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// sudoContext is the context of a request by the sudo root.
+func sudoContext(t *testing.T) context.Context {
+	t.Helper()
+	return withSudo(t.Context())
+}
+
+func withSudo(ctx context.Context) context.Context {
+	return authapi.WithPrincipal(ctx, authapi.Principal{UserID: 1, Username: "root", Role: authapi.RoleSudo, ClientIP: "192.0.2.1"})
 }
 
 // fakeS3 is a local folder that stands for an S3 bucket. Check returns checkErr.
@@ -102,7 +113,7 @@ func (e *testEnv) configureS3(t *testing.T, active bool) {
 	if active {
 		in.ActiveBackend = storage.BackendS3
 	}
-	if _, err := e.svc.Update(t.Context(), in); err != nil {
+	if _, err := e.svc.Update(sudoContext(t), in); err != nil {
 		t.Fatal(err)
 	}
 }

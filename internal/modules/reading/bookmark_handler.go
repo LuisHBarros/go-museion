@@ -83,12 +83,16 @@ func (h *Handler) setNote(w http.ResponseWriter, r *http.Request, userID int64) 
 		return
 	}
 	var req struct {
-		Note string `json:"note"`
+		Note *string `json:"note"` // a pointer, so that {} does not erase the note
 	}
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	b, err := h.svc.SetNote(r.Context(), userID, bookID, id, req.Note)
+	if req.Note == nil {
+		httpjson.Error(w, http.StatusBadRequest, "note is required")
+		return
+	}
+	b, err := h.svc.SetNote(r.Context(), userID, bookID, id, *req.Note)
 	if err != nil {
 		h.fail(w, r, err)
 		return

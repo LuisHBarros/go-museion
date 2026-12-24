@@ -10,8 +10,10 @@ import (
 
 func testHandler(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := newHandler(fstest.MapFS{
+	mux := http.NewServeMux()
+	err := Routes(mux, fstest.MapFS{
 		".gitkeep":            {},
+		".vite/manifest.json": {Data: []byte("{}")},
 		"index.html":          {Data: []byte("<p>app")},
 		"sw.js":               {Data: []byte("worker")},
 		"app.webmanifest":     {Data: []byte("{}")},
@@ -21,7 +23,7 @@ func testHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return mux
 }
 
 func get(t *testing.T, h http.Handler, path, etag string) *httptest.ResponseRecorder {
@@ -43,11 +45,14 @@ func TestHandler(t *testing.T) {
 		{"/", "<p>app", "text/html; charset=utf-8", "no-cache", 200},
 		{"/index.html", "<p>app", "text/html; charset=utf-8", "no-cache", 200},
 		{"/app/books/7", "<p>app", "text/html; charset=utf-8", "no-cache", 200},
-		{"/.gitkeep", "<p>app", "text/html; charset=utf-8", "no-cache", 200},
+		{"/app/", "<p>app", "text/html; charset=utf-8", "no-cache", 200},
 		{"/sw.js", "worker", "text/javascript; charset=utf-8", "no-cache", 200},
 		{"/app.webmanifest", "{}", "application/manifest+json", "no-cache", 200},
 		{"/assets/main-1a2b.js", "code", "text/javascript; charset=utf-8", forever, 200},
 		{"/assets/x-1a2b.odd", "odd", "application/octet-stream", forever, 200},
+		{"/.gitkeep", "404 page not found\n", "text/plain; charset=utf-8", "", 404},
+		{"/.vite/manifest.json", "404 page not found\n", "text/plain; charset=utf-8", "", 404},
+		{"/books/7", "404 page not found\n", "text/plain; charset=utf-8", "", 404},
 		{"/assets/main-old.js", "404 page not found\n", "text/plain; charset=utf-8", "", 404},
 	} {
 		rec := get(t, h, tt.path, "")
@@ -78,10 +83,16 @@ func TestContentSecurityPolicy(t *testing.T) {
 }
 
 func TestWithoutTheApp(t *testing.T) {
-	if h, err := newHandler(fstest.MapFS{".gitkeep": {}}); h != nil || err != nil {
-		t.Errorf("handler = %v, %v; want none", h, err)
+	mux := http.NewServeMux()
+	if err := Routes(mux, fstest.MapFS{".gitkeep": {}, "sw.js": {}}); err != nil {
+		t.Error(err)
 	}
-	if _, err := Handler(); err != nil {
+	for _, path := range []string{"/", "/app/", "/sw.js"} {
+		if rec := get(t, mux, path, ""); rec.Code != 404 {
+			t.Errorf("%s = %d, want 404", path, rec.Code)
+		}
+	}
+	if _, err := Dist(); err != nil {
 		t.Error(err)
 	}
 }

@@ -36,7 +36,8 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 //	                     a user exists, unless registration is open
 //	POST /auth/login     {username, password, cookie} -> 200 {token, expires_at};
 //	                     429 with Retry-After during a lockout. With cookie, the token
-//	                     is in a cookie instead
+//	                     is in a cookie instead; 400 if the browser would drop it,
+//	                     because the page is not on HTTPS
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
 //	DELETE /auth/sessions  Authorization: Bearer <token> -> 204; ends every session of
 //	                     the user, this one included
@@ -117,6 +118,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Cookie && r.Header.Get(clientHeader) == "" { // or a site could log its visitors in as someone else
 		missingClientHeader(w)
+		return
+	}
+	if req.Cookie && dropsSecureCookies(r) { // or the login works and the next request does not
+		httpjson.Error(w, http.StatusBadRequest, "logging in from a browser needs HTTPS: over plain HTTP it does not keep the session cookie")
 		return
 	}
 	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password, h.clientIP(r))
@@ -201,7 +206,7 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	token, _ := sessionToken(r) // RequireAuth already checked it
+	token, _, _ := sessionToken(r) // RequireAuth already checked it
 	if err := h.svc.ChangePassword(r.Context(), token, req.CurrentPassword, req.NewPassword); err != nil {
 		h.fail(w, r, err)
 		return

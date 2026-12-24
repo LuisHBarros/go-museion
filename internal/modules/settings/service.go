@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
+	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
@@ -32,6 +34,8 @@ type s3Storage interface {
 // step with them and moves files between the backends. It is safe for concurrent
 // use.
 type Service struct {
+	conn     *sql.DB
+	dialect  db.Dialect
 	repo     *Repository
 	registry *storage.Registry
 	catalog  api.Catalog
@@ -55,6 +59,8 @@ type Service struct {
 // the database behind conn; db.Open returns the two together.
 func NewService(conn *sql.DB, dialect db.Dialect, registry *storage.Registry, catalog api.Catalog, log *slog.Logger) *Service {
 	return &Service{
+		conn:                 conn,
+		dialect:              dialect,
 		repo:                 NewRepository(conn, dialect),
 		registry:             registry,
 		catalog:              catalog,
@@ -156,7 +162,8 @@ func (s *Service) View(ctx context.Context) (StorageView, error) {
 //     written (*CheckError).
 //
 // The region and path style can change while files are on S3: they reach the
-// same objects. Nothing changes if an error is returned.
+// same objects. Nothing changes if an error is returned. A change goes to the audit log,
+// so ctx must be that of a request.
 func (s *Service) Update(ctx context.Context, in StorageSettings) (StorageSettings, error) {
 	in.normalize()
 	if err := in.validate(); err != nil {
@@ -181,7 +188,8 @@ func (s *Service) Update(ctx context.Context, in StorageSettings) (StorageSettin
 		}
 	}
 	in.UpdatedAt = db.Now()
-	if err := s.repo.Save(ctx, in); err != nil {
+	inUse, _ := s.registry.Active()
+	if err := s.save(ctx, in, changedStorage(old, in, inUse)); err != nil {
 		return StorageSettings{}, err
 	}
 	if err := s.applyRegistry(in, client); err != nil {
@@ -192,6 +200,19 @@ func (s *Service) Update(ctx context.Context, in StorageSettings) (StorageSettin
 	s.problemMu.Unlock()
 	s.log.InfoContext(ctx, "storage settings changed", "active_backend", in.ActiveBackend, "s3_bucket", in.S3.Bucket)
 	return in, nil
+}
+
+// save stores in and, if changed names any settings, records them in the audit log.
+func (s *Service) save(ctx context.Context, in StorageSettings, changed []string) error {
+	return db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
+		if err := NewRepository(tx, s.dialect).Save(ctx, in); err != nil {
+			return err
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		return authapi.Audit(ctx, tx, s.dialect, actionSetStorage, strings.Join(changed, ", "))
+	})
 }
 
 // checkLocation refuses to remove the S3 settings while S3 is active, and to
@@ -278,7 +299,8 @@ func (s *Service) applyRegistry(settings StorageSettings, client s3Storage) erro
 // StartMove starts moving every book's file and covers to target, which must be
 // the active backend so that new files do not land on the one being emptied. It
 // returns an *InputError for an unknown backend, ErrTargetNotActive,
-// ErrMoveRunning or ErrMoverStopped.
+// ErrMoveRunning or ErrMoverStopped. A move that starts goes to the audit log, so ctx must
+// be that of a request.
 func (s *Service) StartMove(ctx context.Context, target string) (MoveStatus, error) {
 	if !api.ValidBackend(target) {
 		return MoveStatus{}, &InputError{Field: "target", Reason: "must be local or s3"}
@@ -288,15 +310,21 @@ func (s *Service) StartMove(ctx context.Context, target string) (MoveStatus, err
 	if active, _ := s.registry.Active(); active != target {
 		return MoveStatus{}, ErrTargetNotActive
 	}
-	return s.mover.Start(ctx, target)
+	return s.mover.Start(ctx, target, func() error {
+		return authapi.Audit(ctx, s.conn, s.dialect, actionStartMove, target)
+	})
 }
 
 // MoveStatus returns the progress of the running move, or of the last one.
 func (s *Service) MoveStatus() MoveStatus { return s.mover.Status() }
 
 // CancelMove stops the running move and returns its status once it has stopped,
-// or ErrNoMove.
-func (s *Service) CancelMove() (MoveStatus, error) { return s.mover.Cancel() }
+// or ErrNoMove. It goes to the audit log, like StartMove.
+func (s *Service) CancelMove(ctx context.Context) (MoveStatus, error) {
+	return s.mover.Cancel(func() error {
+		return authapi.Audit(ctx, s.conn, s.dialect, actionCancelMove, "")
+	})
+}
 
 // Run waits for ctx to be cancelled, then stops the running move, waits for it to
 // stop and refuses new ones. Run it in its own goroutine with the other jobs.

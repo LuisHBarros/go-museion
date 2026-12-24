@@ -17,7 +17,7 @@ const reorderChunk = 500
 
 // Repository reads and writes collections and favorites. Every query on a collection also asks
 // for its owner, so the collection of another user is simply not found. The methods
-// on the books of a collection take its id alone, except BookIDs: call Owned first, in
+// on the books of a collection take its id alone, except BookIDs: also call Owned, in
 // the same transaction, or SQLite can give the id to the collection of another user in
 // between.
 type Repository struct {
@@ -127,6 +127,21 @@ func (r *Repository) Count(ctx context.Context, userID int64) (int64, error) {
 	return n, nil
 }
 
+// lockUser makes the other requests of the user that call it wait until the transaction
+// ends. It must be the first statement of it.
+func (r *Repository) lockUser(ctx context.Context, userID int64) error {
+	return r.d.LockRow(ctx, r.db, `SELECT id FROM users WHERE id = ?`, userID)
+}
+
+// CountForUpdate is Count for a limit. No other request of the user can count here until
+// the transaction ends, so it must be the first statement of it.
+func (r *Repository) CountForUpdate(ctx context.Context, userID int64) (int64, error) {
+	if err := r.lockUser(ctx, userID); err != nil {
+		return 0, err
+	}
+	return r.Count(ctx, userID)
+}
+
 // Listed is a collection in a list. Contains says whether it holds the book the
 // list was asked about.
 type Listed struct {
@@ -181,9 +196,13 @@ func (r *Repository) HasBook(ctx context.Context, id, bookID int64) (bool, error
 	return has, nil
 }
 
-// CountBooks returns how many books the collection has and its highest position,
-// or 0.
-func (r *Repository) CountBooks(ctx context.Context, id int64) (n, last int64, err error) {
+// CountBooksForUpdate returns how many books the collection has and its highest position,
+// or 0. No other request of the user, who must be its owner, can count here until the
+// transaction ends, so it must be the first statement of it.
+func (r *Repository) CountBooksForUpdate(ctx context.Context, userID, id int64) (n, last int64, err error) {
+	if err := r.lockUser(ctx, userID); err != nil {
+		return 0, 0, err
+	}
 	err = r.d.QueryRow(ctx, r.db,
 		`SELECT COUNT(*), COALESCE(MAX(position), 0) FROM collection_books WHERE collection_id = ?`, id).Scan(&n, &last)
 	if err != nil {

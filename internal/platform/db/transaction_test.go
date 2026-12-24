@@ -116,3 +116,16 @@ func TestWithTransactionBeginError(t *testing.T) {
 		t.Fatal("fn ran although the transaction never began")
 	}
 }
+
+// That it locks is for the tests of the limits, on Postgres and MySQL.
+func TestLockRow(t *testing.T) {
+	conn := newTestDB(t)
+	const q = `SELECT 1 WHERE 1 = ?`
+	if err := SQLite.LockRow(t.Context(), conn, q, 1); err != nil {
+		t.Errorf("SQLite needs no lock, but: %v", err)
+	}
+	// SQLite does not know FOR UPDATE, so a lock that fails must not go unnoticed.
+	if err := MySQL.LockRow(t.Context(), conn, q, 1); err == nil {
+		t.Error("the lock failed without an error")
+	}
+}
