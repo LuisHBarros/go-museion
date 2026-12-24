@@ -86,11 +86,13 @@ func Check(t testing.TB, req *http.Request, body []byte, rec *httptest.ResponseR
 	}
 }
 
+const contentTypeHeader = "Content-Type"
+
 func checkExchange(ctx context.Context, route *routers.Route, req *http.Request, body []byte, rec *httptest.ResponseRecorder) (errs []error) {
 	sent := req.Clone(ctx)
 	sent.Body = io.NopCloser(bytes.NewReader(body))
-	if len(body) > 0 && sent.Header.Get("Content-Type") == "" { // the server does not mind
-		sent.Header.Set("Content-Type", "application/json")
+	if len(body) > 0 && sent.Header.Get(contentTypeHeader) == "" { // the server does not mind
+		sent.Header.Set(contentTypeHeader, "application/json")
 	}
 	params := map[string]string{}
 	for _, name := range []string{"id", "n", "bookId", "bookmarkId"} {
@@ -111,7 +113,7 @@ func checkExchange(ctx context.Context, route *routers.Route, req *http.Request,
 			errs = append(errs, err)
 		}
 	}
-	contentType, _, _ := strings.Cut(rec.Header().Get("Content-Type"), ";")
+	contentType, _, _ := strings.Cut(rec.Header().Get(contentTypeHeader), ";")
 	answer := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: input, Status: rec.Code, Header: rec.Header(),
 		Body: io.NopCloser(bytes.NewReader(rec.Body.Bytes())),
