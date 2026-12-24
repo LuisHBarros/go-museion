@@ -89,7 +89,8 @@ func runMigrate(args []string) error {
 	if err != nil {
 		return fmt.Errorf("could not load config: %w", err)
 	}
-	// SQLite and Postgres roll back a migration that is interrupted.
+	// SQLite and Postgres roll back a migration that is interrupted. MySQL cannot, so it
+	// finishes the file first, and compose.yaml gives it the time.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return migrate.Run(ctx, cfg.DBOptions(), migrations.Files, os.Stdout, args)

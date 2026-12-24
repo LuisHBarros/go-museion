@@ -624,6 +624,13 @@ says why, and the new version does not serve requests. To go back to an older
 version, restore the backup, or roll the new migrations back **before** changing the
 image: `docker compose run --rm migrate migrate down 1`.
 
+MySQL cannot undo a migration that fails halfway, or that a power cut stops: the schema
+stays half changed. The server and every later `migrate up` or `down` then refuse with
+`migration 0011 did not finish: restore the backup`. Do that before you try again, unless
+`migrate` is still running. Stopping the containers does not cause this: on MySQL, a
+migration that has started gets 10 minutes to finish. SQLite and PostgreSQL undo the
+whole migration, so there is nothing to restore.
+
 ### Backup
 
 1. Stop the server: `docker compose stop server`. A copy of a SQLite file in use can

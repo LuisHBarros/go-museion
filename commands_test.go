@@ -56,7 +56,7 @@ func TestServerChecksMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.ExecContext(t.Context(), `INSERT INTO schema_migrations VALUES (9000, '')`); err != nil {
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO schema_migrations VALUES (9000, '2030-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := conn.Close(); err != nil {

@@ -14,6 +14,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/migrate"
@@ -43,5 +45,8 @@ func run(ctx context.Context, dir string, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	// Like the server: without it, Ctrl-C cuts a MySQL migration in half.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	return migrate.Run(ctx, cfg.DBOptions(), os.DirFS(dir), os.Stderr, args)
 }

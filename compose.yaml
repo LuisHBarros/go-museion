@@ -29,6 +29,9 @@ services:
       AWS_SECRET_ACCESS_KEY:
       AWS_REGION:
     volumes: [data:/data]
+    # On MySQL a migration that has started runs to its end: cut in half, it needs the
+    # backup. The other databases stop at once.
+    stop_grace_period: 10m
     restart: "no"
     read_only: true
     cap_drop: [ALL]
