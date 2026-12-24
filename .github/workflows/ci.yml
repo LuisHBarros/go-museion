@@ -81,6 +81,10 @@ jobs:
           --health-cmd "${{ matrix.health }}"
           --health-interval 5s --health-timeout 5s --health-retries 20
           ${{ matrix.options }}
+    env:
+      TEST_DB_DRIVER: ${{ matrix.driver }}
+      TEST_DB_PORT: ${{ matrix.port }}
+      TEST_DB_PASSWORD: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -88,10 +92,8 @@ jobs:
           go-version-file: go.mod
       # Below the job's limit, so a slow package fails early and is named.
       - run: go test ./... -race -timeout 5m
-        env:
-          TEST_DB_DRIVER: ${{ matrix.driver }}
-          TEST_DB_PORT: ${{ matrix.port }}
-          TEST_DB_PASSWORD: test
+      # They passed above, or were skipped: this says which.
+      - run: ./scripts/check-dialect-tests.sh
 
   loadtest:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

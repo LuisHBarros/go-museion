@@ -858,8 +858,13 @@ TEST_DB_DRIVER=mysql TEST_DB_PORT=53306 TEST_DB_PASSWORD=test go test ./... -rac
 `TEST_DB_HOST` and `TEST_DB_USER` default to `127.0.0.1` and the administrator of
 each database. New tests get theirs from `dbtest.Open`.
 
+SQLite skips the tests of what only Postgres and MySQL have, such as the lock of the
+migrations. Their names end in `Dialect`, and with the same variables
+`scripts/check-dialect-tests.sh` runs them and fails if one was skipped.
+
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
-every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for
+every push and PR, runs the tests on Postgres and MySQL and checks that none of
+the `Dialect` ones was skipped, builds the Docker image for
 `amd64` and `arm64`, runs `scripts/smoke.sh` on it with each database, and runs the load
 tests nightly.
 
