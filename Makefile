@@ -5,7 +5,7 @@ DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/g
 PROMETHEUS := prom/prometheus:v3.17.0
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
+.PHONY: help start build lint lint-modules test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -16,7 +16,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code, govulncheck and golangci-lint, like CI
+lint: lint-modules test-scripts deadcode vuln ## gofmt, go vet, module boundaries, scripts, dead code, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -24,6 +24,9 @@ lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code,
 
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
+
+test-scripts: ## Test the scripts of the release notes
+	@./scripts/release-notes_test.sh
 
 deadcode: ## Fail if a function is used by neither the commands nor the tests
 	@out=$$(go run $(DEADCODE) -test ./...) || exit 1; \

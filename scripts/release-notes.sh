@@ -14,7 +14,7 @@ fi
 echo "Back up first, then run \`docker compose pull && docker compose up -d\`."
 echo
 
-previous=$(git describe --tags --abbrev=0 --match 'v*.*.*' "$tag^" 2>/dev/null || true)
+previous=$(./scripts/previous-tag.sh "$tag")
 if [[ -z $previous ]]; then
   echo "This is the first release."
   exit 0
