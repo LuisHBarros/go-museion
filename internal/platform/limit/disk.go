@@ -32,7 +32,7 @@ func NewDisk(dir string, minFree int64) *Disk {
 // which errs on the side of a free disk.
 func (d *Disk) Reserve(n int64) (release func(), err error) {
 	if d == nil {
-		return func() {}, nil
+		return func() { /* nothing was set aside */ }, nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
