@@ -10,7 +10,11 @@ import (
 )
 
 // locks are the statements that take and give back the lock of each dialect. The first
-// waits, and returns 1 once it has the lock. SQLite needs none: it has a single writer.
+// waits, and returns 1 once it has the lock.
+//
+// SQLite has none, so only one process should migrate it. Two at once may both read the
+// applied versions before either writes. The slower one then fails, for example with
+// "table already exists", and is rolled back: the other finishes, and no data is lost.
 //
 // Postgres has locks per database; the number is arbitrary ("museion" in ASCII). MySQL shares
 // their names, of at most 64 characters, between all databases of the server, and wants a
