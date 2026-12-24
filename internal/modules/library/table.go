@@ -118,32 +118,34 @@ var booksTable = &table[Book]{
 	name:    "books",
 	orderBy: "sort_title",
 	columns: []string{
-		"created_at", "sha256", "size_bytes", "original_name", "cover_key",
-		"storage_backend", "cover_backend",
+		"uid", "created_at", "sha256", "size_bytes", "original_name", "format", "storage_key",
+		"cover_key", "storage_backend", "cover_backend",
 		"updated_at", "title", "sort_title", "slug", "isbn", "description", "language",
-		"format", "storage_key", "series_id", "series_index", "publisher_id", "published_at",
+		"series_id", "series_index", "publisher_id", "published_at",
 	},
-	fixed: 7, // the file, the cover and their backends: no client sets them
+	fixed: 10, // the identity, the file and the cover: an edit never changes them
 	values: func(b *Book) []any {
 		return []any{
+			b.UID,
 			b.CreatedAt,
 			nullable{&b.SHA256},
-			b.SizeBytes, b.OriginalName, b.CoverKey,
-			b.StorageBackend, b.CoverBackend,
+			b.SizeBytes, b.OriginalName, b.Format, b.StorageKey,
+			b.CoverKey, b.StorageBackend, b.CoverBackend,
 			b.UpdatedAt, b.Title, b.SortTitle, b.Slug, b.ISBN, b.Description, b.Language,
-			b.Format, b.StorageKey, b.SeriesID, b.SeriesIndex, b.PublisherID, b.PublishedAt,
+			b.SeriesID, b.SeriesIndex, b.PublisherID, b.PublishedAt,
 		}
 	},
 	dests: func(b *Book) []any {
 		return []any{
 			&b.ID,
+			&b.UID,
 			utc{&b.CreatedAt},
 			nullable{&b.SHA256},
-			&b.SizeBytes, &b.OriginalName, &b.CoverKey,
-			&b.StorageBackend, &b.CoverBackend,
+			&b.SizeBytes, &b.OriginalName, &b.Format, &b.StorageKey,
+			&b.CoverKey, &b.StorageBackend, &b.CoverBackend,
 			utc{&b.UpdatedAt},
 			&b.Title, &b.SortTitle, &b.Slug, &b.ISBN, &b.Description, &b.Language,
-			&b.Format, &b.StorageKey, &b.SeriesID, &b.SeriesIndex, &b.PublisherID, &b.PublishedAt,
+			&b.SeriesID, &b.SeriesIndex, &b.PublisherID, &b.PublishedAt,
 		}
 	},
 	id: func(b *Book) *int64 { return &b.ID },

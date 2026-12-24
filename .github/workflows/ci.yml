@@ -1,8 +1,8 @@
 name: CI
 
+# A push to master or of a tag runs it through release.yml.
 on:
-  push:
-    branches: [master]
+  workflow_call:
   pull_request:
   workflow_dispatch:
   schedule:
@@ -19,8 +19,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: go mod download
@@ -31,6 +31,7 @@ jobs:
         run: go -C tools install github.com/golangci/golangci-lint/v2/cmd/golangci-lint
       - run: make tidy-check
       - run: make lint
+      - run: make alerts
       # An S3-compatible service for the S3 storage tests: RustFS, an object
       # store that can be self-hosted in production, pinned to one release.
       - name: Start an S3-compatible service
@@ -48,25 +49,105 @@ jobs:
           AWS_SECRET_ACCESS_KEY: museion-secret
       - run: make build
 
+  # The same tests on the other databases. SQLite is in the test job, which also
+  # measures the coverage.
+  dialects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: postgres
+            image: postgres:18-alpine
+            port: 5432
+            health: pg_isready -U postgres
+            options: ""
+          - driver: mysql
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1 -ptest
+            # MySQL syncs every CREATE TABLE to the disk, and each test migrates.
+            options: --tmpfs /var/lib/mysql
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: test
+          MYSQL_ROOT_PASSWORD: test
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+          ${{ matrix.options }}
+    env:
+      TEST_DB_DRIVER: ${{ matrix.driver }}
+      TEST_DB_PORT: ${{ matrix.port }}
+      TEST_DB_PASSWORD: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Below the job's limit, so a slow package fails early and is named.
+      - run: go test ./... -race -timeout 5m
+      # They passed above, or were skipped: this says which.
+      - run: ./scripts/check-dialect-tests.sh
+
   loadtest:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: make loadtest
 
   image:
-    needs: test
+    needs: [test, dialects]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The checkout. Without it, buildx clones refs/pull/N/merge, which is gone
+          # if the pull request is merged before this job starts.
+          context: .
           push: false
           platforms: linux/amd64,linux/arm64
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  smoke:
+    needs: image
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {database: sqlite, arch: amd64}
+          - {database: postgres, arch: amd64}
+          - {database: mysql, arch: amd64}
+          # Emulated, so only that it starts: the rest is the same Go code.
+          - {database: sqlite, arch: arm64, quick: "1"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: matrix.arch != 'amd64'
+        with:
+          platforms: ${{ matrix.arch }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: museion:smoke
+          platforms: linux/${{ matrix.arch }}
+          cache-from: type=gha
+      - run: ./scripts/smoke.sh museion:smoke ${{ matrix.database }}
+        env:
+          SMOKE_QUICK: ${{ matrix.quick }}
+          DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}

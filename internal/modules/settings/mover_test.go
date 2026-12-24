@@ -15,7 +15,7 @@ import (
 func addBook(t *testing.T, e *testEnv, id int64, s storage.Storage) api.StoredFiles {
 	t.Helper()
 	f := api.StoredFiles{
-		BookID: id, StorageKey: bookKey(id), StorageBackend: api.BackendLocal,
+		BookID: id, BookUID: "uid", StorageKey: bookKey(id), StorageBackend: api.BackendLocal,
 		CoverKey: coverKey(id, 600), CoverBackend: api.BackendLocal,
 	}
 	put(t, s, f.StorageKey, "book "+f.StorageKey)
@@ -170,43 +170,113 @@ func TestMoveVerifiesCopy(t *testing.T) {
 	}
 }
 
-// A cover written again on the source while it moves keeps its source.
-func TestMoveCoverChangedMeanwhile(t *testing.T) {
-	e := newTestEnv(t)
-	e.configureS3(t, true)
-	addBook(t, e, 1, e.local)
-	e.catalog.afterSet = func(id int64) {
-		if f, _ := e.catalog.BookFiles(t.Context(), id); f.CoverBackend == api.BackendS3 {
-			_ = e.catalog.SetCover(t.Context(), id, coverKey(id, 600), api.BackendLocal)
-		}
-	}
-	got := startMove(t, e, storage.BackendS3)
-	if got.Failed != 1 || !strings.Contains(got.LastError, "changed while it was moved") {
-		t.Errorf("status = %+v", got)
-	}
-	f := e.catalog.get(t, 1)
-	if f.StorageBackend != api.BackendS3 || f.CoverBackend != api.BackendLocal {
-		t.Errorf("recorded %+v, want the file on s3 and the cover on local", f)
-	}
-	if content(t, e.local, coverKey(1, 600)) == "" || content(t, e.local, coverKey(1, 300)) == "" {
-		t.Error("cover deleted from local")
+// The next book with the id of a deleted one has another key. The move must leave it
+// alone and keep every file.
+func TestMoveFileChangedMeanwhile(t *testing.T) {
+	for _, target := range []string{storage.BackendS3, storage.BackendLocal} {
+		t.Run("to "+target, func(t *testing.T) {
+			e, src, dst := newMoveEnv(t, target)
+			next := api.StoredFiles{BookID: 1, BookUID: "next", StorageKey: "books/next.epub", StorageBackend: other(target)}
+			put(t, src, next.StorageKey, "next")
+			e.catalog.beforeMove = func(int64, string) { e.catalog.add(next) }
+
+			checkChanged(t, startMove(t, e, target))
+			if f := e.catalog.get(t, 1); f != next {
+				t.Errorf("recorded %+v, want %+v", f, next)
+			}
+			checkKept(t, src, next.StorageKey, bookKey(1), coverKey(1, 600))
+			checkKept(t, dst, bookKey(1))
+		})
 	}
 }
 
-func TestMoveBookDeletedMeanwhile(t *testing.T) {
-	e := newTestEnv(t)
-	e.configureS3(t, true)
-	f := addBook(t, e, 1, e.local)
-	addBook(t, e, 2, e.local)
-	e.catalog.add(api.StoredFiles{BookID: 1, StorageKey: f.StorageKey, StorageBackend: api.BackendLocal})
-	e.catalog.afterSet = func(id int64) {
-		if id == 1 {
-			e.catalog.remove(1)
+// The same for a cover that was made again.
+func TestMoveCoverChangedMeanwhile(t *testing.T) {
+	for _, target := range []string{storage.BackendS3, storage.BackendLocal} {
+		t.Run("to "+target, func(t *testing.T) {
+			e, src, dst := newMoveEnv(t, target)
+			e.catalog.beforeMove = func(id int64, key string) {
+				if key == coverKey(1, 600) {
+					_ = e.catalog.SetCover(t.Context(), id, "uid", "covers/uid/600.jpg", other(target))
+				}
+			}
+			checkChanged(t, startMove(t, e, target))
+			f := e.catalog.get(t, 1)
+			if f.StorageBackend != target || f.CoverBackend != other(target) || f.CoverKey != "covers/uid/600.jpg" {
+				t.Errorf("recorded %+v, want only the file moved", f)
+			}
+			checkKept(t, src, coverKey(1, 300), coverKey(1, 600))
+			checkKept(t, dst, coverKey(1, 300), coverKey(1, 600))
+		})
+	}
+}
+
+// checkChanged checks the status of a move whose only book changed meanwhile.
+func checkChanged(t *testing.T, got MoveStatus) {
+	t.Helper()
+	if got.State != MoveDone || got.Moved != 0 || got.Failed != 1 || !strings.Contains(got.LastError, "changed while it was moved") {
+		t.Errorf("status = %+v, want 1 failed", got)
+	}
+}
+
+func checkKept(t *testing.T, s storage.Storage, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		if content(t, s, key) == "" {
+			t.Errorf("%s was deleted", key)
 		}
 	}
-	got := startMove(t, e, storage.BackendS3)
-	if got.Total != 2 || got.Moved != 1 || got.Failed != 0 {
-		t.Errorf("status = %+v, want book 2 moved and book 1 in neither count", got)
+}
+
+func other(backend string) string {
+	if backend == storage.BackendS3 {
+		return storage.BackendLocal
+	}
+	return storage.BackendS3
+}
+
+// newMoveEnv returns an environment with the book 1 on the backend that is not target,
+// and both storages.
+func newMoveEnv(t *testing.T, target string) (e *testEnv, src, dst storage.Storage) {
+	t.Helper()
+	e = newTestEnv(t)
+	e.configureS3(t, target == storage.BackendS3)
+	src, dst = e.local, e.s3
+	if target == storage.BackendLocal {
+		src, dst = dst, src
+	}
+	f := addBook(t, e, 1, src)
+	f.StorageBackend, f.CoverBackend = other(target), other(target)
+	e.catalog.add(f)
+	return e, src, dst
+}
+
+func TestMoveBookDeletedMeanwhile(t *testing.T) {
+	for name, at := range map[string]string{"file": bookKey(1), "cover": coverKey(1, 600)} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t)
+			e.configureS3(t, true)
+			addBook(t, e, 1, e.local)
+			addBook(t, e, 2, e.local)
+			e.catalog.beforeMove = func(_ int64, key string) {
+				if key == at {
+					e.catalog.remove(1)
+				}
+			}
+			got := startMove(t, e, storage.BackendS3)
+			if got.Total != 2 || got.Moved != 1 || got.Failed != 0 {
+				t.Errorf("status = %+v, want book 2 moved and book 1 in neither count", got)
+			}
+			// Nothing else can use the key of a cover, but a book imported again has
+			// the key of its file.
+			if content(t, e.s3, coverKey(1, 300))+content(t, e.s3, coverKey(1, 600)) != "" {
+				t.Error("the copies of the cover were kept")
+			}
+			if content(t, e.s3, bookKey(1)) == "" {
+				t.Error("the copy of the file was deleted")
+			}
+			checkOn(t, e, 2, storage.BackendS3)
+		})
 	}
 }
 
@@ -286,7 +356,7 @@ func TestMoverStop(t *testing.T) {
 	done := make(chan struct{})
 	runCtx, stopRun := context.WithCancel(t.Context())
 	go func() {
-		e.svc.Run(runCtx)
+		e.svc.Run(runCtx, fixedOptions{})
 		close(done)
 	}()
 	stopRun()
@@ -301,12 +371,12 @@ func TestMoverStop(t *testing.T) {
 }
 
 func TestCoverObjects(t *testing.T) {
-	got := coverObjects(api.StoredFiles{BookID: 7, CoverKey: "covers/7/600.jpg"})
+	got := coverObjects("covers/7/600.jpg")
 	if len(got) != 2 || got[0] != (object{key: "covers/7/600.jpg", required: true}) || got[1].key != "covers/7/300.jpg" || got[1].required {
 		t.Errorf("objects = %+v", got)
 	}
 	// A cover key the ingest module did not make has no other widths.
-	if got := coverObjects(api.StoredFiles{BookID: 7, CoverKey: "custom.jpg"}); len(got) != 1 {
+	if got := coverObjects("custom.jpg"); len(got) != 1 {
 		t.Errorf("objects = %+v", got)
 	}
 }

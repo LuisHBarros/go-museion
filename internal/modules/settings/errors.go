@@ -5,14 +5,16 @@ import "errors"
 // Errors callers can check for with errors.Is:
 //   - ErrMoveRunning: the settings cannot change, nor a move start, while files
 //     are being moved.
+//   - ErrCleanupRunning: the same, while files without a book are being deleted.
 //   - ErrNoMove: there is no move to cancel.
-//   - ErrMoverStopped: the server is shutting down, so no move starts.
+//   - ErrMoverStopped: the server is shutting down, so no move or cleanup starts.
 //   - ErrFilesOnS3: the S3 location cannot change while files are stored there.
 //   - ErrS3Active: the S3 settings cannot be removed while S3 is active.
 //   - ErrNoCredentials: the environment has no S3 credentials.
 //   - ErrTargetNotActive: files can only be moved to the active backend.
 var (
 	ErrMoveRunning     = errors.New("settings: a move is running")
+	ErrCleanupRunning  = errors.New("settings: a cleanup is running")
 	ErrNoMove          = errors.New("settings: no move is running")
 	ErrMoverStopped    = errors.New("settings: the mover was stopped")
 	ErrFilesOnS3       = errors.New("settings: files are stored on S3")

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -15,40 +14,23 @@ import (
 
 	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
-
-	_ "modernc.org/sqlite"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 func newTestService(t *testing.T) *Service {
 	t.Helper()
-	conn, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return newTestServiceOn(t, conn)
+	conn, dialect := dbtest.Open(t)
+	return newTestServiceOn(t, conn, dialect)
 }
 
-// newTestServiceOn is newTestService on an already opened SQLite pool.
-func newTestServiceOn(t *testing.T, conn *sql.DB) *Service {
+// newTestServiceOn is newTestService on an already opened database.
+func newTestServiceOn(t *testing.T, conn *sql.DB, dialect db.Dialect) *Service {
 	t.Helper()
-	conn.SetMaxOpenConns(1) // every connection to :memory: is its own database
-	t.Cleanup(func() { _ = conn.Close() })
-
-	schema, err := os.ReadFile("../../../migrations/sqlite/0001_auth.up.sql")
-	if err != nil {
+	svc := NewService(conn, dialect, newFakeOptions())
+	if err := svc.InitSetupToken(t.Context(), testSetupToken, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-		t.Fatalf("apply schema: %v", err)
-	}
-	schema, err = os.ReadFile("../../../migrations/sqlite/0006_reader.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-		t.Fatal(err)
-	}
-	return NewService(conn, db.SQLite, newFakeOptions())
+	return svc
 }
 
 const (

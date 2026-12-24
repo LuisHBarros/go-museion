@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go-museion/internal/platform/db"
@@ -36,7 +37,14 @@ func NewRepository(conn db.Querier, d db.Dialect) *Repository {
 
 // ---- users ----
 
-const usersColumns = "id, username, email, password_hash, role, created_at"
+const usersColumns = "id, username, email, password_hash, role, created_at, disabled_at, last_login_at"
+
+func (u *User) dests() []any {
+	return []any{
+		&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt,
+		&u.DisabledAt, &u.LastLoginAt,
+	}
+}
 
 // CreateUser inserts u and sets u.ID to the generated id. It returns
 // ErrUserExists when the username or email is already taken.
@@ -78,13 +86,14 @@ func (r *Repository) UserExists(ctx context.Context, username, email string) (bo
 	return exists, nil
 }
 
-// GetUserByUsername returns the user with this username, or ErrUserNotFound.
+// GetUserByUsername returns the user with this username, disabled or not, or
+// ErrUserNotFound.
 // The username is expected to be normalized (trimmed, lowercased) by the caller.
 func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	var u User
-	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE username = ? AND disabled = FALSE`)
+	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE username = ?`)
 	err := r.db.QueryRowContext(ctx, q, username).
-		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
+		Scan(u.dests()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -94,12 +103,13 @@ func (r *Repository) GetUserByUsername(ctx context.Context, username string) (*U
 	return &u, nil
 }
 
-// GetUserByID returns the user with this id, or ErrUserNotFound.
+// GetUserByID returns the user with this id, disabled or not, or ErrUserNotFound.
+// Whoever lets a request in with it must check User.Disabled.
 func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 	var u User
-	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE id = ? AND disabled = FALSE`)
+	q := r.d.Rebind(`SELECT ` + usersColumns + ` FROM users WHERE id = ?`)
 	err := r.db.QueryRowContext(ctx, q, id).
-		Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.CreatedAt)
+		Scan(u.dests()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUserNotFound
 	}
@@ -107,6 +117,134 @@ func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 		return nil, fmt.Errorf("query user by id: %w", err)
 	}
 	return &u, nil
+}
+
+// SetLastLogin records when the user last logged in, if passwordHash, the one that was
+// checked, is still theirs; else it returns ErrInvalidCredentials. It locks the row, so
+// a password reset waits for the end of the transaction.
+func (r *Repository) SetLastLogin(ctx context.Context, userID int64, passwordHash string, now time.Time) error {
+	res, err := r.d.Exec(ctx, r.db, `UPDATE users SET last_login_at = ? WHERE id = ? AND password_hash = ?`,
+		now, userID, passwordHash)
+	if err != nil {
+		return fmt.Errorf("set last login: %w", err)
+	}
+	if err := stillTheirs(res); !errors.Is(err, ErrInvalidCredentials) {
+		return err
+	}
+	// MySQL counts the rows that changed, not those that matched: this one may have had
+	// this time already.
+	var matched int
+	if err := r.d.QueryRow(ctx, r.db, `SELECT COUNT(*) FROM users WHERE id = ? AND password_hash = ?`,
+		userID, passwordHash).Scan(&matched); err != nil {
+		return fmt.Errorf("set last login: %w", err)
+	}
+	if matched == 0 {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// ReplacePasswordHash is UpdatePasswordHash for a user who gave the password of
+// oldHash. If that is no longer theirs, it returns ErrInvalidCredentials.
+func (r *Repository) ReplacePasswordHash(ctx context.Context, userID int64, oldHash, newHash string) error {
+	res, err := r.d.Exec(ctx, r.db, `UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?`,
+		newHash, userID, oldHash)
+	if err != nil {
+		return fmt.Errorf("replace password hash: %w", err)
+	}
+	return stillTheirs(res)
+}
+
+// stillTheirs returns ErrInvalidCredentials if the password hash in the WHERE of an
+// UPDATE matched no user.
+func stillTheirs(res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count updated users: %w", err)
+	}
+	if n == 0 {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// SetRole changes the user's role.
+func (r *Repository) SetRole(ctx context.Context, userID int64, role Role) error {
+	if _, err := r.d.Exec(ctx, r.db, `UPDATE users SET role = ? WHERE id = ?`, role, userID); err != nil {
+		return fmt.Errorf("set role: %w", err)
+	}
+	return nil
+}
+
+// SetDisabledAt disables the user, or enables them again if at is nil.
+func (r *Repository) SetDisabledAt(ctx context.Context, userID int64, at *time.Time) error {
+	if _, err := r.d.Exec(ctx, r.db, `UPDATE users SET disabled_at = ? WHERE id = ?`, at, userID); err != nil {
+		return fmt.Errorf("set disabled: %w", err)
+	}
+	return nil
+}
+
+// DeleteUser removes the user and, by cascade, everything that belongs to them.
+func (r *Repository) DeleteUser(ctx context.Context, userID int64) error {
+	if _, err := r.d.Exec(ctx, r.db, `DELETE FROM users WHERE id = ?`, userID); err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	return nil
+}
+
+// HasOtherActiveSudo reports whether a sudo other than this user can log in.
+func (r *Repository) HasOtherActiveSudo(ctx context.Context, userID int64) (bool, error) {
+	var exists bool
+	err := r.d.QueryRow(ctx, r.db,
+		`SELECT EXISTS (SELECT 1 FROM users WHERE role = ? AND disabled_at IS NULL AND id <> ?)`, RoleSudo, userID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check other sudo: %w", err)
+	}
+	return exists, nil
+}
+
+// matchesUser needs the pattern of likePattern twice. The escape character is not
+// a backslash, which MySQL and Postgres read differently.
+const matchesUser = ` FROM users WHERE (username LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!')`
+
+// likePattern returns the LIKE pattern for the texts that contain q, whose own
+// wildcards are escaped.
+func likePattern(q string) string {
+	return "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(q) + "%"
+}
+
+// CountUsers returns how many users have q in their username or email. An empty q
+// matches everyone. q is expected to be normalized by the caller.
+func (r *Repository) CountUsers(ctx context.Context, q string) (int64, error) {
+	var n int64
+	pattern := likePattern(q)
+	if err := r.d.QueryRow(ctx, r.db, `SELECT COUNT(*)`+matchesUser, pattern, pattern).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count users: %w", err)
+	}
+	return n, nil
+}
+
+// ListUsers returns one page of the users CountUsers counts, by username.
+func (r *Repository) ListUsers(ctx context.Context, q string, limit, offset int) ([]*User, error) {
+	pattern := likePattern(q)
+	rows, err := r.db.QueryContext(ctx,
+		r.d.Rebind(`SELECT `+usersColumns+matchesUser+` ORDER BY username LIMIT ? OFFSET ?`), pattern, pattern, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var users []*User
+	for rows.Next() {
+		u := new(User)
+		if err := rows.Scan(u.dests()...); err != nil {
+			return nil, fmt.Errorf("list users: %w", err)
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	return users, nil
 }
 
 // ---- sessions ----
@@ -177,6 +315,14 @@ func (r *Repository) DeleteOtherSessions(ctx context.Context, userID int64, keep
 	_, err := r.db.ExecContext(ctx, q, userID, keepTokenHash)
 	if err != nil {
 		return fmt.Errorf("delete other sessions: %w", err)
+	}
+	return nil
+}
+
+// DeleteUserSessions removes every session of the user.
+func (r *Repository) DeleteUserSessions(ctx context.Context, userID int64) error {
+	if _, err := r.d.Exec(ctx, r.db, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
+		return fmt.Errorf("delete user sessions: %w", err)
 	}
 	return nil
 }

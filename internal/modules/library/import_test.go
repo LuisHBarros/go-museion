@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 // draft returns a valid draft whose hash and storage key are derived from sum.
@@ -25,13 +26,13 @@ func draft(sum string) api.BookDraft {
 // imports imports d and returns the stored book.
 func (a *testAPI) imports(t *testing.T, d api.BookDraft) *Book {
 	t.Helper()
-	id, err := a.svc.ImportBook(t.Context(), d)
+	id, uid, err := a.svc.ImportBook(t.Context(), d)
 	if err != nil {
 		t.Fatalf("import %q: %v", d.StorageKey, err)
 	}
 	b, err := a.svc.Books.Get(t.Context(), id)
-	if err != nil {
-		t.Fatalf("get book %d: %v", id, err)
+	if err != nil || b.UID != uid || uid == "" {
+		t.Fatalf("get book %d %q: %+v, %v", id, uid, b, err)
 	}
 	return b
 }
@@ -174,7 +175,7 @@ func TestImportBookInvalidInput(t *testing.T) {
 			d := draft("aa")
 			d.Authors, d.Publisher, d.Series = []string{"New Author"}, "New Publisher", "New Series"
 			tt.change(&d)
-			id, err := a.svc.ImportBook(t.Context(), d)
+			id, _, err := a.svc.ImportBook(t.Context(), d)
 			inputErr, ok := errors.AsType[*api.InputError](err)
 			if !ok || inputErr.Error() != tt.want || id != 0 {
 				t.Errorf("import = %d, %v; want input error %q", id, err, tt.want)
@@ -192,7 +193,7 @@ func TestImportBookDuplicate(t *testing.T) {
 	sameKey.StorageKey = draft("aa").StorageKey
 	for name, d := range map[string]api.BookDraft{"hash": sameHash, "storage key": sameKey} {
 		d.Authors = []string{"New Author"}
-		if id, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, api.ErrExists) || id != 0 {
+		if id, _, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, api.ErrExists) || id != 0 {
 			t.Errorf("same %s: import = %d, %v; want ErrExists", name, id, err)
 		}
 	}
@@ -226,11 +227,11 @@ func TestBookIDBySHA256(t *testing.T) {
 func TestUpdateKeepsFile(t *testing.T) {
 	a := newTestAPI(t)
 	before := a.imports(t, draft("aa"))
-	if err := a.svc.SetCover(t.Context(), before.ID, "covers/1/600.jpg", api.BackendS3); err != nil {
+	if err := a.svc.SetCover(t.Context(), before.ID, before.UID, "covers/1/600.jpg", api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("books/%d", before.ID)
-	body := a.do(t, "PUT", path, `{"title":"New","format":"epub","storage_key":"new"}`, http.StatusOK, nil)
+	body := a.do(t, "PUT", path, `{"title":"New"}`, http.StatusOK, nil)
 	if strings.Contains(body, "sha256") || strings.Contains(body, "cover_key") || strings.Contains(body, "cover_backend") {
 		t.Errorf("response has new fields: %s", body)
 	}
@@ -238,10 +239,10 @@ func TestUpdateKeepsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.Title != "New" || after.StorageKey != "new" || !after.CreatedAt.Equal(before.CreatedAt) {
+	if after.Title != "New" || !after.CreatedAt.Equal(before.CreatedAt) {
 		t.Errorf("updated = %+v", after)
 	}
-	if after.SHA256 != "aa" || after.SizeBytes != 5<<30 || after.OriginalName != "hobbit.epub" || after.CoverKey != "covers/1/600.jpg" ||
+	if after.StorageKey != before.StorageKey || after.Format != FormatEPUB || after.SHA256 != "aa" || after.SizeBytes != 5<<30 || after.OriginalName != "hobbit.epub" || after.CoverKey != "covers/1/600.jpg" ||
 		after.CoverBackend != api.BackendS3 {
 		t.Errorf("updated = %+v, want the file columns kept", after)
 	}
@@ -251,7 +252,7 @@ func TestSetCover(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
 	for range 2 { // the same key again is not an error
-		if err := a.svc.SetCover(t.Context(), b.ID, "c.jpg", api.BackendS3); err != nil {
+		if err := a.svc.SetCover(t.Context(), b.ID, b.UID, "c.jpg", api.BackendS3); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,10 +260,10 @@ func TestSetCover(t *testing.T) {
 	if err != nil || got.CoverKey != "c.jpg" || got.CoverBackend != api.BackendS3 || !got.UpdatedAt.After(b.UpdatedAt) || got.Title != b.Title {
 		t.Errorf("book = %+v, %v; want the cover and a later updated_at", got, err)
 	}
-	if err := a.svc.SetCover(t.Context(), 99, "c.jpg", api.BackendLocal); !errors.Is(err, api.ErrNotFound) {
+	if err := a.svc.SetCover(t.Context(), 99, b.UID, "c.jpg", api.BackendLocal); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("cover of an unknown book: %v, want ErrNotFound", err)
 	}
-	err = a.svc.SetCover(t.Context(), b.ID, "d.jpg", "S3")
+	err = a.svc.SetCover(t.Context(), b.ID, b.UID, "d.jpg", "S3")
 	if inputErr, ok := errors.AsType[*api.InputError](err); !ok || inputErr.Error() != "cover_backend must be local or s3" {
 		t.Errorf("cover on an unknown backend: %v, want an input error", err)
 	}
@@ -275,7 +276,7 @@ func TestImportBookConcurrently(t *testing.T) {
 		wg.Go(func() {
 			d := draft(fmt.Sprintf("%02d", i))
 			d.Authors, d.Publisher, d.Series = []string{"Same Author"}, "Same Publisher", "Same Series"
-			if _, err := a.svc.ImportBook(t.Context(), d); err != nil {
+			if _, _, err := a.svc.ImportBook(t.Context(), d); err != nil {
 				t.Errorf("import %d: %v", i, err)
 			}
 		})
@@ -288,6 +289,7 @@ func TestImportBookConcurrently(t *testing.T) {
 // Losing the race for an author every time must end, and not be mistaken for a
 // duplicate book. The trigger plays the other import: SQLite has none.
 func TestImportBookGivesUp(t *testing.T) {
+	dbtest.SQLiteOnly(t, "the trigger that wins the race is in its syntax, and MySQL has no such trigger")
 	a := newTestAPI(t)
 	if _, err := a.conn.ExecContext(t.Context(), `CREATE TRIGGER race BEFORE INSERT ON authors WHEN NEW.image = '' BEGIN
 		INSERT INTO authors (name, slug, image, nationality, created_at, updated_at)
@@ -296,7 +298,7 @@ func TestImportBookGivesUp(t *testing.T) {
 	}
 	d := draft("aa")
 	d.Authors = []string{"New Author"}
-	if _, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, errLostRace) || errors.Is(err, api.ErrExists) {
+	if _, _, err := a.svc.ImportBook(t.Context(), d); !errors.Is(err, errLostRace) || errors.Is(err, api.ErrExists) {
 		t.Errorf("import = %v, want errLostRace", err)
 	}
 	a.checkCount(t, 0, "books", "authors")
@@ -307,9 +309,9 @@ func TestImportDatabaseErrors(t *testing.T) {
 	if err := a.conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, importErr := a.svc.ImportBook(t.Context(), draft("aa"))
+	_, _, importErr := a.svc.ImportBook(t.Context(), draft("aa"))
 	_, _, findErr := a.svc.BookIDBySHA256(t.Context(), "aa")
-	coverErr := a.svc.SetCover(t.Context(), 1, "c.jpg", api.BackendLocal)
+	coverErr := a.svc.SetCover(t.Context(), 1, "uid", "c.jpg", api.BackendLocal)
 	for _, err := range []error{importErr, findErr, coverErr} {
 		if err == nil || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrExists) {
 			t.Errorf("error = %v, want the cause", err)
@@ -320,13 +322,14 @@ func TestImportDatabaseErrors(t *testing.T) {
 func TestIngestMigrationDownAndUp(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	migrate(t, a.conn, "0003_ingest.down.sql")
-	var columns int
-	if err := a.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM pragma_table_info('books')
-		WHERE name IN ('sha256', 'size_bytes', 'original_name', 'cover_key')`).Scan(&columns); err != nil || columns != 0 {
-		t.Errorf("%d columns left, %v", columns, err)
+	// The index of a later migration is on a column that goes.
+	dbtest.Migrate(t, a.conn, a.dialect, "0013_cleanup_interval.down.sql", "0003_ingest.down.sql")
+	for _, column := range []string{"sha256", "size_bytes", "original_name", "cover_key"} {
+		if slices.Contains(a.bookColumns(t), column) {
+			t.Errorf("column %s is left", column)
+		}
 	}
-	migrate(t, a.conn, "0003_ingest.up.sql")
+	dbtest.Migrate(t, a.conn, a.dialect, "0003_ingest.up.sql")
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
 	if err != nil || got.Title != b.Title || got.SHA256 != "" || got.SizeBytes != 0 || got.OriginalName != "" || got.CoverKey != "" {
 		t.Errorf("book = %+v, %v; want it kept, with the defaults", got, err)

@@ -44,26 +44,25 @@ func (s *Service) BookIDBySHA256(ctx context.Context, sum string) (id int64, fou
 // creates the book with its links, all in one transaction. Names without a letter
 // or digit are skipped. It returns an *InputError for invalid input, such as an
 // unknown genre, and ErrExists if a book has the same hash or storage key.
-func (s *Service) ImportBook(ctx context.Context, d api.BookDraft) (int64, error) {
+func (s *Service) ImportBook(ctx context.Context, d api.BookDraft) (id int64, uid string, err error) {
 	im, err := newBookImport(d)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	for range importAttempts {
-		var id int64
 		err = db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
 			var err error
 			id, err = im.run(ctx, tx, s.dialect)
 			return err
 		})
 		if err == nil {
-			return id, nil
+			return id, im.book.UID, nil
 		}
 		if !canRetryImport(err) {
-			return 0, err
+			return 0, "", err
 		}
 	}
-	return 0, fmt.Errorf("import book: gave up after %d attempts: %w", importAttempts, err)
+	return 0, "", fmt.Errorf("import book: gave up after %d attempts: %w", importAttempts, err)
 }
 
 // canRetryImport reports whether err comes from a race with another transaction,
@@ -83,11 +82,12 @@ type bookImport struct {
 	authors   []*Author
 	publisher *Publisher
 	series    *Series
+	hasCover  bool
 }
 
 // newBookImport validates d. It returns an *InputError if d is not valid.
 func newBookImport(d api.BookDraft) (*bookImport, error) {
-	im := &bookImport{}
+	im := &bookImport{hasCover: d.HasCover}
 	var err error
 	if im.book, err = buildImportedBook(d); err != nil {
 		return nil, err
@@ -178,7 +178,11 @@ func (im *bookImport) run(ctx context.Context, tx db.Querier, d db.Dialect) (int
 		}
 		b.SeriesID = &id
 	}
-	return newRepository(tx, d, booksTable).Create(ctx, b)
+	id, err := newRepository(tx, d, booksTable).Create(ctx, b)
+	if err != nil || !im.hasCover {
+		return id, err
+	}
+	return id, addCoverJob(ctx, tx, d, id)
 }
 
 // authorIDs finds or creates the authors and returns their ids without repeats, in

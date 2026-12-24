@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 )
@@ -246,6 +247,62 @@ func (r *Repository[T]) writeError(op string, err error) error {
 	default:
 		return fmt.Errorf("%s %s: %w", op, r.t.name, err)
 	}
+}
+
+// ---- summaries ----
+
+// querySummaries returns the books with these ids, without their authors.
+func querySummaries(ctx context.Context, conn db.Querier, d db.Dialect, ids []int64) (map[int64]*api.BookSummary, error) {
+	sign := authapi.ReaderSigner(ctx)
+	q := d.Rebind("SELECT id, uid, title, slug, format, cover_key FROM books WHERE id IN (" + placeholders(len(ids)) + ")")
+	rows, err := conn.QueryContext(ctx, q, anys(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	books := make(map[int64]*api.BookSummary, len(ids))
+	for rows.Next() {
+		b := &api.BookSummary{Authors: []string{}}
+		var uid, coverKey string
+		if err := rows.Scan(&b.ID, &uid, &b.Title, &b.Slug, &b.Format, &coverKey); err != nil {
+			return nil, err
+		}
+		if coverKey != "" && sign != nil {
+			b.CoverURL = sign(b.ID, uid, "cover")
+		}
+		books[b.ID] = b
+	}
+	return books, rows.Err()
+}
+
+// loadAuthorNames fills in the authors of books, which has the books with these ids.
+func loadAuthorNames(ctx context.Context, conn db.Querier, d db.Dialect, ids []int64, books map[int64]*api.BookSummary) error {
+	q := d.Rebind("SELECT ba.book_id, a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id" +
+		" WHERE ba.book_id IN (" + placeholders(len(ids)) + ") ORDER BY ba.book_id, ba.position")
+	rows, err := conn.QueryContext(ctx, q, anys(ids)...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if b, ok := books[id]; ok { // it can be added between the two queries
+			b.Authors = append(b.Authors, name)
+		}
+	}
+	return rows.Err()
+}
+
+func anys(ids []int64) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		out[i] = id
+	}
+	return out
 }
 
 // placeholders returns n question marks separated by commas.

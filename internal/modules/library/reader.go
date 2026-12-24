@@ -2,8 +2,10 @@ package library
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"path"
@@ -15,19 +17,42 @@ import (
 	"go-museion/internal/platform/storage"
 )
 
-const cacheControlHeader = "Cache-Control"
+// What a browser may do with its copy. By default it must ask before each use. The other
+// two are for what a signed link gave it: the cover of a book can be made anew; its file
+// never changes.
+const (
+	cacheAsk   = "private, no-cache"
+	cacheFile  = "private, max-age=31536000, immutable"
+	cacheCover = "private, max-age=86400"
+)
 
 // ReaderRoutes registers downloads, pages and covers behind a resource-specific guard.
+// Their URLs only have the id of the book, which another book can get after a delete, so
+// every answer starts with cacheAsk. serveContent relaxes it where that is safe.
 func (h *Handler) ReaderRoutes(mux *http.ServeMux, guard func(string, http.Handler) http.Handler) {
-	mux.Handle("GET /library/books/{id}/file", guard("file", http.HandlerFunc(h.file)))
-	mux.Handle("GET /library/books/{id}/cover", guard("cover", http.HandlerFunc(h.cover)))
-	mux.Handle("GET /library/books/{id}/pages", guard("page", http.HandlerFunc(h.pages)))
-	mux.Handle("GET /library/books/{id}/pages/{n}", guard("page", http.HandlerFunc(h.pages)))
+	for path, route := range map[string]struct {
+		kind  string
+		serve http.HandlerFunc
+	}{
+		"file":      {"file", h.file},
+		"cover":     {"cover", h.cover},
+		"pages":     {"page", h.pages},
+		"pages/{n}": {"page", h.pages},
+	} {
+		mux.Handle("GET /library/books/{id}/"+path, guard(route.kind, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Cache-Control", cacheAsk)
+			route.serve(w, req)
+		})))
+	}
 }
 
 func (h *Handler) fail(w http.ResponseWriter, req *http.Request, err error) {
-	if errors.Is(err, ErrNotFound) {
+	switch {
+	case errors.Is(err, ErrNotFound):
 		httpjson.Error(w, 404, "not found")
+		return
+	case errors.Is(err, errOtherBook):
+		httpjson.Error(w, 401, "invalid or expired link")
 		return
 	}
 	h.log.ErrorContext(req.Context(), "read book", "book_id", req.PathValue("id"), "err", err)
@@ -54,18 +79,25 @@ func inlineHeaders(w http.ResponseWriter, contentType string) {
 	h.Set("Content-Disposition", "inline")
 }
 
-func immutable(w http.ResponseWriter, hash, suffix string) {
-	if hash == "" {
-		// Manual catalog entries have no content hash.
-		w.Header().Set(cacheControlHeader, "private, no-cache")
-		return
+// serveContent sends content that tag identifies, or that nothing does if tag is empty,
+// as for manual catalog entries. A signed link is for one book only, so what it gives can
+// be kept as bySignedLink says. With a bearer token the browser has to ask each time, and
+// the tag still saves it the download.
+//
+// The time of the file is left out on purpose. The next book with the id can have a file
+// of the same second, and a browser that only sends the time would keep the old one.
+func serveContent(w http.ResponseWriter, req *http.Request, tag, bySignedLink string, content io.ReadSeeker) {
+	if tag != "" {
+		w.Header().Set("ETag", `"`+tag+`"`)
+		if req.URL.Query().Get("sig") != "" {
+			w.Header().Set("Cache-Control", bySignedLink)
+		}
 	}
-	w.Header().Set("ETag", `"`+hash+suffix+`"`)
-	w.Header().Set(cacheControlHeader, "private, max-age=31536000, immutable")
+	http.ServeContent(w, req, "", time.Time{}, content)
 }
 
 func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
-	id, ok := pathID(w, req)
+	id, ok := httpjson.PathID(w, req, "id")
 	if !ok {
 		return
 	}
@@ -78,7 +110,6 @@ func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
 	defer func() { _ = f.Close() }()
 	b := info.Book
 	inlineHeaders(w, mediaTypes[b.Format])
-	immutable(w, b.SHA256, "")
 	if req.URL.Query().Get("download") == "1" {
 		name := b.OriginalName
 		if name == "" {
@@ -91,15 +122,15 @@ func (h *Handler) file(w http.ResponseWriter, req *http.Request) {
 		}
 		w.Header().Set("Content-Disposition", disposition)
 	}
-	http.ServeContent(w, req, "", info.ModTime, f)
+	serveContent(w, req, b.SHA256, cacheFile, f)
 }
 
 func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
-	id, ok := pathID(w, req)
+	id, ok := httpjson.PathID(w, req, "id")
 	if !ok {
 		return
 	}
-	width, ok := queryInt(req, "size", api.CoverSmallWidth)
+	width, ok := httpjson.QueryInt(req, "size", api.CoverSmallWidth)
 	if !ok || (width != api.CoverSmallWidth && width != api.CoverLargeWidth) {
 		httpjson.Error(w, 400, "size must be 300 or 600")
 		return
@@ -113,7 +144,5 @@ func (h *Handler) cover(w http.ResponseWriter, req *http.Request) {
 	inlineHeaders(w, "image/jpeg")
 	b := info.Book
 	tag := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d", b.CoverKey, width, b.UpdatedAt.UnixNano())))
-	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, tag))
-	w.Header().Set(cacheControlHeader, "private, max-age=86400")
-	http.ServeContent(w, req, "", info.ModTime, f)
+	serveContent(w, req, hex.EncodeToString(tag[:]), cacheCover, f)
 }

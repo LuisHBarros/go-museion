@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"go-museion/internal/platform/db"
 )
 
 // SessionCleanupInterval is how often RunSessionCleanup purges expired sessions.
@@ -12,7 +14,7 @@ const SessionCleanupInterval = 30 * time.Minute
 // PurgeExpiredSessions deletes every expired session and returns how many.
 func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
 	repo := NewRepository(s.conn, s.dialect)
-	return repo.DeleteExpiredSessions(ctx, time.Now().UTC())
+	return repo.DeleteExpiredSessions(ctx, db.Now())
 }
 
 // RunSessionCleanup purges expired sessions once right away, then every

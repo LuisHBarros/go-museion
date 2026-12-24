@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/storage"
 )
 
 // The named kinds share their code, so one test covers the life of each.
@@ -102,7 +106,7 @@ func TestInvalidInput(t *testing.T) {
 		})
 	}
 	// In particular, a book whose links fail must not stay behind.
-	var list listResponse[bookResponse]
+	var list httpjson.List[bookResponse]
 	if a.do(t, "GET", "books", "", http.StatusOK, &list); list.Total != 0 {
 		t.Errorf("%d books stored by invalid requests", list.Total)
 	}
@@ -152,9 +156,9 @@ func TestBookCRUD(t *testing.T) {
 	}
 
 	// The index means nothing without a series, so it is dropped.
-	body := a.do(t, "PUT", "books/1", `{"title":"Good Omens","format":"pdf","storage_key":"a.pdf","series_index":3,"genre_ids":[2]}`,
+	body := a.do(t, "PUT", "books/1", `{"title":"Good Omens","series_index":3,"genre_ids":[2]}`,
 		http.StatusOK, &updated)
-	if updated.Format != FormatPDF || updated.SeriesIndex != 0 || !slices.Equal(updated.GenreIDs, []int64{2}) {
+	if updated.Title != "Good Omens" || updated.SeriesIndex != 0 || !slices.Equal(updated.GenreIDs, []int64{2}) {
 		t.Errorf("updated = %+v", updated)
 	}
 	for _, want := range []string{`"author_ids":[]`, `"series_id":null`, `"publisher_id":null`, `"published_at":null`} {
@@ -164,14 +168,124 @@ func TestBookCRUD(t *testing.T) {
 	}
 
 	// A failed update changes nothing, links included.
-	a.fails(t, "PUT", "books/1", `{"title":"X","format":"pdf","storage_key":"x","genre_ids":[1,9]}`,
+	a.fails(t, "PUT", "books/1", `{"title":"X","genre_ids":[1,9]}`,
 		http.StatusBadRequest, "unknown author, genre, series or publisher")
 	a.do(t, "GET", "books/1", "", http.StatusOK, &got)
 	if !reflect.DeepEqual(got, updated) {
 		t.Errorf("after a failed update = %+v, want %+v", got, updated)
 	}
-	a.fails(t, "PUT", "books/9", `{"title":"X","format":"pdf","storage_key":"x","genre_ids":[1]}`,
-		http.StatusNotFound, "book not found")
+	a.fails(t, "PUT", "books/9", `{"title":"X","genre_ids":[1]}`, http.StatusNotFound, "book not found")
+}
+
+// The format and the storage key describe the stored file. A client can leave them
+// out or send them back, but not change them.
+func TestUpdateCannotChangeFile(t *testing.T) {
+	a := newTestAPI(t)
+	b := a.imports(t, draft("aa"))
+	path := fmt.Sprintf("books/%d", b.ID)
+	for _, tt := range []struct{ name, fields, want string }{
+		{"another key", `"storage_key":"new"`, "storage_key cannot be changed"},
+		{"the key of the server's covers", `"storage_key":"covers/1/600.jpg"`, "storage_key cannot be changed"},
+		{"another format", `"format":"pdf"`, "format cannot be changed"},
+		{"an unknown format", `"format":"mobi"`, "format cannot be changed"},
+		{"both, one the same", `"format":"epub","storage_key":"new"`, "storage_key cannot be changed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a.fails(t, "PUT", path, `{"title":"New",`+tt.fields+`}`, http.StatusBadRequest, tt.want)
+			if got, err := a.svc.Books.Get(t.Context(), b.ID); err != nil || !reflect.DeepEqual(got, b) {
+				t.Errorf("book = %+v, %v; want it unchanged: %+v", got, err, b)
+			}
+		})
+	}
+	for name, fields := range map[string]string{
+		"left out":  ``,
+		"the same":  `,"format":"epub","storage_key":"` + b.StorageKey + `"`,
+		"both null": `,"format":null,"storage_key":null`,
+		"empty":     `,"format":"","storage_key":""`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got bookResponse
+			a.do(t, "PUT", path, `{"title":"New"`+fields+`}`, http.StatusOK, &got)
+			if got.Title != "New" || got.Format != b.Format || got.StorageKey != b.StorageKey {
+				t.Errorf("book = %+v, want the new title and the same file", got)
+			}
+		})
+	}
+}
+
+// The server keeps its own files under these prefixes. A manual entry there would
+// block a later import, or show the cover of another book.
+func TestCreateRefusesServerKeys(t *testing.T) {
+	a := newTestAPI(t)
+	for _, key := range []string{"books/ab/cd/abcd.epub", "covers/1/600.jpg"} {
+		a.fails(t, "POST", "books", `{"title":"T","format":"epub","storage_key":"`+key+`"}`,
+			http.StatusBadRequest, "storage_key cannot start with books/ or covers/")
+	}
+	a.checkCount(t, 0, "books")
+	a.do(t, "POST", "books", `{"title":"T","format":"epub","storage_key":"mybooks/covers/a.epub"}`, http.StatusCreated, nil)
+}
+
+// A key that no storage takes could never be read, nor corrected later. Whatever Create
+// accepts, a storage must take.
+func TestCreateRefusesKeysNoStorageTakes(t *testing.T) {
+	a := newTestAPI(t)
+	local, err := storage.NewLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]int{
+		"manual//a.pdf":            400,
+		"/a.pdf":                   400,
+		"manual/":                  400,
+		"./a.pdf":                  400,
+		"manual/../a.pdf":          400,
+		"../a.pdf":                 400,
+		".":                        400,
+		`manual\\a.pdf`:            400, // one \, in JSON
+		"a.pdf":                    201,
+		"manual/a.pdf":             201,
+		"manual/Tomo 1, ação.pdf":  201,
+		"manual/..a.pdf":           201,
+		"manual/.hidden/a...b.pdf": 201,
+	} {
+		body := `{"title":"T","format":"pdf","storage_key":"` + key + `"}`
+		if want == 400 {
+			a.fails(t, "POST", "books", body, 400, "storage_key must be a relative path such as comics/one.cbz, without empty, . or .. parts and without \\")
+			continue
+		}
+		var b bookResponse
+		a.do(t, "POST", "books", body, want, &b)
+		if _, _, err := local.Open(t.Context(), b.StorageKey); !errors.Is(err, storage.ErrNotFound) {
+			t.Errorf("open %q: %v, want only that it is missing", b.StorageKey, err)
+		}
+	}
+	a.fails(t, "POST", "books", `{"title":"T","format":"pdf","storage_key":" "}`, 400, "storage_key is required")
+}
+
+// A new column of books has to be added to one of these lists: fixed if it is set
+// only when the book is created or by the server, editable if PUT replaces it.
+func TestBookColumnsAreClassified(t *testing.T) {
+	fixed := []string{
+		"uid", "created_at", "sha256", "size_bytes", "original_name", "format", "storage_key",
+		"cover_key", "storage_backend", "cover_backend",
+	}
+	editable := []string{
+		"updated_at", "title", "sort_title", "slug", "isbn", "description", "language",
+		"series_id", "series_index", "publisher_id", "published_at",
+	}
+	check := func(name string, got, want []string) {
+		t.Helper()
+		got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s columns = %q, want %q", name, got, want)
+		}
+	}
+	check("fixed", booksTable.columns[:booksTable.fixed], fixed)
+	check("editable", booksTable.columns[booksTable.fixed:], editable)
+
+	// The table has only two more: the id, and the text the search derives.
+	a := newTestAPI(t)
+	check("stored", a.bookColumns(t), slices.Concat(fixed, editable, []string{"id", "search_text"}))
 }
 
 func TestBookStorageKeyIsUnique(t *testing.T) {
@@ -220,7 +334,7 @@ func TestList(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
-			var list listResponse[bookResponse]
+			var list httpjson.List[bookResponse]
 			a.do(t, "GET", "books"+tt.query, "", http.StatusOK, &list)
 			var titles []string
 			var authors []int64
@@ -267,7 +381,7 @@ func TestRoutesAreGuarded(t *testing.T) {
 		}
 	}
 	const read, write = http.StatusUnauthorized, http.StatusForbidden
-	NewHandler(NewService(nil, "", nil), nil).Routes(mux, stop(read), stop(write))
+	NewHandler(NewService(nil, "", nil, nil), nil, nil).Routes(mux, stop(read), stop(write))
 	for _, path := range []string{"authors", "genres", "publishers", "series", "books"} {
 		for _, r := range []struct {
 			method, path string

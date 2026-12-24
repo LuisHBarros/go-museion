@@ -39,12 +39,12 @@ func (b fakeBucket) Open(context.Context, string) (io.ReadSeekCloser, storage.Ob
 func TestReaderS3(t *testing.T) {
 	a := newTestAPI(t)
 	a.do(t, "POST", "books", `{"title":"Book","format":"pdf","storage_key":"book.pdf"}`, 201, nil)
-	if err := a.svc.SetStorageBackend(t.Context(), 1, "s3"); err != nil {
+	if err := a.svc.MoveFile(t.Context(), a.files(t, 1), "s3"); err != nil {
 		t.Fatal(err)
 	}
 	stores := storage.NewRegistry(nil)
 	var logs bytes.Buffer
-	h := NewHandler(a.svc, slog.New(slog.NewTextHandler(&logs, nil)))
+	h := NewHandler(a.svc, slog.New(slog.NewTextHandler(&logs, nil)), nil)
 	mux := http.NewServeMux()
 	a.svc.stores = stores
 	h.ReaderRoutes(mux, func(_ string, next http.Handler) http.Handler { return next })
@@ -83,7 +83,7 @@ func TestOpenFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(a.conn, a.svc.dialect, storage.NewRegistry(local))
+	svc := NewService(a.conn, a.svc.dialect, storage.NewRegistry(local), slog.New(slog.DiscardHandler))
 	if err = local.Put(t.Context(), b.StorageKey, bytes.NewBufferString("file"), 4); err != nil {
 		t.Fatal(err)
 	}

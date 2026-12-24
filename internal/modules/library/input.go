@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/storage"
 )
 
 // Maximum lengths in characters. The VARCHAR columns of the MySQL schema use the
@@ -53,7 +54,8 @@ type SeriesInput struct {
 }
 
 // BookInput is what a client can set on a book. PublishedAt is a date such as
-// "1937-09-21", or empty. SeriesIndex is ignored without a SeriesID.
+// "1937-09-21", or empty. SeriesIndex is ignored without a SeriesID. Format and
+// StorageKey are set once, when the book is created.
 type BookInput struct {
 	Title       string  `json:"title"`
 	ISBN        string  `json:"isbn"`
@@ -146,6 +148,35 @@ func buildBook(in BookInput) (*Book, error) {
 		checkText("language", b.Language, maxLanguageLength),
 		checkText("description", b.Description, maxDescriptionLength),
 	)
+}
+
+// checkManualKey refuses the storage keys that no storage takes: the book could never be
+// read, and its key cannot be changed later. It also refuses those the server gives to
+// its own files. A client's book there would block a later import of the same file, or
+// show the cover of another book. Without a key there is nothing to check here: buildBook
+// says that it is required.
+func checkManualKey(in BookInput) error {
+	if strings.TrimSpace(in.StorageKey) != "" && !storage.ValidKey(in.StorageKey) {
+		return &InputError{Field: "storage_key", Reason: "must be a relative path such as comics/one.cbz, without empty, . or .. parts and without \\"}
+	}
+	if strings.HasPrefix(in.StorageKey, api.BookKeyPrefix) || strings.HasPrefix(in.StorageKey, api.CoverKeyPrefix) {
+		return &InputError{Field: "storage_key", Reason: "cannot start with " + api.BookKeyPrefix + " or " + api.CoverKeyPrefix}
+	}
+	return nil
+}
+
+// keepFile fills in the format and the storage key of the stored book. They describe
+// its file, so in may repeat them or leave them out, but not change them. An empty one
+// counts as left out: no book has one, so it cannot be meant as a new value.
+func keepFile(in BookInput, stored *Book) (BookInput, error) {
+	if in.Format != "" && in.Format != stored.Format {
+		return in, &InputError{Field: "format", Reason: "cannot be changed"}
+	}
+	if in.StorageKey != "" && in.StorageKey != stored.StorageKey {
+		return in, &InputError{Field: "storage_key", Reason: "cannot be changed"}
+	}
+	in.Format, in.StorageKey = stored.Format, stored.StorageKey
+	return in, nil
 }
 
 // checkName also rejects names such as "???", whose empty slug would make them

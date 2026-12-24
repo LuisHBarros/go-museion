@@ -21,8 +21,8 @@ func TestRegisterFollowsRegistrationMode(t *testing.T) {
 	svc := newTestService(t)
 	testOptions(svc).set(closeRegistration)
 
-	// The first account is always allowed, even while registration is closed.
-	first, err := svc.Register(ctx, "owner", "owner@example.com", testPassword)
+	// The setup token is enough for the first account, even while registration is closed.
+	first, err := svc.Register(ctx, "owner", "owner@example.com", testPassword, testSetupToken)
 	if err != nil {
 		t.Fatalf("first registration: %v", err)
 	}
@@ -30,12 +30,12 @@ func TestRegisterFollowsRegistrationMode(t *testing.T) {
 		t.Errorf("first user role = %v, want %v", first.Role, RoleSudo)
 	}
 
-	if u, err := svc.Register(ctx, "reader", "reader@example.com", testPassword); u != nil || !errors.Is(err, ErrRegistrationClosed) {
+	if u, err := svc.Register(ctx, "reader", "reader@example.com", testPassword, testSetupToken); u != nil || !errors.Is(err, ErrRegistrationClosed) {
 		t.Fatalf("second registration while closed = %v, %v; want ErrRegistrationClosed", u, err)
 	}
 
 	testOptions(svc).set(func(o *settingsapi.ServerOptions) { o.RegistrationOpen = true })
-	second, err := svc.Register(ctx, "reader", "reader@example.com", testPassword)
+	second, err := svc.Register(ctx, "reader", "reader@example.com", testPassword, testSetupToken)
 	if err != nil {
 		t.Fatalf("second registration while open: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestRegisterClosedHidesTakenAccounts(t *testing.T) {
 		{"newcomer", "owner@example.com"}, // taken email
 		{"newcomer", "new@example.com"},   // nothing taken
 	} {
-		if _, err := svc.Register(ctx, c.username, c.email, testPassword); !errors.Is(err, ErrRegistrationClosed) {
+		if _, err := svc.Register(ctx, c.username, c.email, testPassword, testSetupToken); !errors.Is(err, ErrRegistrationClosed) {
 			t.Errorf("Register(%q, %q) = %v, want ErrRegistrationClosed", c.username, c.email, err)
 		}
 	}

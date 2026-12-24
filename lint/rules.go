@@ -41,7 +41,8 @@ func deferCancel(m dsl.Matcher) {
 // It does not follow variables: a query that is put together first and then passed
 // to QueryContext by name is only seen if it goes through Rebind. Two places are
 // exempt: platform/db, which gets its queries from the others, and the generic
-// library.Repository, whose table and column names are constants in table.go.
+// library.Repository, whose table and column names are constants in table.go. A
+// query from db.Dialect.Upsert is fine too: it only has the names it is given.
 func constantSQL(m dsl.Matcher) {
 	m.Import("fmt")
 
@@ -59,7 +60,7 @@ func constantSQL(m dsl.Matcher) {
 		`$_.QueryRow($_, $_, $q, $*_)`,
 		`$_.Exec($_, $_, $q, $*_)`,
 	).
-		Where(!m["q"].Const && !exempt(m)).
+		Where(!m["q"].Const && !m["q"].Text.Matches(`^\w+(\.\w+)*\.Upsert\(`) && !exempt(m)).
 		At(m["q"]).
 		Report(message)
 
@@ -123,4 +124,65 @@ func deferClose(m dsl.Matcher) {
 			!m.File().Name.Matches(`_test\.go$`)).
 		At(m["f"]).
 		Report(`defer the Close of $f, or return it, right after checking $err`)
+}
+
+// savedTime wants the current time from db.Now, in UTC and in the microseconds that
+// every database keeps: the answer with a time that was just saved is then the same as
+// a later one. No other tool has this rule.
+//
+// It does not see time.Now() kept in a variable and changed to UTC later.
+func savedTime(m dsl.Matcher) {
+	m.Import("time")
+
+	m.Match(`time.Now().UTC()`).
+		Where(m.File().PkgPath.Matches(`/internal/modules/`) && !m.File().Name.Matches(`_test\.go$`)).
+		Report(`use db.Now(), which has the precision that the databases keep`)
+}
+
+// noModTime wants content served from a module without the time of its file. Their URLs
+// have the id of a book, which SQLite gives to the next one after a delete: if both files
+// have the same time, a browser that asks with If-Modified-Since is told to keep the old
+// one. An ETag made from the content or the uid tells them apart. No other tool has this
+// rule.
+//
+// It does not see a Last-Modified header that is set by hand.
+func noModTime(m dsl.Matcher) {
+	m.Import("net/http")
+
+	m.Match(`http.ServeContent($_, $_, $_, $time, $_)`).
+		Where(!m["time"].Text.Matches(`^time\.Time\{\}$`) && m.File().PkgPath.Matches(`/internal/modules/`)).
+		At(m["time"]).
+		Report(`pass time.Time{} and set an ETag; another book can get this URL and have a file of the same time`)
+
+	m.Match(`http.ServeFile($*_)`, `http.ServeFileFS($*_)`).
+		Where(m.File().PkgPath.Matches(`/internal/modules/`)).
+		Report(`use http.ServeContent with time.Time{} and an ETag; another book can get this URL and have a file of the same time`)
+}
+
+// logDuration wants the unit of a duration in the name of its field. slog.Duration writes
+// 230.312µs as text, but 230312 as JSON: nanoseconds, which nothing says. Tests are exempt.
+//
+// It does not see a duration passed as a plain value, as in log.Info("m", "took", d).
+func logDuration(m dsl.Matcher) {
+	m.Import("log/slog")
+
+	m.Match(`slog.Duration($name, $d)`).
+		Where(!m.File().Name.Matches(`_test\.go$`)).
+		Report(`use slog.Float64("..._ms", ...): in JSON, slog.Duration is nanoseconds without a unit`)
+}
+
+// noURLInLogs keeps the query string of a request out of the logs: it has the signature
+// of a signed link, which opens the file for whoever reads the log. The route is in
+// r.Pattern, and an error may add r.URL.Path.
+//
+// It looks at the text of the call that logs, or of log.With. It does not follow variables,
+// nor see a URL inside an error.
+func noURLInLogs(m dsl.Matcher) {
+	m.Import("log/slog")
+
+	const query = `\.(RequestURI|RawQuery|URL\.(String|Query|RequestURI|Redacted)\(|URL\s*[,)])`
+	m.Match(`$log.$_($*_)`).
+		Where((m["log"].Type.Is(`*slog.Logger`) || m["log"].Text.Matches(`^slog$`)) &&
+			m["$$"].Text.Matches(query)).
+		Report(`a query string can have the signature of a signed link; log r.Pattern or r.URL.Path`)
 }

@@ -5,27 +5,49 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
+	"time"
 
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 )
 
+const defaultPageSize = 50
+
+// A comic page can take comic.MaxPageSize until it is sent. maxComics are read at once,
+// and the memory of those read and sent is a server option. The wait is below the
+// server's write timeout, or the client would never get the answer.
 const (
-	defaultPageSize = 50
-	maxPageSize     = 200
+	maxComics = 4
+	comicWait = 5 * time.Second
 )
+
+// Does not compile if the client could no longer get the answer.
+const _ = uint64(httpserver.WriteTimeout - comicWait - time.Second)
 
 // Handler exposes the library service over HTTP.
 type Handler struct {
-	indexes pageCache
-	svc     *Service
-	log     *slog.Logger
+	indexes    pageCache
+	comics     *limit.Limiter // pages and indexes being read, for the whole server
+	pageMemory *limit.Budget  // bytes of pages being read or sent, for the whole server
+	svc        *Service
+	log        *slog.Logger
 }
 
 // NewHandler returns a Handler for svc. Clients only see a generic message for
-// unexpected errors; the cause goes to log.
-func NewHandler(svc *Service, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+// unexpected errors; the cause goes to log. opts gives the memory for comic pages; nil
+// means its default.
+func NewHandler(svc *Service, log *slog.Logger, opts settingsapi.Options) *Handler {
+	memory := func() int64 { return settingsapi.DefaultComicMemoryMB << 20 }
+	if opts != nil {
+		memory = func() int64 { return opts.Current().ComicMemoryBytes }
+	}
+	return &Handler{
+		svc: svc, log: log,
+		comics:     limit.New(maxComics, comicWait),
+		pageMemory: limit.NewBudget(memory, comicWait),
+	}
 }
 
 // Guard wraps a handler to decide which requests reach it.
@@ -37,8 +59,11 @@ type Guard = func(http.Handler) http.Handler
 //	GET    /library/books?limit=50&offset=0 -> 200 {items, total}
 //	GET    /library/books/{id}              -> 200 book
 //	POST   /library/books       {title,...} -> 201 book
-//	PUT    /library/books/{id}  {title,...} -> 200 book; omitted fields are cleared
-//	DELETE /library/books/{id}              -> 204
+//	PUT    /library/books/{id}  {title,...} -> 200 book; omitted fields are cleared,
+//	                                           except the format and storage_key of a
+//	                                           book, which cannot change
+//	DELETE /library/books/{id}              -> 204; the file and covers of a book go too,
+//	                                           unless it is a manual entry
 //
 // canRead guards the GET routes and canWrite the others. They are parameters
 // because modules do not import each other.
@@ -78,20 +103,9 @@ type resource[T, In, Out any] struct {
 	log     *slog.Logger
 }
 
-type listResponse[Out any] struct {
-	Items []Out `json:"items"`
-	Total int64 `json:"total"`
-}
-
 func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
-	limit, ok := queryInt(r, "limit", defaultPageSize)
-	if !ok || limit < 1 || limit > maxPageSize {
-		httpjson.Error(w, http.StatusBadRequest, "limit must be a number from 1 to "+strconv.Itoa(maxPageSize))
-		return
-	}
-	offset, ok := queryInt(r, "offset", 0)
-	if !ok || offset < 0 {
-		httpjson.Error(w, http.StatusBadRequest, "offset must be a number from 0")
+	limit, offset, ok := httpjson.Page(w, r, defaultPageSize)
+	if !ok {
 		return
 	}
 	var filter bookFilter
@@ -112,11 +126,11 @@ func (res resource[T, In, Out]) list(w http.ResponseWriter, r *http.Request) {
 	for i, item := range items {
 		out[i] = res.respond(r.Context(), item)
 	}
-	httpjson.Write(w, http.StatusOK, listResponse[Out]{Items: out, Total: total})
+	httpjson.Write(w, http.StatusOK, httpjson.List[Out]{Items: out, Total: total})
 }
 
 func (res resource[T, In, Out]) get(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := httpjson.PathID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -142,7 +156,7 @@ func (res resource[T, In, Out]) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (res resource[T, In, Out]) update(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := httpjson.PathID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -159,7 +173,7 @@ func (res resource[T, In, Out]) update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (res resource[T, In, Out]) delete(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	id, ok := httpjson.PathID(w, r, "id")
 	if !ok {
 		return
 	}
@@ -178,6 +192,9 @@ func (res resource[T, In, Out]) fail(w http.ResponseWriter, r *http.Request, err
 		return
 	}
 	switch {
+	case errors.Is(err, limit.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		httpjson.Error(w, http.StatusServiceUnavailable, "the server is busy, try again later")
 	case errors.Is(err, ErrNotFound):
 		httpjson.Error(w, http.StatusNotFound, res.name+" not found")
 	case errors.Is(err, ErrExists):
@@ -196,24 +213,4 @@ func (res resource[T, In, Out]) fail(w http.ResponseWriter, r *http.Request, err
 			"method", r.Method, "path", r.URL.Path, "err", err)
 		httpjson.Error(w, http.StatusInternalServerError, "internal error")
 	}
-}
-
-// pathID reads {id} from the path, answering 400 itself on failure.
-func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id < 1 {
-		httpjson.Error(w, http.StatusBadRequest, "invalid id")
-		return 0, false
-	}
-	return id, true
-}
-
-// queryInt reads a number from the query string, or def when it is absent.
-func queryInt(r *http.Request, key string, def int) (int, bool) {
-	s := r.URL.Query().Get(key)
-	if s == "" {
-		return def, true
-	}
-	n, err := strconv.Atoi(s)
-	return n, err == nil
 }

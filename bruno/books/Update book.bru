@@ -20,8 +20,6 @@ body:json {
     "isbn": "9780261103283",
     "description": "Bilbo's journey",
     "language": "en",
-    "format": "epub",
-    "storage_key": "books/the-hobbit.epub",
     "series_id": {{seriesId}},
     "series_index": 1,
     "publisher_id": {{publisherId}},
@@ -36,5 +34,7 @@ assert {
 }
 
 docs {
-  Sudo only. Omitted fields are cleared.
+  Sudo only. Omitted fields are cleared, except `format` and `storage_key`: they
+  describe the stored file, and another value answers 400. An empty one counts as
+  omitted.
 }

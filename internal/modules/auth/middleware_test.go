@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go-museion/internal/modules/auth/api"
 )
 
 func TestUserFromContext(t *testing.T) {
@@ -137,7 +139,7 @@ func TestRequireAuthDatabaseError(t *testing.T) {
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"internal error"}` {
 		t.Errorf("body = %s, want a generic error", got)
 	}
-	if !strings.Contains(logs.String(), "no such table") {
+	if !strings.Contains(logs.String(), "query session: ") {
 		t.Errorf("the cause was not logged:\n%s", logs)
 	}
 }
@@ -168,5 +170,29 @@ func TestRequireRole(t *testing.T) {
 				t.Errorf("got user %q, status %d; want %q, %d", user, rec.Code, tt.wantUser, tt.wantStatus)
 			}
 		})
+	}
+}
+
+func TestRequireAuthSetsPrincipal(t *testing.T) {
+	h, _ := newMiddlewareTest(t)
+	if p, ok := api.PrincipalFrom(t.Context()); ok {
+		t.Errorf("principal without a login: %+v", p)
+	}
+	for token, want := range map[string]string{"alice-token": "alice user", "root-token": "root sudo"} {
+		var got string
+		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			p, ok := api.PrincipalFrom(r.Context())
+			user, _ := UserFromContext(r.Context())
+			if !ok || p.UserID != user.ID {
+				t.Errorf("principal = %+v, %v; want user %d", p, ok, user.ID)
+			}
+			got = user.Username + " " + p.Role
+		})
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		h.RequireAuth(next).ServeHTTP(httptest.NewRecorder(), req)
+		if got != want {
+			t.Errorf("%s: got %q, want %q", token, got, want)
+		}
 	}
 }

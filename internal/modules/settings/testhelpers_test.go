@@ -7,42 +7,20 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"go-museion/internal/modules/library/api"
-	"go-museion/internal/platform/db"
+	settingsapi "go-museion/internal/modules/settings/api"
+	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
 )
 
 var discard = slog.New(slog.DiscardHandler)
-
-// newTestDB returns an SQLite database with the storage migrations applied.
-func newTestDB(t *testing.T) (*sql.DB, db.Dialect) {
-	t.Helper()
-	conn, dialect, err := db.Open(t.Context(), db.Options{
-		Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	for _, f := range []string{"0002_library.up.sql", "0003_ingest.up.sql", "0004_storage.up.sql", "0005_server_options.up.sql"} {
-		body, err := os.ReadFile(filepath.Join("../../../migrations/sqlite", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.ExecContext(t.Context(), string(body)); err != nil {
-			t.Fatalf("apply %s: %v", f, err)
-		}
-	}
-	return conn, dialect
-}
 
 func newTestLocal(t *testing.T) *storage.Local {
 	t.Helper()
@@ -53,6 +31,20 @@ func newTestLocal(t *testing.T) *storage.Local {
 	return s
 }
 
+// fixedOptions are server options that do not change.
+type fixedOptions settingsapi.ServerOptions
+
+func (o fixedOptions) Current() settingsapi.ServerOptions { return settingsapi.ServerOptions(o) }
+
+// changingOptions are server options whose cleanup interval changes.
+type changingOptions struct{ every atomic.Int64 }
+
+func (o *changingOptions) set(d time.Duration) { o.every.Store(int64(d)) }
+
+func (o *changingOptions) Current() settingsapi.ServerOptions {
+	return settingsapi.ServerOptions{CleanupInterval: time.Duration(o.every.Load())}
+}
+
 // fakeS3 is a local folder that stands for an S3 bucket. Check returns checkErr.
 type fakeS3 struct {
 	*storage.Local
@@ -61,7 +53,7 @@ type fakeS3 struct {
 
 func (f *fakeS3) Check(context.Context) error { return f.checkErr }
 
-// testEnv is a Service over SQLite, a fake catalog and two local folders, the
+// testEnv is a Service over a database, a fake catalog and two local folders, the
 // "local" and the "s3" backends.
 type testEnv struct {
 	svc      *Service
@@ -69,6 +61,7 @@ type testEnv struct {
 	registry *storage.Registry
 	catalog  *fakeCatalog
 	local    *storage.Local
+	localDir string
 	s3       *fakeS3
 
 	mu          sync.Mutex
@@ -79,16 +72,22 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	conn, dialect := newTestDB(t)
+	conn, dialect := dbtest.Open(t)
+	localDir := t.TempDir()
+	local, err := storage.NewLocal(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &testEnv{
 		conn:        conn,
-		local:       newTestLocal(t),
+		local:       local,
+		localDir:    localDir,
 		s3:          &fakeS3{Local: newTestLocal(t)},
 		catalog:     newFakeCatalog(),
 		credentials: true,
 	}
 	e.registry = storage.NewRegistry(e.local)
-	e.svc = NewService(conn, dialect, e.registry, e.catalog, discard)
+	e.svc = NewService(conn, dialect, e.registry, e.catalog, nil, discard)
 	e.svc.newS3 = func(_ context.Context, opts storage.S3Options) (s3Storage, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -131,13 +130,15 @@ func (e *testEnv) configureS3(t *testing.T, active bool) {
 	}
 }
 
-// fakeCatalog keeps where the files of some books are. afterSet, if set, runs
-// after each Set*Backend call.
+// fakeCatalog keeps where the files of some books are. beforeMove, if set, runs
+// before each MoveFile and MoveCover, once the files are copied.
 type fakeCatalog struct {
-	mu       sync.Mutex
-	books    map[int64]api.StoredFiles
-	listErr  error
-	afterSet func(id int64)
+	api.Catalog // what is not implemented here panics
+
+	mu         sync.Mutex
+	books      map[int64]api.StoredFiles
+	listErr    error
+	beforeMove func(id int64, key string)
 }
 
 func newFakeCatalog() *fakeCatalog { return &fakeCatalog{books: map[int64]api.StoredFiles{}} }
@@ -167,15 +168,15 @@ func (c *fakeCatalog) BookIDBySHA256(context.Context, string) (int64, bool, erro
 	return 0, false, errors.New("not implemented")
 }
 
-func (c *fakeCatalog) ImportBook(context.Context, api.BookDraft) (int64, error) {
-	return 0, errors.New("not implemented")
+func (c *fakeCatalog) ImportBook(context.Context, api.BookDraft) (id int64, uid string, err error) {
+	return 0, "", errors.New("not implemented")
 }
 
-func (c *fakeCatalog) SetCover(_ context.Context, id int64, key, backend string) error {
+func (c *fakeCatalog) SetCover(_ context.Context, id int64, uid, key, backend string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f, ok := c.books[id]
-	if !ok {
+	if !ok || f.BookUID != uid {
 		return api.ErrNotFound
 	}
 	f.CoverKey, f.CoverBackend = key, backend
@@ -191,6 +192,24 @@ func (c *fakeCatalog) BookFiles(_ context.Context, id int64) (api.StoredFiles, e
 		return api.StoredFiles{}, api.ErrNotFound
 	}
 	return f, nil
+}
+
+func (c *fakeCatalog) KeysInUse(_ context.Context, backend string, keys []string) (map[string]bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.listErr != nil {
+		return nil, c.listErr
+	}
+	used := map[string]bool{}
+	for _, f := range c.books {
+		for _, key := range keys {
+			if f.StorageBackend == backend && f.StorageKey == key ||
+				f.CoverBackend == backend && f.CoverKey == api.CoverKeyNextTo(key, api.CoverLargeWidth) {
+				used[key] = true
+			}
+		}
+	}
+	return used, nil
 }
 
 func notOn(f api.StoredFiles, target string) bool {
@@ -225,29 +244,40 @@ func (c *fakeCatalog) CountFilesToMove(_ context.Context, target string) (int64,
 	return n, nil
 }
 
-func (c *fakeCatalog) SetStorageBackend(_ context.Context, id int64, backend string) error {
-	return c.set(id, func(f *api.StoredFiles) { f.StorageBackend = backend })
+func (c *fakeCatalog) MoveFile(_ context.Context, book api.StoredFiles, to string) error {
+	return c.move(book, book.StorageKey, func(f *api.StoredFiles) bool {
+		ok := f.StorageKey == book.StorageKey && f.StorageBackend == book.StorageBackend
+		if ok {
+			f.StorageBackend = to
+		}
+		return ok
+	})
 }
 
-func (c *fakeCatalog) SetCoverBackend(_ context.Context, id int64, backend string) error {
-	return c.set(id, func(f *api.StoredFiles) { f.CoverBackend = backend })
+func (c *fakeCatalog) MoveCover(_ context.Context, book api.StoredFiles, to string) error {
+	return c.move(book, book.CoverKey, func(f *api.StoredFiles) bool {
+		ok := f.CoverKey == book.CoverKey && f.CoverBackend == book.CoverBackend
+		if ok {
+			f.CoverBackend = to
+		}
+		return ok
+	})
 }
 
-func (c *fakeCatalog) set(id int64, change func(*api.StoredFiles)) error {
-	c.mu.Lock()
-	f, ok := c.books[id]
-	if ok {
-		change(&f)
-		c.books[id] = f
+func (c *fakeCatalog) move(book api.StoredFiles, key string, change func(*api.StoredFiles) bool) error {
+	if c.beforeMove != nil {
+		c.beforeMove(book.BookID, key)
 	}
-	after := c.afterSet
-	c.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f, ok := c.books[book.BookID]
 	if !ok {
 		return api.ErrNotFound
 	}
-	if after != nil {
-		after(id)
+	if f.BookUID != book.BookUID || !change(&f) {
+		return api.ErrChanged
 	}
+	c.books[book.BookID] = f
 	return nil
 }
 

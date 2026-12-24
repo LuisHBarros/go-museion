@@ -1,15 +1,19 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 func TestImportBookBackend(t *testing.T) {
@@ -31,14 +35,14 @@ func TestImportBookBackend(t *testing.T) {
 func TestUpdateKeepsBackends(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	if err := a.svc.SetStorageBackend(t.Context(), b.ID, api.BackendS3); err != nil {
+	if err := a.svc.MoveFile(t.Context(), a.files(t, b.ID), api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.svc.SetCover(t.Context(), b.ID, "c.jpg", api.BackendS3); err != nil {
+	if err := a.svc.SetCover(t.Context(), b.ID, b.UID, "c.jpg", api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	var got bookResponse
-	a.do(t, "PUT", fmt.Sprintf("books/%d", b.ID), `{"title":"New","format":"epub","storage_key":"k"}`, http.StatusOK, &got)
+	a.do(t, "PUT", fmt.Sprintf("books/%d", b.ID), `{"title":"New"}`, http.StatusOK, &got)
 	if got.StorageBackend != api.BackendS3 {
 		t.Errorf("storage_backend = %q, want s3", got.StorageBackend)
 	}
@@ -48,15 +52,32 @@ func TestUpdateKeepsBackends(t *testing.T) {
 	}
 }
 
+func TestBookUID(t *testing.T) {
+	a := newTestAPI(t)
+	b := a.imports(t, draft("aa"))
+	if got := a.uid(t, b.ID); got != b.UID {
+		t.Errorf("uid = %q, want %q", got, b.UID)
+	}
+	// SQLite gives the same id to the next book, which must have another uid.
+	a.do(t, "DELETE", fmt.Sprintf("books/%d", b.ID), "", http.StatusNoContent, nil)
+	if uid, err := a.svc.BookUID(t.Context(), b.ID); uid != "" || err != nil {
+		t.Errorf("uid of a deleted book = %q, %v; want none", uid, err)
+	}
+	next := a.imports(t, draft("aa"))
+	if next.UID == b.UID || a.dialect == db.SQLite && next.ID != b.ID {
+		t.Errorf("next book = %d %q, want a uid other than %q, and on SQLite the id %d", next.ID, next.UID, b.UID, b.ID)
+	}
+}
+
 func TestBookFiles(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	if err := a.svc.SetCover(t.Context(), b.ID, "covers/1/600.jpg", api.BackendS3); err != nil {
+	if err := a.svc.SetCover(t.Context(), b.ID, b.UID, "covers/1/600.jpg", api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	got, err := a.svc.BookFiles(t.Context(), b.ID)
 	want := api.StoredFiles{
-		BookID: b.ID, StorageKey: b.StorageKey, StorageBackend: api.BackendLocal,
+		BookID: b.ID, BookUID: b.UID, StorageKey: b.StorageKey, StorageBackend: api.BackendLocal,
 		CoverKey: "covers/1/600.jpg", CoverBackend: api.BackendS3,
 	}
 	if err != nil || got != want {
@@ -67,36 +88,95 @@ func TestBookFiles(t *testing.T) {
 	}
 }
 
-func TestSetBackends(t *testing.T) {
+func TestMoveFileAndCover(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	checkSetBackend(t, "storage_backend", b.ID, func(id int64, backend string) error {
-		return a.svc.SetStorageBackend(t.Context(), id, backend)
+	const coverKey = "covers/1/600.jpg"
+	if err := a.svc.SetCover(t.Context(), b.ID, b.UID, coverKey, api.BackendLocal); err != nil {
+		t.Fatal(err)
+	}
+	before, err := a.svc.Books.Get(t.Context(), b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := a.files(t, b.ID)
+	checkMove(t, "storage_backend", files, a.svc.MoveFile, func(f *api.StoredFiles) (key, backend *string) {
+		return &f.StorageKey, &f.StorageBackend
 	})
-	checkSetBackend(t, "cover_backend", b.ID, func(id int64, backend string) error {
-		return a.svc.SetCoverBackend(t.Context(), id, backend)
+	checkMove(t, "cover_backend", files, a.svc.MoveCover, func(f *api.StoredFiles) (key, backend *string) {
+		return &f.CoverKey, &f.CoverBackend
 	})
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
-	if err != nil || got.StorageBackend != api.BackendS3 || got.CoverBackend != api.BackendS3 || !got.UpdatedAt.Equal(b.UpdatedAt) {
-		t.Errorf("book = %+v, %v; want both on s3 and updated_at kept", got, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each refused move left the book as it was, and the last one only changed this.
+	before.StorageBackend, before.CoverBackend = api.BackendS3, api.BackendS3
+	if !reflect.DeepEqual(got, before) {
+		t.Errorf("book = %+v, want %+v", got, before)
 	}
 }
 
-// checkSetBackend moves the book with this id to s3 with set, and checks the
-// errors set returns for an unknown book and an empty backend.
-func checkSetBackend(t *testing.T, field string, id int64, set func(id int64, backend string) error) {
+type moveFunc func(ctx context.Context, book api.StoredFiles, to string) error
+
+// checkMove moves book from local to s3, after the moves that must be refused. fields
+// returns where a StoredFiles has the key and the backend that move uses.
+func checkMove(t *testing.T, field string, book api.StoredFiles, move moveFunc, fields func(*api.StoredFiles) (key, backend *string)) {
 	t.Helper()
-	for range 2 { // the same backend again is not an error
-		if err := set(id, api.BackendS3); err != nil {
-			t.Fatalf("%s: %v", field, err)
+	const local, s3 = api.BackendLocal, api.BackendS3
+	with := func(id int64, uid, key, backend string) api.StoredFiles {
+		b := book
+		b.BookID, b.BookUID = id, uid
+		k, from := fields(&b)
+		*from = backend
+		if key != "" {
+			*k = key
+		}
+		return b
+	}
+	id, uid := book.BookID, book.BookUID
+	for _, tt := range []struct {
+		name string
+		book api.StoredFiles
+		to   string
+		want error
+	}{
+		{"another key", with(id, uid, "other", local), s3, api.ErrChanged},
+		{"another backend", with(id, uid, "", s3), local, api.ErrChanged},
+		{"the book that had the id before", with(id, "before", "", local), s3, api.ErrChanged},
+		{"unknown book", with(99, uid, "", local), s3, api.ErrNotFound},
+		{"as recorded", with(id, uid, "", local), s3, nil},
+		{"moved already", with(id, uid, "", local), s3, api.ErrChanged},
+	} {
+		if err := move(t.Context(), tt.book, tt.to); !errors.Is(err, tt.want) {
+			t.Errorf("%s, %s: %v, want %v", field, tt.name, err, tt.want)
 		}
 	}
-	if err := set(99, api.BackendS3); !errors.Is(err, api.ErrNotFound) {
-		t.Errorf("%s of an unknown book: %v, want ErrNotFound", field, err)
+	for _, err := range []error{move(t.Context(), with(id, uid, "", ""), s3), move(t.Context(), with(id, uid, "", s3), "")} {
+		if inputErr, ok := errors.AsType[*api.InputError](err); !ok || inputErr.Error() != field+" must be local or s3" {
+			t.Errorf("empty %s: %v, want an input error", field, err)
+		}
 	}
-	err := set(id, "")
-	if inputErr, ok := errors.AsType[*api.InputError](err); !ok || inputErr.Error() != field+" must be local or s3" {
-		t.Errorf("empty %s: %v, want an input error", field, err)
+}
+
+// A cover made for a deleted book must not go to the next one with its id.
+func TestSetCoverOfReplacedBook(t *testing.T) {
+	dbtest.SQLiteOnly(t, "only SQLite gives the id of a deleted row to the next one")
+	a := newTestAPI(t)
+	old := a.imports(t, draft("aa"))
+	a.do(t, "DELETE", fmt.Sprintf("books/%d", old.ID), "", http.StatusNoContent, nil)
+	setCover := func() error {
+		return a.svc.SetCover(t.Context(), old.ID, old.UID, "covers/old/600.jpg", api.BackendLocal)
+	}
+	if err := setCover(); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("cover of a deleted book: %v, want ErrNotFound", err)
+	}
+	next := a.imports(t, draft("bb"))
+	if err := setCover(); next.ID != old.ID || !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("cover of a replaced book: %v, want ErrNotFound", err)
+	}
+	if files, err := a.svc.BookFiles(t.Context(), next.ID); err != nil || files.CoverKey != "" {
+		t.Errorf("files = %+v, %v; want no cover", files, err)
 	}
 }
 
@@ -106,11 +186,11 @@ func (a *testAPI) importOn(t *testing.T, sum, storage, cover string) {
 	t.Helper()
 	d := draft(sum)
 	d.StorageBackend = storage
-	id := a.imports(t, d).ID
+	b := a.imports(t, d)
 	if cover == "" {
 		return
 	}
-	if err := a.svc.SetCover(t.Context(), id, fmt.Sprintf("covers/%d/600.jpg", id), cover); err != nil {
+	if err := a.svc.SetCover(t.Context(), b.ID, b.UID, fmt.Sprintf("covers/%d/600.jpg", b.ID), cover); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -153,7 +233,7 @@ func TestFilesToMove(t *testing.T) {
 	}
 	files, err := a.svc.FilesToMove(t.Context(), api.BackendS3, 1, 1)
 	want := api.StoredFiles{
-		BookID: 2, StorageKey: draft("a2").StorageKey, StorageBackend: api.BackendS3,
+		BookID: 2, BookUID: a.uid(t, 2), StorageKey: draft("a2").StorageKey, StorageBackend: api.BackendS3,
 		CoverKey: "covers/2/600.jpg", CoverBackend: api.BackendLocal,
 	}
 	if err != nil || len(files) != 1 || files[0] != want {
@@ -182,12 +262,13 @@ func TestFilesDatabaseErrors(t *testing.T) {
 	if err := a.conn.Close(); err != nil {
 		t.Fatal(err)
 	}
+	_, uidErr := a.svc.BookUID(t.Context(), 1)
 	_, filesErr := a.svc.BookFiles(t.Context(), 1)
 	_, listErr := a.svc.FilesToMove(t.Context(), api.BackendS3, 0, 10)
 	_, countErr := a.svc.CountFilesToMove(t.Context(), api.BackendS3)
-	storageErr := a.svc.SetStorageBackend(t.Context(), 1, api.BackendS3)
-	coverErr := a.svc.SetCoverBackend(t.Context(), 1, api.BackendS3)
-	for _, err := range []error{filesErr, listErr, countErr, storageErr, coverErr} {
+	fileErr := a.svc.MoveFile(t.Context(), api.StoredFiles{BookID: 1, BookUID: "uid", StorageKey: "k", StorageBackend: api.BackendLocal}, api.BackendS3)
+	coverErr := a.svc.SetCover(t.Context(), 1, "uid", "c.jpg", api.BackendS3)
+	for _, err := range []error{uidErr, filesErr, listErr, countErr, fileErr, coverErr} {
 		if err == nil || errors.Is(err, api.ErrNotFound) {
 			t.Errorf("error = %v, want the cause", err)
 		}
@@ -223,13 +304,13 @@ func TestStorageMigrationConstraints(t *testing.T) {
 			backend, bucket, region, endpoint, prefix, pathStyle, n, err)
 	}
 
-	migrate(t, a.conn, "0004_storage.down.sql")
-	var columns int
-	if err := a.conn.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM pragma_table_info('books')
-		WHERE name IN ('storage_backend', 'cover_backend')`).Scan(&columns); err != nil || columns != 0 {
-		t.Errorf("%d columns left, %v", columns, err)
+	dbtest.Migrate(t, a.conn, a.dialect, "0004_storage.down.sql")
+	for _, column := range []string{"storage_backend", "cover_backend"} {
+		if slices.Contains(a.bookColumns(t), column) {
+			t.Errorf("column %s is left", column)
+		}
 	}
-	migrate(t, a.conn, "0004_storage.up.sql")
+	dbtest.Migrate(t, a.conn, a.dialect, "0004_storage.up.sql")
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
 	if err != nil || got.Title != b.Title || got.StorageBackend != api.BackendLocal || got.CoverBackend != api.BackendLocal {
 		t.Errorf("book = %+v, %v; want it kept, on the local disk", got, err)

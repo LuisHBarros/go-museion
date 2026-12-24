@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/httpjson"
 )
 
@@ -32,33 +33,39 @@ func NewServerHandler(opts *ServerOptions, users Users, log *slog.Logger) *Serve
 // Routes registers the server options endpoints on mux. GET /setup is public;
 // the others are guarded by canChange:
 //
-//	GET /setup             -> 200 {needs_setup, server_name, registration_open}
+//	GET /setup             -> 200 {needs_setup, setup_token_required, server_name,
+//	                          registration_open}
 //	GET /settings/server   -> 200 options
 //	PUT /settings/server   -> 200 options; every field is replaced, and a null or
 //	                          omitted upload_max_mb or scan_interval_minutes
-//	                          means the value from the environment
+//	                          means the value from the environment; an omitted
+//	                          cleanup_interval_hours turns scheduled cleanups off,
+//	                          and an omitted or null comic_memory_mb means its default
 func (h *ServerHandler) Routes(mux *http.ServeMux, canChange func(http.Handler) http.Handler) {
 	mux.HandleFunc("GET /setup", h.setup)
 	mux.Handle("GET /settings/server", canChange(http.HandlerFunc(h.get)))
 	mux.Handle("PUT /settings/server", canChange(http.HandlerFunc(h.update)))
 }
 
-// setupResponse is what the first-run screen needs. Registration is open while
-// no user exists, whatever the saved mode.
+// setupResponse is what the first-run screen needs. While no user exists,
+// registration is open, whatever the saved mode, but takes the setup token.
 type setupResponse struct {
-	NeedsSetup       bool   `json:"needs_setup"`
-	ServerName       string `json:"server_name"`
-	RegistrationOpen bool   `json:"registration_open"`
+	NeedsSetup         bool   `json:"needs_setup"`
+	SetupTokenRequired bool   `json:"setup_token_required"`
+	ServerName         string `json:"server_name"`
+	RegistrationOpen   bool   `json:"registration_open"`
 }
 
 type serverOptionsRequest struct {
-	ServerName          string `json:"server_name"`
-	RegistrationMode    string `json:"registration_mode"`
-	UploadMaxMB         *int64 `json:"upload_max_mb"`
-	ScanIntervalMinutes *int64 `json:"scan_interval_minutes"`
-	SessionTTLHours     int    `json:"session_ttl_hours"`
-	LoginMaxAttempts    int    `json:"login_max_attempts"`
-	LoginLockoutMinutes int    `json:"login_lockout_minutes"`
+	ServerName           string `json:"server_name"`
+	RegistrationMode     string `json:"registration_mode"`
+	UploadMaxMB          *int64 `json:"upload_max_mb"`
+	ScanIntervalMinutes  *int64 `json:"scan_interval_minutes"`
+	SessionTTLHours      int    `json:"session_ttl_hours"`
+	LoginMaxAttempts     int    `json:"login_max_attempts"`
+	LoginLockoutMinutes  int    `json:"login_lockout_minutes"`
+	CleanupIntervalHours int    `json:"cleanup_interval_hours"`
+	ComicMemoryMB        *int   `json:"comic_memory_mb"`
 }
 
 // serverOptionsResponse has the saved options. upload_max_mb and
@@ -75,6 +82,8 @@ type serverOptionsResponse struct {
 	SessionTTLHours              int       `json:"session_ttl_hours"`
 	LoginMaxAttempts             int       `json:"login_max_attempts"`
 	LoginLockoutMinutes          int       `json:"login_lockout_minutes"`
+	CleanupIntervalHours         int       `json:"cleanup_interval_hours"`
+	ComicMemoryMB                int       `json:"comic_memory_mb"`
 	UpdatedAt                    time.Time `json:"updated_at"`
 }
 
@@ -87,9 +96,10 @@ func (h *ServerHandler) setup(w http.ResponseWriter, r *http.Request) {
 	}
 	cur := h.opts.Current()
 	httpjson.Write(w, http.StatusOK, setupResponse{
-		NeedsSetup:       !hasUsers,
-		ServerName:       cur.ServerName,
-		RegistrationOpen: !hasUsers || cur.RegistrationOpen,
+		NeedsSetup:         !hasUsers,
+		SetupTokenRequired: !hasUsers,
+		ServerName:         cur.ServerName,
+		RegistrationOpen:   !hasUsers || cur.RegistrationOpen,
 	})
 }
 
@@ -107,14 +117,20 @@ func (h *ServerHandler) update(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
+	comicMemoryMB := settingsapi.DefaultComicMemoryMB
+	if req.ComicMemoryMB != nil {
+		comicMemoryMB = *req.ComicMemoryMB
+	}
 	saved, err := h.opts.Update(r.Context(), SavedServerOptions{
-		ServerName:          req.ServerName,
-		RegistrationMode:    req.RegistrationMode,
-		UploadMaxMB:         req.UploadMaxMB,
-		ScanIntervalMinutes: req.ScanIntervalMinutes,
-		SessionTTLHours:     req.SessionTTLHours,
-		LoginMaxAttempts:    req.LoginMaxAttempts,
-		LoginLockoutMinutes: req.LoginLockoutMinutes,
+		ServerName:           req.ServerName,
+		RegistrationMode:     req.RegistrationMode,
+		UploadMaxMB:          req.UploadMaxMB,
+		ScanIntervalMinutes:  req.ScanIntervalMinutes,
+		SessionTTLHours:      req.SessionTTLHours,
+		LoginMaxAttempts:     req.LoginMaxAttempts,
+		LoginLockoutMinutes:  req.LoginLockoutMinutes,
+		CleanupIntervalHours: req.CleanupIntervalHours,
+		ComicMemoryMB:        comicMemoryMB,
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -137,6 +153,8 @@ func (h *ServerHandler) write(w http.ResponseWriter, s *SavedServerOptions) {
 		SessionTTLHours:              s.SessionTTLHours,
 		LoginMaxAttempts:             s.LoginMaxAttempts,
 		LoginLockoutMinutes:          s.LoginLockoutMinutes,
+		CleanupIntervalHours:         s.CleanupIntervalHours,
+		ComicMemoryMB:                s.ComicMemoryMB,
 		UpdatedAt:                    s.UpdatedAt,
 	})
 }

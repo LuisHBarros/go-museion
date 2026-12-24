@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"go-museion/internal/platform/db"
 )
 
 // User is an account. Username and Email are stored trimmed and lowercased, and
@@ -18,7 +20,12 @@ type User struct {
 	PasswordHash string
 	Role         Role
 	CreatedAt    time.Time
+	DisabledAt   *time.Time // nil while the account is active
+	LastLoginAt  *time.Time // nil if the user never logged in
 }
+
+// Disabled reports whether sudo has disabled the account: it then cannot log in.
+func (u *User) Disabled() bool { return u.DisabledAt != nil }
 
 const (
 	maxEmailLength    = 254
@@ -85,7 +92,7 @@ func NewUser(username, email, passwordHash string, role Role) (*User, error) {
 		Email:        email,
 		PasswordHash: passwordHash,
 		Role:         role,
-		CreatedAt:    time.Now().UTC(),
+		CreatedAt:    db.Now(),
 	}, nil
 }
 

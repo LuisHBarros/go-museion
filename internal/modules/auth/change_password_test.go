@@ -20,7 +20,7 @@ func TestChangePasswordEndsOtherSessions(t *testing.T) {
 		return token
 	}
 	for _, name := range []string{"alice", "bobby"} {
-		if _, err := svc.Register(ctx, name, name+"@example.com", oldPassword); err != nil {
+		if _, err := svc.Register(ctx, name, name+"@example.com", oldPassword, testSetupToken); err != nil {
 			t.Fatalf("register %s: %v", name, err)
 		}
 	}

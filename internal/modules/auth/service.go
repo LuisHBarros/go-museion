@@ -16,6 +16,8 @@ import (
 
 	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 )
 
 // Service implements the account and session rules on top of Repository. It
@@ -25,6 +27,26 @@ type Service struct {
 	dialect db.Dialect
 	opts    settingsapi.Options
 	limiter *loginLimiter
+	hashes  slots // argon2 hashes at once, for the whole server
+	// setupHash is the hash of the setup token. Only InitSetupToken changes it.
+	setupHash string
+	// onLoginFailure may be nil. Only OnLoginFailure changes it.
+	onLoginFailure func(reason string)
+}
+
+// OnLoginFailure has fn told of each failed login: invalid_credentials, locked_out, or
+// error if it was not the client's fault. Call it once, before the first request.
+func (s *Service) OnLoginFailure(fn func(reason string)) { s.onLoginFailure = fn }
+
+func (s *Service) loginFailed(reason string) {
+	if s.onLoginFailure != nil {
+		s.onLoginFailure(reason)
+	}
+}
+
+// slots is a *limit.Limiter; tests count what is taken.
+type slots interface {
+	Acquire(ctx context.Context) (release func(), err error)
 }
 
 // NewService returns a Service that uses conn. dialect must match the database
@@ -32,7 +54,58 @@ type Service struct {
 // in effect: whether registration is open, the session lifetime and the login
 // lockout. They are read on every call, so changes apply at once.
 func NewService(conn *sql.DB, dialect db.Dialect, opts settingsapi.Options) *Service {
-	return &Service{conn: conn, dialect: dialect, opts: opts, limiter: newLoginLimiter()}
+	return &Service{conn: conn, dialect: dialect, opts: opts, limiter: newLoginLimiter(), hashes: limit.New(maxHashes, hashWait)}
+}
+
+// Each argon2 hash takes 19 MiB, and a slot that is not free within hashWait gives
+// limit.ErrBusy.
+const (
+	maxHashes = 2
+	hashWait  = 5 * time.Second
+)
+
+// Does not compile if the client could no longer get the 503.
+const _ = uint64(httpserver.WriteTimeout - hashWait - time.Second)
+
+// hash is hashPassword once there is a free slot.
+func (s *Service) hash(ctx context.Context, password string) (string, error) {
+	release, err := s.hashes.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return hashPassword(password)
+}
+
+// verify is verifyPassword once there is a free slot.
+func (s *Service) verify(ctx context.Context, password, encoded string) (bool, error) {
+	release, err := s.hashes.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return verifyPassword(password, encoded)
+}
+
+// verifyAndHash checks currentPassword against encoded and returns the hash of
+// newPassword. It waits for one slot only: two waits could outlast the write timeout.
+func (s *Service) verifyAndHash(ctx context.Context, encoded, currentPassword, newPassword string) (string, error) {
+	release, err := s.hashes.Acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	ok, err := verifyPassword(currentPassword, encoded)
+	if err != nil {
+		return "", fmt.Errorf("verify password: %w", err)
+	}
+	if !ok {
+		return "", ErrInvalidCredentials
+	}
+	if err := verifyPasswordStrength(newPassword); err != nil {
+		return "", err
+	}
+	return hashPassword(newPassword)
 }
 
 // ErrRegistrationClosed is returned by Register when users exist and the
@@ -55,78 +128,93 @@ var dummyHash = sync.OnceValue(func() string {
 })
 
 // Register validates the input, hashes the password and stores a new user. The
-// first user of an empty database gets RoleSudo, all later ones RoleUser. Once
-// a user exists, it returns ErrRegistrationClosed unless the server options
+// first user of an empty database gets RoleSudo, all later ones RoleUser. The first
+// one needs the setup token, or it returns ErrSetupToken. Once a user exists, the
+// token does nothing, and it returns ErrRegistrationClosed unless the server options
 // allow registration. It returns ErrUserExists when the username or email is taken, ErrWeakPassword or
 // ErrPasswordTooLong for a rejected password, and the errors listed in user.go
 // for an invalid username or email.
-func (s *Service) Register(ctx context.Context, username, email, password string) (*User, error) {
-	// Refuse a closed registration before anything else, so it costs no
-	// hashing and does not reveal whether the username or email is taken.
-	// createUser checks again inside the transaction.
-	if !s.opts.Current().RegistrationOpen {
-		hasUsers, err := s.HasUsers(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if hasUsers {
-			return nil, ErrRegistrationClosed
-		}
-	}
-	username, err := validateUsername(username)
-	if err != nil {
+func (s *Service) Register(ctx context.Context, username, email, password, setupToken string) (*User, error) {
+	// Refuse before anything else, so it costs no hashing and does not reveal
+	// whether the username or email is taken. createUser checks again inside the
+	// transaction.
+	if _, err := s.mayRegister(ctx, NewRepository(s.conn, s.dialect), setupToken); err != nil {
 		return nil, err
 	}
-	email, err = validateEmail(email)
-	if err != nil {
-		return nil, err
-	}
-	if err := verifyPasswordStrength(password); err != nil {
-		return nil, err
-	}
-	hash, err := hashPassword(password) // argon2id
+	username, email, hash, err := s.checkAccount(ctx, username, email, password)
 	if err != nil {
 		return nil, err
 	}
 	// Serializable, so two registrations on an empty database cannot both
 	// see HasUsers == false and both become sudo: the database aborts one of
 	// them, and the retry then sees the first user and gets RoleUser.
-	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
 	var user *User
+	err = s.serializable(ctx, func(tx db.Querier) (err error) {
+		user, err = s.createUser(ctx, tx, username, email, hash, setupToken)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// checkAccount returns the normalized username and email and the hash of the
+// password, or an error if one of the three is not accepted.
+func (s *Service) checkAccount(ctx context.Context, username, email, password string) (name, address, hash string, err error) {
+	if name, err = validateUsername(username); err != nil {
+		return "", "", "", err
+	}
+	if address, err = validateEmail(email); err != nil {
+		return "", "", "", err
+	}
+	if err = verifyPasswordStrength(password); err != nil {
+		return "", "", "", err
+	}
+	if hash, err = s.hash(ctx, password); err != nil { // argon2id
+		return "", "", "", err
+	}
+	return name, address, hash, nil
+}
+
+// serializable runs fn in a serializable transaction. If the database aborts it to
+// keep it serializable, fn runs again, up to maxTxAttempts times in all. It waits
+// a little longer each time: Postgres aborts the loser while the winner is still
+// committing, and a retry before that ends would only be aborted again.
+func (s *Service) serializable(ctx context.Context, fn func(tx db.Querier) error) error {
+	opts := &sql.TxOptions{Isolation: sql.LevelSerializable}
 	for attempt := 1; ; attempt++ {
-		err = db.WithTransaction(ctx, s.conn, opts, func(tx db.Querier) (err error) {
-			user, err = s.createUser(ctx, tx, username, email, hash)
+		err := db.WithTransaction(ctx, s.conn, opts, fn)
+		if err == nil || attempt == maxTxAttempts || !db.IsSerializationFailure(err) {
 			return err
-		})
-		if err == nil {
-			return user, nil
 		}
-		if attempt == maxRegisterAttempts || !db.IsSerializationFailure(err) {
-			return nil, err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(txRetryWait << (attempt - 1)):
 		}
 	}
 }
 
-const maxRegisterAttempts = 3
+const (
+	maxTxAttempts = 5
+	txRetryWait   = 10 * time.Millisecond // before the second attempt; then doubles
+)
 
 // HasUsers reports whether at least one account exists. Until one does, the
-// server needs setup and anyone may register.
+// server needs setup, and whoever has the setup token may register.
 func (s *Service) HasUsers(ctx context.Context) (bool, error) {
 	return NewRepository(s.conn, s.dialect).HasUsers(ctx)
 }
 
 // createUser is Register's transaction body.
-func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email, hash string) (*User, error) {
+func (s *Service) createUser(ctx context.Context, tx db.Querier, username, email, hash, setupToken string) (*User, error) {
 	repo := NewRepository(tx, s.dialect)
-	hasUsers, err := repo.HasUsers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// The first account is always allowed, so a fresh install can be set up.
 	// Checked before UserExists, so a closed registration never says which
 	// usernames or emails are taken.
-	if hasUsers && !s.opts.Current().RegistrationOpen {
-		return nil, ErrRegistrationClosed
+	hasUsers, err := s.mayRegister(ctx, repo, setupToken)
+	if err != nil {
+		return nil, err
 	}
 	// Friendly early check. Concurrent registrations can still race past
 	// it; the UNIQUE constraints (mapped to ErrUserExists in CreateUser)
@@ -174,17 +262,21 @@ func (s *Service) Login(ctx context.Context, username, password, clientIP string
 	// unless the credentials turn out to be wrong.
 	wait, at := s.limiter.reserve(opts.LoginMaxAttempts, opts.LoginLockout, keys...)
 	if wait > 0 {
+		s.loginFailed("locked_out")
 		return "", nil, &LockedOutError{RetryAfter: wait}
 	}
 	token, session, err = s.login(ctx, username, password, opts.SessionTTL)
 	switch {
 	case errors.Is(err, ErrInvalidCredentials):
-		// keep the counted failure
+		s.loginFailed("invalid_credentials") // keep the counted failure
 	case err == nil:
 		s.limiter.release(at, keys...)
 		s.limiter.reset(usernameKey(username))
 	default:
 		s.limiter.release(at, keys...) // not the client's fault
+		if ctx.Err() == nil {
+			s.loginFailed("error")
+		}
 	}
 	return token, session, err
 }
@@ -205,11 +297,12 @@ func (s *Service) login(ctx context.Context, username, password string, ttl time
 	case !errors.Is(err, ErrUserNotFound):
 		return "", nil, fmt.Errorf("get user: %w", err)
 	}
-	ok, verifyErr := verifyPassword(password, hash)
+	ok, verifyErr := s.verify(ctx, password, hash)
 	if verifyErr != nil {
 		return "", nil, fmt.Errorf("verify password: %w", verifyErr)
 	}
-	if user == nil || !ok {
+	// A disabled account gets the same answer as a wrong password.
+	if user == nil || !ok || user.Disabled() {
 		return "", nil, ErrInvalidCredentials
 	}
 
@@ -218,8 +311,19 @@ func (s *Service) login(ctx context.Context, username, password string, ttl time
 	if err != nil {
 		return "", nil, fmt.Errorf("new session: %w", err)
 	}
-	if err := repo.CreateSession(ctx, session); err != nil {
-		return "", nil, fmt.Errorf("create session: %w", err)
+	err = db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
+		repo := NewRepository(tx, s.dialect)
+		// First, so that no session is made for a password that was reset meanwhile.
+		if err := repo.SetLastLogin(ctx, user.ID, user.PasswordHash, db.Now()); err != nil {
+			return err
+		}
+		if err := repo.CreateSession(ctx, session); err != nil {
+			return fmt.Errorf("create session: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", nil, err
 	}
 	return token, session, nil
 }
@@ -236,8 +340,8 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 }
 
 // Authenticate resolves a raw session token to its user. It returns
-// ErrSessionNotFound when the token is unknown or expired; an expired session
-// is deleted on the way out. Expiry is checked here, in Go, rather than in SQL,
+// ErrSessionNotFound when the token is unknown or expired, or its user is disabled;
+// an expired session is deleted on the way out. Expiry is checked here, in Go, rather than in SQL,
 // so it behaves the same on every dialect (SQLite stores times as text).
 func (s *Service) Authenticate(ctx context.Context, token string) (*User, error) {
 	if token == "" {
@@ -262,6 +366,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (*User, error)
 	if err != nil {
 		return nil, fmt.Errorf("get session user: %w", err)
 	}
+	if user.Disabled() {
+		// Disabling deletes the sessions, but a login can finish just after it.
+		return nil, ErrSessionNotFound
+	}
 	return user, nil
 }
 
@@ -273,24 +381,13 @@ func (s *Service) ChangePassword(ctx context.Context, token, currentPassword, ne
 	if !ok {
 		return ErrSessionNotFound
 	}
-	ok, err := verifyPassword(currentPassword, user.PasswordHash)
-	if err != nil {
-		return fmt.Errorf("verify password: %w", err)
-	}
-	if !ok {
-		return ErrInvalidCredentials
-	}
-
-	if err := verifyPasswordStrength(newPassword); err != nil {
-		return err
-	}
-	hash, err := hashPassword(newPassword)
+	hash, err := s.verifyAndHash(ctx, user.PasswordHash, currentPassword, newPassword)
 	if err != nil {
 		return err
 	}
 	return db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
 		repo := NewRepository(tx, s.dialect)
-		if err := repo.UpdatePasswordHash(ctx, user.ID, hash); err != nil {
+		if err := repo.ReplacePasswordHash(ctx, user.ID, user.PasswordHash, hash); err != nil {
 			return fmt.Errorf("change password: %w", err)
 		}
 		return repo.DeleteOtherSessions(ctx, user.ID, hashToken(token))

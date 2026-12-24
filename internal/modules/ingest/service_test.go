@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +28,7 @@ import (
 
 func TestIngestCreatesBook(t *testing.T) {
 	f := newFixture(t)
-	body := comic(t, `<Title>The Start</Title><Series>Saga</Series><Number>3</Number><Writer>Ann Lee, Bo Diaz</Writer><Publisher>Image</Publisher>`)
+	body := comicFile(t, `<Title>The Start</Title><Series>Saga</Series><Number>3</Number><Writer>Ann Lee, Bo Diaz</Writer><Publisher>Image</Publisher>`)
 
 	id, err := f.svc.Ingest(t.Context(), source("whatever.cbz", body), []int64{5, 6})
 	if err != nil {
@@ -53,18 +55,15 @@ func TestIngestCreatesBook(t *testing.T) {
 	if got.StorageBackend != storage.BackendLocal {
 		t.Errorf("backend = %q, want local", got.StorageBackend)
 	}
-	if string(f.covers.jobs[1]) != "page one" {
-		t.Errorf("enqueued cover = %q", f.covers.jobs[1])
-	}
-	if f.covers.sum != got.SHA256 {
-		t.Errorf("cover enqueued for hash %q, want %q", f.covers.sum, got.SHA256)
+	if !got.HasCover || f.covers.woken.Load() != 1 {
+		t.Errorf("has cover = %v, woken %d times; want a cover job and the worker to know", got.HasCover, f.covers.woken.Load())
 	}
 	f.checkNoTemp(t)
 }
 
 func TestIngestFillsGapsFromFileName(t *testing.T) {
 	f := newFixture(t)
-	if _, err := f.svc.Ingest(t.Context(), source("Saga v03 (2014).cbz", comic(t, "")), nil); err != nil {
+	if _, err := f.svc.Ingest(t.Context(), source("Saga v03 (2014).cbz", comicFile(t, "")), nil); err != nil {
 		t.Fatal(err)
 	}
 	got := f.catalog.books[0]
@@ -93,8 +92,10 @@ func (panicParser) Parse(context.Context, io.ReaderAt, int64) (*metadata.Metadat
 
 func TestIngestSurvivesParserPanic(t *testing.T) {
 	f := newFixture(t)
-	f.svc.parsers = map[string]metadata.Parser{"cbz": panicParser{}}
-	if _, err := f.svc.Ingest(t.Context(), source("Dune.cbz", comic(t, "")), nil); err != nil {
+	cbz := parsers["cbz"]
+	parsers["cbz"] = panicParser{}
+	defer func() { parsers["cbz"] = cbz }()
+	if _, err := f.svc.Ingest(t.Context(), source("Dune.cbz", comicFile(t, "")), nil); err != nil {
 		t.Fatalf("Ingest: %v", err)
 	}
 	if got := f.catalog.books[0].Title; got != "Dune" {
@@ -104,7 +105,7 @@ func TestIngestSurvivesParserPanic(t *testing.T) {
 
 func TestIngestDuplicate(t *testing.T) {
 	f := newFixture(t)
-	body := comic(t, "")
+	body := comicFile(t, "")
 	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestIngestFollowsUploadCap(t *testing.T) {
 func TestIngestStoreFailure(t *testing.T) {
 	f := newFixture(t)
 	f.store.putErr = errors.New("disk full")
-	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comic(t, "")), nil); !errors.Is(err, f.store.putErr) {
+	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comicFile(t, "")), nil); !errors.Is(err, f.store.putErr) {
 		t.Errorf("err = %v", err)
 	}
 	if f.catalog.count() != 0 {
@@ -197,14 +198,14 @@ func TestIngestStoreFailure(t *testing.T) {
 func TestIngestImportFailureRemovesFile(t *testing.T) {
 	f := newFixture(t)
 	f.catalog.importErr = errors.New("db down")
-	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comic(t, "")), nil); !errors.Is(err, f.catalog.importErr) {
+	if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comicFile(t, "")), nil); !errors.Is(err, f.catalog.importErr) {
 		t.Errorf("err = %v", err)
 	}
 	if keys := f.store.keys(); len(keys) != 0 {
 		t.Errorf("files left: %q", keys)
 	}
-	if len(f.covers.jobs) != 0 {
-		t.Error("a cover was enqueued for a book that does not exist")
+	if f.covers.woken.Load() != 0 {
+		t.Error("the worker was woken for a book that does not exist")
 	}
 }
 
@@ -213,7 +214,7 @@ func TestIngestCancelledDuringImportRemovesFile(t *testing.T) {
 	f := newFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	f.catalog.onImport = cancel
-	if _, err := f.svc.Ingest(ctx, source("a.cbz", comic(t, "")), nil); !errors.Is(err, context.Canceled) {
+	if _, err := f.svc.Ingest(ctx, source("a.cbz", comicFile(t, "")), nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
 	if keys := f.store.keys(); len(keys) != 0 {
@@ -225,7 +226,7 @@ func TestIngestCancelledDuringImportRemovesFile(t *testing.T) {
 func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
 	t.Run("stored before", func(t *testing.T) {
 		f := newFixture(t)
-		body := comic(t, "")
+		body := comicFile(t, "")
 		f.store.files[bookKey(body)] = body
 		f.catalog.importErr = errors.New("db down")
 		if _, err := f.svc.Ingest(t.Context(), source("a.cbz", body), nil); err == nil {
@@ -239,7 +240,7 @@ func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
 		f := newFixture(t)
 		f.catalog.importErr = errors.New("connection lost")
 		f.catalog.lookupErr = errors.New("still lost")
-		if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comic(t, "")), nil); err == nil {
+		if _, err := f.svc.Ingest(t.Context(), source("a.cbz", comicFile(t, "")), nil); err == nil {
 			t.Fatal("no error")
 		}
 		if len(f.store.keys()) != 1 {
@@ -248,7 +249,7 @@ func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
 	})
 	t.Run("created meanwhile", func(t *testing.T) {
 		f := newFixture(t)
-		body := comic(t, "")
+		body := comicFile(t, "")
 		sum := strings.TrimSuffix(filepath.Base(bookKey(body)), ".cbz")
 		f.catalog.importErr = api.ErrExists
 		f.catalog.onImport = func() { f.catalog.books = []api.BookDraft{{SHA256: sum}} }
@@ -264,7 +265,7 @@ func TestIngestImportFailureKeepsFileInUse(t *testing.T) {
 
 func TestIngestSameFileConcurrently(t *testing.T) {
 	f := newFixture(t)
-	body := comic(t, "")
+	body := comicFile(t, "")
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	created, duplicates := 0, 0
@@ -367,17 +368,29 @@ func TestBuildDraftTitleIsNeverEmpty(t *testing.T) {
 	}
 }
 
-// Once the book exists, its cover must not be lost because a scan is stopped: a
-// later scan skips the file.
-func TestIngestEnqueuesCoverEvenIfCancelled(t *testing.T) {
+func TestIngestWithoutCover(t *testing.T) {
 	f := newFixture(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	if _, err := f.svc.Ingest(ctx, source("a.cbz", comic(t, "")), nil); err != nil {
-		t.Fatal(err)
+	if _, err := f.svc.Ingest(t.Context(), source("a.epub", []byte("PK\x03\x04 broken")), nil); err != nil {
+		t.Skip("not accepted at all:", err)
 	}
-	cancel()
-	if err := f.covers.ctx.Err(); err != nil {
-		t.Errorf("the cover got a context that ends with the request: %v", err)
+	if f.catalog.books[0].HasCover || f.covers.woken.Load() != 0 {
+		t.Error("a cover job for a file without a cover")
+	}
+}
+
+func TestRetryCovers(t *testing.T) {
+	f := newFixture(t)
+	retry := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		f.mux().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/library/covers/retry", nil))
+		return rec
+	}
+	if rec := retry(); rec.Code != http.StatusAccepted || strings.TrimSpace(rec.Body.String()) != `{"queued":3}` || f.covers.woken.Load() != 1 {
+		t.Errorf("retry = %d %s, and woke the worker %d times; want 202, 3 and once", rec.Code, rec.Body, f.covers.woken.Load())
+	}
+	f.catalog.importErr = errors.New("db down")
+	if rec := retry(); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "db down") {
+		t.Errorf("retry = %d %s, want 500 without the cause", rec.Code, rec.Body)
 	}
 }
 
@@ -394,7 +407,7 @@ func TestBuildDraftLimitsAuthors(t *testing.T) {
 // Each import goes to the backend active when it starts, and records its name.
 func TestIngestUsesActiveBackend(t *testing.T) {
 	f := newFixture(t)
-	first, second := comic(t, "<Title>One</Title>"), comic(t, "<Title>Two</Title>")
+	first, second := comicFile(t, "<Title>One</Title>"), comicFile(t, "<Title>Two</Title>")
 	if err := f.stores.SetActive(storage.BackendS3); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +438,7 @@ func TestIngestUsesActiveBackend(t *testing.T) {
 // backend became active meanwhile.
 func TestIngestImportFailureRemovesFileFromItsBackend(t *testing.T) {
 	f := newFixture(t)
-	body := comic(t, "")
+	body := comicFile(t, "")
 	// The same key on the other backend, which must not be touched.
 	f.store.files[bookKey(body)] = body
 	if err := f.stores.SetActive(storage.BackendS3); err != nil {

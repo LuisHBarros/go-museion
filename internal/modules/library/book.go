@@ -3,11 +3,13 @@
 package library
 
 import (
+	"crypto/rand"
 	"errors"
 	"strings"
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/slug"
 )
 
@@ -34,7 +36,9 @@ func (f Format) Valid() bool {
 	}
 }
 
-// Book is one book file in the library and its metadata. SortTitle is the title
+// Book is one book file in the library and its metadata. UID is random and never
+// changes nor returns, while SQLite gives the ID of a deleted book to the next one:
+// what must not outlive the book names its UID. SortTitle is the title
 // to order by, without a leading article. A nil SeriesID, PublisherID or
 // PublishedAt means the book has none or it is not known. SeriesIndex is the
 // position in the series, with fractions for entries such as 1.5, and only has a
@@ -47,6 +51,7 @@ func (f Format) Valid() bool {
 // the api.Backend constants.
 type Book struct {
 	ID           int64
+	UID          string
 	Title        string
 	SortTitle    string
 	Slug         string
@@ -75,16 +80,17 @@ type Book struct {
 // ErrEmptyTitle is returned by NewBook when the title is empty or only spaces.
 var ErrEmptyTitle = errors.New("book: title is required")
 
-// NewBook returns a book with its title trimmed, SortTitle and Slug derived from
-// it, both timestamps set to now in UTC and both backends local. It returns
+// NewBook returns a book with a new UID, its title trimmed, SortTitle and Slug derived
+// from it, both timestamps set to now in UTC and both backends local. It returns
 // ErrEmptyTitle for a blank title; format and storageKey are not checked.
 func NewBook(title string, format Format, storageKey string) (*Book, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return nil, ErrEmptyTitle
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Book{
+		UID:        rand.Text(),
 		Title:      title,
 		SortTitle:  SortTitle(title),
 		Slug:       slug.ToSlug(title, false),

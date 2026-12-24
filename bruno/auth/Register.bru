@@ -14,7 +14,8 @@ body:json {
   {
     "username": "{{username}}",
     "email": "{{email}}",
-    "password": "{{password}}"
+    "password": "{{password}}",
+    "setup_token": "{{process.env.MUSEION_SETUP_TOKEN}}"
   }
 }
 
@@ -23,7 +24,9 @@ assert {
 }
 
 docs {
-  The first user becomes `sudo`. After that, 403 unless `registration_mode` is `open`.
+  The first user becomes `sudo` and needs the setup token: the server's `SETUP_TOKEN`,
+  or the one it logs at startup. Set it as `MUSEION_SETUP_TOKEN` in `.env`. After that
+  the token is ignored, and this answers 403 unless `registration_mode` is `open`.
 
   Passwords have 6 to 256 characters, with a letter, a digit and a symbol.
 }

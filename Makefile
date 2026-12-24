@@ -2,9 +2,10 @@ BIN := bin/museion
 MIN_COVERAGE := 65 # percent of all statements; raise it as coverage grows
 MIN_FUNC_COVERAGE := 50 # percent of each function, like Qodana's GoCoverageInspection
 DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/go.mod
+PROMETHEUS := prom/prometheus:v3.17.0
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules deadcode vuln tidy-check test cover-check loadtest migrate-up migrate-down
+.PHONY: help start build lint lint-modules lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -15,7 +16,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code, govulncheck and golangci-lint, like CI
+lint: lint-modules lint-deploy test-scripts deadcode vuln ## gofmt, go vet, module boundaries, deploy files, scripts, dead code, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -23,6 +24,12 @@ lint: lint-modules deadcode vuln ## gofmt, go vet, module boundaries, dead code,
 
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
+
+lint-deploy: ## Check the compose files, the Dockerfile and the workflows
+	@./scripts/check-deploy.sh
+
+test-scripts: ## Test the scripts of the release notes
+	@./scripts/release-notes_test.sh
 
 deadcode: ## Fail if a function is used by neither the commands nor the tests
 	@out=$$(go run $(DEADCODE) -test ./...) || exit 1; \
@@ -36,9 +43,10 @@ tidy-check: ## Fail if go.mod/go.sum are not tidy
 	git diff --exit-code go.mod go.sum
 
 # -coverpkg counts what a test runs in other packages too. Every package then reports
-# every block, so awk adds them up: Qodana also reads coverage.out.
+# every block, so awk adds them up: Qodana also reads coverage.out. dbtest is left out:
+# it only helps tests, and most of it runs on one database at a time.
 test: ## Run tests with the race detector and write coverage.out
-	go test ./... -race -coverpkg=./... -coverprofile=coverage.out
+	go test ./... -race -coverpkg=$$(go list ./... | grep -v /dbtest$$ | paste -sd, -) -coverprofile=coverage.out
 	@awk 'NR == 1 { print; next } { n[$$1 " " $$2] += $$3 } \
 		END { for (block in n) print block, n[block] | "sort" }' coverage.out > coverage.out.tmp
 	@mv coverage.out.tmp coverage.out
@@ -55,6 +63,14 @@ cover-check: test ## Run the tests and fail if the total or a function has too l
 
 loadtest: ## Run the load tests (build tag loadtest)
 	go test ./... -tags=loadtest -run 'Load' -timeout 20m
+
+alerts: ## Check the Prometheus alert rules and run their tests
+	docker run --rm -v "$(CURDIR)/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool $(PROMETHEUS) check rules alerts.yml
+	docker run --rm -v "$(CURDIR)/deploy/prometheus:/rules:ro" -w /rules --entrypoint promtool $(PROMETHEUS) test rules alerts_test.yml
+
+smoke: ## Build the image and check it with the compose files (DB=postgres or mysql)
+	docker build --pull -t museion:smoke .
+	./scripts/smoke.sh museion:smoke $(or $(DB),sqlite)
 
 migrate-up: ## Apply all pending migrations to the .env database
 	go run ./cmd/migrate up

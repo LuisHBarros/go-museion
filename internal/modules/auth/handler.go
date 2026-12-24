@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/limit"
 )
 
 // Handler exposes the auth service over HTTP.
@@ -30,24 +31,29 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 
 // Routes registers the auth endpoints on mux:
 //
-//	POST /auth/register  {username, email, password} -> 201 user; 403 once a user
-//	                     exists, unless registration is open
+//	POST /auth/register  {username, email, password, setup_token} -> 201 user; 403
+//	                     for the first user without the right setup_token, and once
+//	                     a user exists, unless registration is open
 //	POST /auth/login     {username, password}        -> 200 {token, expires_at};
 //	                     429 with Retry-After during a lockout
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
 //	GET  /auth/me        Authorization: Bearer <token> -> 200 user
+//
+// and those for sudo under /admin/users, which adminRoutes lists.
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /auth/register", h.register)
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.Handle("GET /auth/me", h.RequireAuth(http.HandlerFunc(h.me)))
 	mux.Handle("POST /auth/password", h.RequireAuth(http.HandlerFunc(h.changePassword)))
+	h.adminRoutes(mux)
 }
 
 type registerRequest struct {
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Username   string `json:"username"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
+	SetupToken string `json:"setup_token"` // only for the first account
 }
 
 // userResponse is what clients see of a User: never the password hash.
@@ -64,7 +70,7 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	u, err := h.svc.Register(r.Context(), req.Username, req.Email, req.Password)
+	u, err := h.svc.Register(r.Context(), req.Username, req.Email, req.Password, req.SetupToken)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -187,10 +193,23 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		secs := int(math.Ceil(locked.RetryAfter.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(max(secs, 1)))
 		httpjson.Error(w, http.StatusTooManyRequests, "too many failed logins, try again later")
+	case errors.Is(err, limit.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		httpjson.Error(w, http.StatusServiceUnavailable, "the server is busy, try again later")
+	case errors.Is(err, ErrSetupToken):
+		httpjson.Error(w, http.StatusForbidden, "a valid setup token is required")
 	case errors.Is(err, ErrRegistrationClosed):
 		httpjson.Error(w, http.StatusForbidden, "registration is closed")
 	case errors.Is(err, ErrInvalidCredentials):
 		httpjson.Error(w, http.StatusUnauthorized, "invalid credentials")
+	case errors.Is(err, ErrUserNotFound):
+		httpjson.Error(w, http.StatusNotFound, "user not found")
+	case errors.Is(err, ErrLastSudo):
+		httpjson.Error(w, http.StatusConflict, "the server needs at least one active sudo")
+	case errors.Is(err, ErrOwnAccount):
+		httpjson.Error(w, http.StatusConflict, "you cannot disable or delete your own account")
+	case errors.Is(err, ErrInvalidRole), errors.Is(err, ErrEmptyRoleOnUser):
+		httpjson.Error(w, http.StatusBadRequest, "role must be user or sudo")
 	case errors.Is(err, ErrUserExists):
 		httpjson.Error(w, http.StatusConflict, "username or email already taken")
 	case errors.Is(err, ErrEmptyUsernameOnUser):

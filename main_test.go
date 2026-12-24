@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -26,56 +27,93 @@ import (
 	"testing"
 	"time"
 
+	"go-museion/internal/platform/accesslog"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
+	"go-museion/internal/platform/metrics"
 )
 
 const testPassword = "Correct-Horse-9-Battery"
 
-// testServer is the whole application on an empty SQLite database.
+// testSetupToken lets the first account of a test server register.
+const testSetupToken = "setup-token-for-tests"
+
+// testServer is the whole application on an empty database.
 type testServer struct {
+	numbers *metrics.Metrics
+	logs    *syncBuffer
 	conn    *sql.DB
+	dialect db.Dialect
 	handler http.Handler
 	dataDir string
 	stop    func() // waits for the background jobs
 }
 
 func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
-	return newTestServerOn(t, db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")}, libraryPaths...)
+	return newTestServerOn(t, dbtest.Migrated(t), libraryPaths...)
 }
 
+// newTestServerOn is newTestServer on a migrated database.
 func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *testServer {
 	t.Helper()
-	dir := t.TempDir()
-	conn, dialect, err := db.Open(t.Context(), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	migrations, err := filepath.Glob(filepath.Join("migrations", string(dialect), "*.up.sql"))
-	if err != nil || len(migrations) == 0 {
-		t.Fatalf("migrations: %v, %v", migrations, err)
-	}
-	for _, path := range migrations {
-		schema, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.ExecContext(t.Context(), string(schema)); err != nil {
-			t.Fatalf("%s: %v", path, err)
-		}
-	}
-	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths}
+	return newTestServerIn(t, options, filepath.Join(t.TempDir(), "data"), libraryPaths...)
+}
+
+// newTestServerIn is newTestServerOn with the files of another server.
+func newTestServerIn(t *testing.T, options db.Options, dataDir string, libraryPaths ...string) *testServer {
+	t.Helper()
+	conn, dialect := dbtest.Connect(t, options)
+	cfg := config.Config{DataDir: dataDir, UploadMaxMB: 1, UploadMaxConcurrent: 2, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, slog.New(slog.DiscardHandler))
+	numbers, logs := metrics.New("test", "abc"), new(syncBuffer)
+	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, accesslog.NewLogger(logs, false, slog.LevelDebug), numbers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{conn: conn, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{numbers: numbers, logs: logs, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
+}
+
+// syncBuffer is a log that can be read while the server, or a job, writes to it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// finishCovers waits until no cover has to be made, then stops the background jobs. A
+// cover that failed is not waited for.
+func (s *testServer) finishCovers(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var n int
+		err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM cover_jobs WHERE last_error IN ('', 'interrupted')").Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d covers are not made", n)
+		}
+	}
+	s.stop()
 }
 
 // do sends a request, checks the status and decodes the answer into dst.
@@ -105,7 +143,7 @@ func jsonRequest(t *testing.T, method, path, body string) *http.Request {
 func (s *testServer) login(t *testing.T, name string) string {
 	t.Helper()
 	s.do(t, jsonRequest(t, "POST", "/auth/register",
-		`{"username":"`+name+`","email":"`+name+`@example.com","password":"`+testPassword+`"}`), "", 201, nil)
+		`{"username":"`+name+`","email":"`+name+`@example.com","password":"`+testPassword+`","setup_token":"`+testSetupToken+`"}`), "", 201, nil)
 	var got struct {
 		Token string `json:"token"`
 	}
@@ -317,9 +355,9 @@ func TestUploadEndToEnd(t *testing.T) {
 		t.Errorf("stored file differs: %v", err)
 	}
 
-	s.stop() // finishes the covers
+	s.finishCovers(t)
 	for id := 1; id <= 4; id++ {
-		if n := countFiles(t, filepath.Join(s.dataDir, "covers", strconv.Itoa(id))); n != 2 {
+		if n := countFiles(t, filepath.Join(s.dataDir, "covers", s.bookUID(t, id))); n != 2 {
 			t.Errorf("book %d has %d cover files, want 2", id, n)
 		}
 	}
@@ -335,7 +373,7 @@ func TestIngestNeedsSudo(t *testing.T) {
 	s := newTestServer(t)
 	s.openRegistration(t, s.login(t, "owner"))
 	user := s.login(t, "reader")
-	for _, path := range []string{"/library/books/upload", "/library/scan"} {
+	for _, path := range []string{"/library/books/upload", "/library/scan", "/library/covers/retry"} {
 		s.do(t, jsonRequest(t, "POST", path, ""), "", 401, nil)
 		s.do(t, jsonRequest(t, "POST", path, ""), user, 403, nil)
 	}
@@ -360,6 +398,10 @@ func TestScanEndToEnd(t *testing.T) {
 
 func countFiles(t *testing.T, dir string) int {
 	t.Helper()
+	// A folder is only made with its first file.
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
 	n := 0
 	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -412,19 +454,20 @@ func TestUploadOutlivesServerTimeouts(t *testing.T) {
 func TestSetupAndServerOptions(t *testing.T) {
 	s := newTestServer(t)
 	type setup struct {
-		NeedsSetup       bool   `json:"needs_setup"`
-		ServerName       string `json:"server_name"`
-		RegistrationOpen bool   `json:"registration_open"`
+		NeedsSetup         bool   `json:"needs_setup"`
+		SetupTokenRequired bool   `json:"setup_token_required"`
+		ServerName         string `json:"server_name"`
+		RegistrationOpen   bool   `json:"registration_open"`
 	}
 	var got setup
 	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
-	if got != (setup{NeedsSetup: true, ServerName: "Museion", RegistrationOpen: true}) {
+	if got != (setup{NeedsSetup: true, SetupTokenRequired: true, ServerName: "Museion", RegistrationOpen: true}) {
 		t.Errorf("fresh database: %+v", got)
 	}
 
 	owner := s.login(t, "owner")
 	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &got)
-	if got.NeedsSetup || got.RegistrationOpen {
+	if got.NeedsSetup || got.SetupTokenRequired || got.RegistrationOpen {
 		t.Errorf("after the first user: %+v", got)
 	}
 
@@ -445,4 +488,111 @@ func TestSetupAndServerOptions(t *testing.T) {
 	user := s.login(t, "reader")
 	s.do(t, jsonRequest(t, "GET", "/settings/server", ""), user, 403, nil)
 	s.do(t, jsonRequest(t, "PUT", "/settings/server", body), user, 403, nil)
+}
+
+// Whoever finds a new server first must not become its sudo.
+func TestFirstAccountNeedsSetupToken(t *testing.T) {
+	s := newTestServer(t)
+	register := func(name, token string, wantStatus int) (got struct{ Role, Error string }) {
+		t.Helper()
+		s.do(t, jsonRequest(t, "POST", "/auth/register",
+			`{"username":"`+name+`","email":"`+name+`@example.com","password":"`+testPassword+`"`+token+`}`), "", wantStatus, &got)
+		return got
+	}
+	for _, token := range []string{``, `,"setup_token":""`, `,"setup_token":"wrong"`} {
+		if got := register("mallory", token, 403); got.Error != "a valid setup token is required" {
+			t.Errorf("register with %q: %+v", token, got)
+		}
+	}
+	var setup struct {
+		NeedsSetup bool `json:"needs_setup"`
+	}
+	s.do(t, jsonRequest(t, "GET", "/setup", ""), "", 200, &setup)
+	if !setup.NeedsSetup {
+		t.Fatal("a refused registration made a user")
+	}
+	if got := register("owner", `,"setup_token":"`+testSetupToken+`"`, 201); got.Role != "sudo" {
+		t.Errorf("first user: %+v, want sudo", got)
+	}
+
+	// The token has no use any more: it opens nothing, and a wrong one does not matter.
+	if got := register("reader", `,"setup_token":"`+testSetupToken+`"`, 403); got.Error != "registration is closed" {
+		t.Errorf("second user while closed: %+v", got)
+	}
+	var sudo struct{ Token string }
+	s.do(t, jsonRequest(t, "POST", "/auth/login", `{"username":"owner","password":"`+testPassword+`"}`), "", 200, &sudo)
+	s.openRegistration(t, sudo.Token)
+	if got := register("reader", `,"setup_token":"wrong"`, 201); got.Role != "user" {
+		t.Errorf("second user: %+v, want user", got)
+	}
+}
+
+// Sudo adds a user while registration is closed; deleting that user also removes
+// their collections and progress, which belong to other modules.
+func TestUserLifeAcrossModules(t *testing.T) {
+	s := newTestServer(t)
+	sudo := s.login(t, "owner")
+	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), sudo, 201, nil)
+	s.finishCovers(t)
+	s.do(t, jsonRequest(t, "POST", "/admin/users",
+		`{"username":"reader","email":"reader@example.com","password":"`+testPassword+`","role":"user"}`), sudo, 201, nil)
+	var session struct {
+		Token string `json:"token"`
+	}
+	s.do(t, jsonRequest(t, "POST", "/auth/login", `{"username":"reader","password":"`+testPassword+`"}`), "", 200, &session)
+	reader := session.Token
+	s.do(t, jsonRequest(t, "GET", "/admin/users", ""), reader, 403, nil)
+
+	for _, path := range []string{"/collections", "/me/reading", "/library/books/1/progress"} {
+		s.do(t, jsonRequest(t, "GET", path, ""), "", 401, nil)
+	}
+	s.do(t, jsonRequest(t, "POST", "/collections", `{"name":"To read"}`), reader, 201, nil)
+	s.do(t, jsonRequest(t, "PUT", "/collections/1/books/1", ""), reader, 204, nil)
+	s.do(t, jsonRequest(t, "PUT", "/library/books/1/progress", `{"locator":"cfi:epubcfi(/6/2)","percent":0.2}`), reader, 204, nil)
+
+	type books struct {
+		Items []struct {
+			Title   string   `json:"title"`
+			Authors []string `json:"authors"`
+			Cover   string   `json:"cover_url"`
+		} `json:"items"`
+	}
+	var collection struct {
+		Books books `json:"books"`
+	}
+	s.do(t, jsonRequest(t, "GET", "/collections/1", ""), reader, 200, &collection)
+	if b := collection.Books.Items; len(b) != 1 || b[0].Title != "The Hobbit" || len(b[0].Authors) != 1 {
+		t.Fatalf("books of the collection = %+v", b)
+	}
+	s.do(t, jsonRequest(t, "GET", "/collections/1", ""), sudo, 404, nil)
+	var progress struct {
+		Items []struct {
+			Book struct {
+				Cover string `json:"cover_url"`
+			} `json:"book"`
+		} `json:"items"`
+	}
+	s.do(t, jsonRequest(t, "GET", "/me/reading", ""), reader, 200, &progress)
+	if len(progress.Items) != 1 {
+		t.Fatalf("reading = %+v", progress)
+	}
+	covers := []string{collection.Books.Items[0].Cover, progress.Items[0].Book.Cover}
+	for _, url := range covers { // signed, so without a token
+		s.do(t, jsonRequest(t, "GET", url, ""), "", 200, nil)
+	}
+	s.do(t, jsonRequest(t, "PUT", "/admin/users/2/disabled", `{"disabled":true}`), sudo, 200, nil)
+	for _, url := range covers {
+		s.do(t, jsonRequest(t, "GET", url, ""), "", 401, nil)
+	}
+	s.do(t, jsonRequest(t, "PUT", "/admin/users/2/disabled", `{"disabled":false}`), sudo, 200, nil)
+	s.do(t, jsonRequest(t, "GET", covers[0], ""), "", 200, nil)
+
+	s.do(t, jsonRequest(t, "DELETE", "/admin/users/2", ""), sudo, 204, nil)
+	s.do(t, jsonRequest(t, "GET", "/collections", ""), reader, 401, nil)
+	for _, table := range []string{"collections", "collection_books", "reading_progress"} {
+		var n int
+		if err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%d rows left in %s, %v", n, table, err)
+		}
+	}
 }
