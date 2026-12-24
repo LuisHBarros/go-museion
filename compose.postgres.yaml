@@ -32,6 +32,7 @@ services:
       timeout: 5s
       start_period: 60s
     restart: unless-stopped
+    logging: {driver: local}
 
 volumes:
   db:
