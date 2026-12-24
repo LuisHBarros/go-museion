@@ -144,7 +144,7 @@ func TestAdminListUsers(t *testing.T) {
 		got := fmt.Sprint(list.Total)
 		for _, u := range list.Items {
 			got += " " + u.Username
-			if loggedIn := u.Username == "root" || u.Username == "alice"; loggedIn != (u.LastLoginAt != nil) {
+			if (u.Username == "root" || u.Username == "alice") != (u.LastLoginAt != nil) {
 				t.Errorf("%s last_login_at = %v", u.Username, u.LastLoginAt)
 			}
 		}

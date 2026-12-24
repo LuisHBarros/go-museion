@@ -30,7 +30,7 @@ func New(n int, wait time.Duration) *Limiter {
 // returns ErrBusy if none gets free in time, and the error of ctx if that ends first.
 func (l *Limiter) Acquire(ctx context.Context) (release func(), err error) {
 	if l == nil {
-		return func() {}, nil
+		return func() { /* no slot was taken */ }, nil
 	}
 	release = func() { <-l.slots }
 	select {
