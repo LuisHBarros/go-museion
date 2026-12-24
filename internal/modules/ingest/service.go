@@ -42,8 +42,11 @@ type Stores interface {
 }
 
 // Options configure a Service. TempDir holds each file while it is checked; no
-// other Service may use it at the same time. The others keep the server within its
-// means; their zero values set no limit.
+// other Service may use it at the same time. The limits keep the server within its
+// means; their zero values set none.
+//
+// OnImport and OnScan, if set, are told of each file that was uploaded or scanned, with
+// one of the sources and results below, and of each scan that ran to its end.
 type Options struct {
 	TempDir string
 	// Uploads is how many upload requests can run at once.
@@ -52,6 +55,38 @@ type Options struct {
 	Disk *limit.Disk
 	// MaxLibraryBytes is the maximum size of all books together.
 	MaxLibraryBytes int64
+
+	OnImport func(source, result string)
+	OnScan   func()
+}
+
+// Where a file came from, for OnImport.
+const (
+	sourceUpload = "upload"
+	sourceScan   = "scan"
+)
+
+// imported tells OnImport what happened to a file. The result is added, duplicate,
+// too_large, unsupported, no_room (the disk or the library is full) or failed.
+func (s *Service) imported(source string, err error) {
+	if s.opts.OnImport == nil {
+		return
+	}
+	result := "failed"
+	_, duplicate := errors.AsType[*DuplicateError](err)
+	switch {
+	case err == nil:
+		result = "added"
+	case duplicate:
+		result = "duplicate"
+	case errors.Is(err, ErrTooLarge):
+		result = "too_large"
+	case errors.Is(err, ErrUnsupportedFormat):
+		result = "unsupported"
+	case noRoom(err):
+		result = "no_room"
+	}
+	s.opts.OnImport(source, result)
 }
 
 // Service runs the ingest pipeline. It can be shared between goroutines.

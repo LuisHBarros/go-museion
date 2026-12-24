@@ -43,7 +43,9 @@ func Connect(t testing.TB, o db.Options) (*sql.DB, db.Dialect) {
 	return conn, dialect
 }
 
-// Migrated is Open for a test that connects by itself, such as from another process.
+// Migrated is Open for a test that connects by itself, such as with two servers. It does
+// not record the migrations, so the server command refuses to start on it: that one needs
+// Empty and its own migrate up.
 func Migrated(t testing.TB) db.Options {
 	t.Helper()
 	switch Dialect(t) {
@@ -98,6 +100,15 @@ func SQLiteOnly(t testing.TB, why string) {
 	t.Helper()
 	if d := Dialect(t); d != db.SQLite {
 		t.Skipf("SQLite only, not %s: %s", d, why)
+	}
+}
+
+// NotSQLite skips a test on SQLite. End its name in Dialect: scripts/check-dialect-tests.sh
+// then fails in CI if it does not run on the other databases.
+func NotSQLite(t testing.TB, why string) {
+	t.Helper()
+	if Dialect(t) == db.SQLite {
+		t.Skipf("not for SQLite: %s", why)
 	}
 }
 

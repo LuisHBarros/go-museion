@@ -143,6 +143,9 @@ func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
 			return res, err
 		}
 	}
+	if s.svc.opts.OnScan != nil {
+		s.svc.opts.OnScan()
+	}
 	return res, nil
 }
 
@@ -183,6 +186,9 @@ func (s *Scanner) visit(ctx context.Context, res *ScanResult, root, path string,
 		return nil
 	}
 	err = s.addFile(ctx, path)
+	if err == nil || ctx.Err() == nil { // the end of the scan is not the file's fault
+		s.svc.imported(sourceScan, err)
+	}
 	s.count(ctx, res, path, err)
 	if noRoom(err) {
 		return fmt.Errorf("at %s: %w", path, err)

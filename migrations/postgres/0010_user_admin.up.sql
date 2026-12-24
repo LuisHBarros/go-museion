@@ -5,5 +5,5 @@
 
 ALTER TABLE users ADD COLUMN disabled_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN last_login_at TIMESTAMPTZ;
-UPDATE users SET disabled_at = now() WHERE disabled = TRUE;
+UPDATE users SET disabled_at = now() WHERE disabled;
 ALTER TABLE users DROP COLUMN disabled;

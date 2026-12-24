@@ -18,4 +18,4 @@ CREATE TABLE cover_jobs (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 
 INSERT INTO cover_jobs (book_id, next_attempt_at, created_at)
-SELECT id, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) FROM books WHERE sha256 IS NOT NULL AND cover_key = '';
+SELECT id, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) FROM books WHERE sha256 IS NOT NULL AND LENGTH(cover_key) = 0;

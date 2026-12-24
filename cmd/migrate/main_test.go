@@ -223,7 +223,7 @@ func TestUpFailingMigration(t *testing.T) {
 
 func TestUpNoMigrations(t *testing.T) {
 	w := newWorkspace(t)
-	w.migrate(t, 1, []string{"no migrations in " + filepath.Join("nowhere", string(w.dialect))}, "-dir", "nowhere", "up")
+	w.migrate(t, 1, []string{"no migrations in " + string(w.dialect)}, "-dir", "nowhere", "up")
 }
 
 func TestDown(t *testing.T) {
@@ -300,18 +300,29 @@ func TestDownBadCount(t *testing.T) {
 }
 
 func TestUsageErrors(t *testing.T) {
-	usage := []string{"usage: migrate [-dir migrations] up | down [N]\n", "-dir"}
+	usage := []string{"usage: migrate [-dir migrations] up | down [N] | status\n", "-dir"}
 
-	t.Run("no command", func(t *testing.T) {
-		w := newWorkspace(t)
-		w.options.Host, w.options.Name = "nowhere.invalid", "" // it must not connect
-		w.migrate(t, 2, usage)
-	})
-	t.Run("unknown command", func(t *testing.T) {
-		w := newWorkspace(t)
-		w.migrate(t, 2, usage, "sideways")
-		w.checkApplied(t)
-	})
+	for name, args := range map[string][]string{
+		"no command": nil, "unknown command": {"sideways"}, "extra argument": {"up", "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorkspace(t)
+			w.options.Host, w.options.Name = "nowhere.invalid", "" // it must not connect
+			w.migrate(t, 2, usage, args...)
+		})
+	}
+}
+
+func TestStatus(t *testing.T) {
+	w := newWorkspace(t)
+	w.migrate(t, 0, []string{"pending 0001_one\n", "pending 0002_two\n", "pending 0003_three\n"}, "status")
+	w.up(t)
+	w.migrate(t, 0, nil, "down")
+	w.migrate(t, 0, []string{"applied 0001_one\n", "applied 0002_two\n", "pending 0003_three\n"}, "status")
+	w.migrate(t, 0, nil, "up")
+	w.remove(t, "0003_three.up.sql")
+	w.remove(t, "0003_three.down.sql")
+	w.migrate(t, 0, []string{"applied 0002_two\n", "unknown 0003\n"}, "status")
 }
 
 // The real migrations go up, down and up again on an empty database.
@@ -338,4 +349,20 @@ func TestRepositoryMigrations(t *testing.T) {
 	}
 	w.migrate(t, 0, []string{summary(t, n, "applied")}, append(dir, "up")...)
 	applied(n)
+}
+
+// Only MySQL leaves a migration unfinished, but every database refuses to go on.
+func TestUnfinishedMigration(t *testing.T) {
+	w := newWorkspace(t)
+	w.up(t)
+	w.query(t, `UPDATE schema_migrations SET applied_at = '' WHERE version = 3`)
+	for _, command := range []string{"up", "down"} {
+		w.migrate(t, 1, []string{"migration 0003 did not finish: restore the backup\n"}, command)
+		w.checkApplied(t, "1", "2", "3")
+	}
+	w.migrate(t, 0, []string{"applied 0002_two\n", "unfinished 0003_three\n"}, "status")
+	w.remove(t, "0003_three.up.sql")
+	w.remove(t, "0003_three.down.sql")
+	w.migrate(t, 0, []string{"applied 0002_two\n", "unknown, unfinished 0003\n"}, "status")
+	w.migrate(t, 1, []string{"migration 0003 did not finish"}, "up")
 }

@@ -37,6 +37,7 @@ linters:
             - github.com/nwaples/rardecode/v2
             - github.com/pdfcpu/pdfcpu
             - github.com/getkin/kin-openapi # only in tests, see below
+            - github.com/prometheus/client_golang
             - golang.org/x/crypto
             - golang.org/x/image
             - golang.org/x/text

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -17,6 +18,18 @@ import (
 type recordingMux struct {
 	*http.ServeMux
 	patterns []string
+}
+
+// sentKey has the request as the test sent it.
+type sentKey struct{}
+
+// ServeHTTP also tells the test which route it was: the middleware gives the mux a copy of
+// the request, and only that one gets a Pattern and the values of the path.
+func (m *recordingMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.ServeMux.ServeHTTP(w, r)
+	if sent, ok := r.Context().Value(sentKey{}).(*http.Request); ok {
+		*sent = *r
+	}
 }
 
 func (m *recordingMux) Handle(pattern string, handler http.Handler) {
@@ -51,6 +64,7 @@ func TestSpecificationHasEveryRoute(t *testing.T) {
 // as api/openapi.yaml says.
 func (s *testServer) serve(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
 	t.Helper()
+	*req = *req.WithContext(context.WithValue(req.Context(), sentKey{}, req))
 	rec := apitest.Serve(t, s.handler, req)
 	route := apitest.Operations(t)[req.Pattern]
 	if route == nil {

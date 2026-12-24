@@ -19,4 +19,4 @@ CREATE TABLE cover_jobs (
 CREATE INDEX cover_jobs_next_attempt_idx ON cover_jobs (next_attempt_at);
 
 INSERT INTO cover_jobs (book_id, next_attempt_at, created_at)
-SELECT id, now(), now() FROM books WHERE sha256 IS NOT NULL AND cover_key = '';
+SELECT id, now(), now() FROM books WHERE sha256 IS NOT NULL AND LENGTH(cover_key) = 0;

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -93,6 +94,40 @@ func TestScanStopsWithoutRoom(t *testing.T) {
 			}
 			f.checkNoTemp(t)
 		})
+	}
+}
+
+// Running out of room is not a failure of the server, whichever way the file came.
+func TestNoRoomIsNotCountedAsFailed(t *testing.T) {
+	fills := map[string]func(t *testing.T, f *fixture){
+		"disk":    func(t *testing.T, f *fixture) { f.svc.opts.Disk = fullDisk(t) },
+		"library": func(_ *testing.T, f *fixture) { f.svc.opts.MaxLibraryBytes = 1 },
+	}
+	adds := map[string]func(t *testing.T, f *fixture){
+		sourceUpload: func(t *testing.T, f *fixture) { f.upload(t, formPart{"file", "a.cbz", comicFile(t, "")}) },
+		sourceScan: func(t *testing.T, f *fixture) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "a.cbz"), comicFile(t, ""), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := NewScanner(f.svc, []string{dir}, f.svc.log).Scan(t.Context()); !noRoom(err) {
+				t.Errorf("scan = %v, want no room", err)
+			}
+		},
+	}
+	for full, fill := range fills {
+		for source, add := range adds {
+			t.Run(source+" to a full "+full, func(t *testing.T) {
+				f := newFixture(t)
+				var got []string
+				f.svc.opts.OnImport = func(source, result string) { got = append(got, source+" "+result) }
+				fill(t, f)
+				add(t, f)
+				if want := []string{source + " no_room"}; !slices.Equal(got, want) {
+					t.Errorf("counted %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
 
@@ -187,9 +222,10 @@ func TestUploadsAtOnce(t *testing.T) {
 	} {
 		t.Run("first "+name, func(t *testing.T) {
 			f := newFixture(t)
-			f.svc.opts.Uploads = limit.New(1, 0)
+			// The wait is for the first upload: free takes the slot for a moment.
+			f.svc.opts.Uploads = limit.New(1, 100*time.Millisecond)
 			srv := httptest.NewServer(f.mux())
-			defer srv.Close()
+			t.Cleanup(srv.Close) // not deferred: it waits for the first upload, which a cleanup ends
 			first := startSlowUpload(t, srv.URL)
 			waitFor(t, func() bool { return !free(f.svc.opts.Uploads) })
 

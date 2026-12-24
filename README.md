@@ -10,20 +10,23 @@ binary in a distroless Docker image.
 
 ## Quick start
 
-```sh
-cp .env.example .env     # SQLite by default
-make migrate-up          # create the tables
-make start               # serve on :8000
-```
+You need Docker with Compose. Download `compose.yaml` from the
+[latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into
+an empty folder, then:
 
 ```sh
-curl localhost:8000/health        # OK
-curl localhost:8000/health/db     # OK, or 503 if the database is down
+docker compose up -d
+docker compose logs server | grep setup_token   # for the first account
+curl localhost:8000/health/db                   # OK, or 503 if the database is down
 ```
+
+While the image is private, run `docker login ghcr.io` first, with a token that
+has the `read:packages` scope. See [Deployment](#deployment) for TLS, other
+databases, upgrades and backups, and [Development](#development) to run from source.
 
 The first user to register becomes the administrator (`sudo`), and needs the
 **setup token**. The server logs it at startup, as `setup_token=...`, while there
-are no users (`docker logs` shows it too); or choose your own with `SETUP_TOKEN`:
+are no users; or choose your own with `SETUP_TOKEN`:
 
 ```sh
 curl -X POST localhost:8000/auth/register \
@@ -44,8 +47,11 @@ talk to each other through a small `api` package.
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
 api/                        the OpenAPI specification, served at /openapi.yaml
-cmd/migrate/                applies and rolls back SQL migrations
-migrations/<dialect>/       SQL for sqlite, postgres and mysql
+commands.go                 the subcommands: migrate, healthcheck, version
+cmd/migrate/                runs the migrations of a folder, for development
+migrations/                 SQL for sqlite, postgres and mysql, built into the server
+deploy/prometheus/          alert rules
+compose.yaml                deployment with SQLite; also compose.postgres.yaml and compose.mysql.yaml
 internal/
   modules/
     auth/                   users, roles, sessions, auth middleware
@@ -61,6 +67,9 @@ internal/
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
     db/                     connection, dialects, transactions, error mapping
+    migrate/                applies, rolls back and checks migrations
+    accesslog/              the logger, and one log line per request
+    metrics/                the numbers for Prometheus
     storage/                file storage: local disk and S3, behind a Storage interface
     comic/                  the pages of CBZ and CBR files
     httpjson/               JSON request decoding and responses
@@ -73,6 +82,8 @@ web/                        serves the web app, embedded from web/dist
 lint/rules.go               go-ruleguard rules used by golangci-lint
 scripts/check-modules.sh    enforces module boundaries
 scripts/check-readme.sh     checks this tree against the packages
+scripts/check-deploy.sh     checks the compose files, the Dockerfile and the workflows
+scripts/smoke.sh            runs an image with the compose files and checks it
 ```
 
 ### Module boundaries
@@ -137,7 +148,11 @@ so internals never leak to clients.
 ### Database
 
 SQLite, PostgreSQL and MySQL are supported (`DB_DRIVER`). Each has its own
-migration folder; `cmd/migrate` picks the one that matches the driver.
+migration folder, built into the server, which picks the one that matches the driver.
+
+The server never migrates on its own. It refuses to start if a migration is
+missing, or if the database has one from a newer version. Two migrations at once
+are safe on PostgreSQL and MySQL: the second waits for the first.
 
 ### Background jobs
 
@@ -338,8 +353,8 @@ true. A cleanup and a file move never run
 together.
 
 > **Warning:** the cleanup trusts the database. After restoring an old backup, every
-> newer file looks unused: turn `cleanup_interval_hours` off first. Never let two
-> servers share a bucket **and** prefix, or a `DATA_DIR`: each would delete the
+> newer file looks unused: turn `cleanup_interval_hours` off right after the start, see
+> [Restore](#restore). Never let two servers share a bucket **and** prefix, or a `DATA_DIR`: each would delete the
 > other's files.
 
 The first scheduled cleanup comes a whole interval after the server starts, and a
@@ -430,7 +445,7 @@ Errors: `400` invalid input, `404` not found, `409` duplicate or still in use.
 
 ### Reader
 
-Run `make migrate-up` before starting the upgraded server. Book list and detail
+Book list and detail
 responses include relative `file_url` and `cover_url` links valid for one hour.
 `cover_url` is left out while the book has no cover: it is made shortly after the import,
 and some files have none.
@@ -659,6 +674,249 @@ curl -X PUT localhost:8000/settings/server -H "Authorization: Bearer $TOKEN" \
 > `registration_mode` set to `closed`, so a server that already has users stops
 > accepting sign-ups until sudo opens them.
 
+## Deployment
+
+The image, `ghcr.io/luishbarros/go-museion`, is distroless, for `amd64` and
+`arm64`, and runs as a non-root user. All its data is in the `/data` volume.
+
+| Tag        | Moves                        | For               |
+|------------|------------------------------|-------------------|
+| `1.4.2`    | never                        | Production        |
+| `1.4`, `1` | with each patch or minor     | Automatic updates |
+| `latest`   | with each stable release     | Trying it out     |
+| `edge`     | with each push to `master`   | Testing           |
+
+Before 1.0 there is no `0` tag, and a minor version may break the API.
+
+### Compose
+
+`compose.yaml` runs SQLite. For a database server, download its file as well,
+set `DB_PASSWORD` in `.env` and pass both files to every command:
+
+```sh
+docker compose -f compose.yaml -f compose.postgres.yaml up -d   # or compose.mysql.yaml
+```
+
+Settings go in a `.env` file next to it:
+
+| Variable          | Default     | Description                                      |
+|-------------------|-------------|--------------------------------------------------|
+| `MUSEION_VERSION` | `latest`    | Image tag. Set a full version in production      |
+| `MUSEION_BIND`    | `127.0.0.1` | Address to listen on                             |
+| `MUSEION_PORT`    | `8000`      | Port to listen on                                |
+| `DB_PASSWORD`     | —           | Password of the database server; not for SQLite  |
+
+`SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`, `UPLOAD_MAX_CONCURRENT`,
+`MIN_FREE_DISK_MB`, `LIBRARY_MAX_GB`, `LIBRARY_PATHS`, `SCAN_INTERVAL`, `LOG_FORMAT`,
+`LOG_LEVEL`, `METRICS_ADDR` and the AWS credentials work as in
+[Configuration](#configuration). The compose files set the rest.
+
+To import a folder, mount it read-only in a `compose.override.yaml`, which survives
+an update of `compose.yaml`, and set `LIBRARY_PATHS=/library`. With `-f`, pass this
+file too.
+
+```yaml
+services:
+  server:
+    volumes: ["/path/to/books:/library:ro"]
+```
+
+### TLS
+
+The server speaks plain HTTP and only this machine can connect, so put a reverse
+proxy in front. With [Caddy](https://caddyserver.com) on the same machine:
+
+```
+books.example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+Set `TRUSTED_PROXIES` too, or all clients share one login lockout. The container sees
+the proxy with the address of the gateway of its Docker network:
+
+```sh
+docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' $(docker compose ps -q server)
+# 172.18.0.1 -> TRUSTED_PROXIES=172.18.0.1/32
+```
+
+Do this only while `MUSEION_BIND` is `127.0.0.1`. Otherwise other machines can come
+in through the same gateway, and choose their address.
+
+### Upgrades
+
+Only the latest release gets fixes: there are no patches for older versions. The tag of
+a version, such as `1.4.2`, never moves.
+
+[Back up](#backup) first, then:
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+`migrate` runs before the new server starts. If it fails, `docker compose logs migrate`
+says why, and the new version does not serve requests.
+
+To go back to an older version, [restore](#restore) the backup, or roll the new
+migrations back, which deletes what they added. Do that with the server stopped and
+**before** changing `MUSEION_VERSION`: only the new version knows its migrations. `N` is
+how many the release notes list, added up over the releases you go back:
+
+```sh
+docker compose stop server
+docker compose run --rm migrate migrate down N
+```
+
+Then set the older `MUSEION_VERSION` and run `docker compose up -d`.
+
+MySQL cannot undo a migration that fails halfway, or that a power cut stops: the schema
+stays half changed. The server and every later `migrate up` or `down` then refuse with
+`migration 0011 did not finish: restore the backup`. Do that before you try again, unless
+`migrate` is still running. Stopping the containers does not cause this: on MySQL, a
+migration that has started gets 10 minutes to finish. SQLite and PostgreSQL undo the
+whole migration, so there is nothing to restore.
+
+### Backup
+
+With PostgreSQL or MySQL, first make every command below use both compose files:
+`export COMPOSE_FILE=compose.yaml:compose.postgres.yaml`, or `compose.mysql.yaml`. Add
+your `compose.override.yaml` to the list if you have one.
+
+Stop the server, as a copy of a SQLite file in use can be broken, and copy the `data`
+volume:
+
+```sh
+docker compose stop server
+docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backup" \
+  alpine tar czf /backup/museion-data.tar.gz -C /data .
+```
+
+SQLite is in that volume. The other databases need a dump as well:
+
+```sh
+# PostgreSQL
+docker compose exec -T db pg_dump -U museion museion > museion.sql
+grep -i 'dump complete' museion.sql   # prints nothing if the dump was cut short
+```
+
+```sh
+# MySQL
+docker compose exec -T db \
+  sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysqldump --no-tablespaces -u museion museion' > museion.sql
+grep -i 'dump complete' museion.sql   # prints nothing if the dump was cut short
+```
+
+Start it again:
+
+```sh
+docker compose start server
+```
+
+With S3, the books are not in the volume: back up the bucket too, or turn on its
+versioning. Keep a copy of `.env` and the compose files with the backup.
+
+### Restore
+
+This replaces the whole library with the one of the backup. Always restore the database
+**and** the files of the same day: a database that is older than its files, or newer, no
+longer matches them. Try it once on another machine before you need it.
+
+Go to the folder with the backup, the compose files and `.env`, and set `COMPOSE_FILE` as
+for the backup. To go back to an older version, set its `MUSEION_VERSION` now. Then
+replace the files, which with SQLite include the database:
+
+```sh
+docker compose stop server
+docker compose create server   # makes the volume on a new machine
+docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backup" alpine sh -c '
+  tar tzf /backup/museion-data.tar.gz > /dev/null &&
+  find /data -mindepth 1 -delete &&
+  tar xzf /backup/museion-data.tar.gz -C /data'
+```
+
+Load the dump into a new database. The tables of the old one would be in its way:
+
+```sh
+# PostgreSQL
+docker compose up -d --wait db
+docker compose exec -T db sh -c '
+  dropdb -U museion --if-exists --force museion &&
+  createdb -U museion museion &&
+  psql -U museion -q -o /dev/null -v ON_ERROR_STOP=1 museion' < museion.sql
+```
+
+```sh
+# MySQL
+docker compose up -d --wait db
+docker compose exec -T db sh -c '
+  export MYSQL_PWD=$MYSQL_PASSWORD
+  mysql -u museion -e "DROP DATABASE IF EXISTS museion; CREATE DATABASE museion" &&
+  mysql -u museion museion' < museion.sql
+```
+
+If a command failed, do not go on: fix it and run it again. Then start the server, which
+first applies the migrations that are newer than the backup:
+
+```sh
+docker compose up -d
+```
+
+If `cleanup_interval_hours` was on when you made the backup, set it to `0` now, in the
+[server options](#server-options). It is saved in the database, so setting it before the
+restore does nothing. The cleanup deletes the files that the restored database does not
+know, such as the books that a bucket got after the backup. The first one comes a whole
+interval after the start, which is at least an hour. Turn it on again once you have
+copied the files that you want to keep.
+
+With S3, also bring back the objects that were deleted since, from the backup of the
+bucket or from its versions. The rest is the same.
+
+### Monitoring
+
+**Logs** go to stderr, one line per request with its method, route, status, bytes,
+`duration_ms` and `request_id`. The query string is never logged, as it has the
+signature of signed links; the path only shows with an error. Every line about a
+request has its id, which the answer has too, as `X-Request-ID`. A proxy may choose the
+id: at most 64 letters, digits or dashes. Health checks only show with `LOG_LEVEL=debug`.
+
+**Metrics.** `METRICS_ADDR=:9090` serves `GET /metrics` on a port of its own. It has no
+authentication, so compose does not publish it: run Prometheus in the same Docker
+network.
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `museion_http_requests_total` | counter | `route`, `method`, `code` |
+| `museion_http_request_duration_seconds` | histogram | `route`, `method` |
+| `museion_imports_total` | counter | `source` (`upload`, `scan`), `result` (`added`, `duplicate`, `too_large`, `unsupported`, `no_room`, `failed`) |
+| `museion_storage_errors_total` | counter | `backend`, `operation` |
+| `museion_login_failures_total` | counter | `reason` (`invalid_credentials`, `locked_out`, `error`) |
+| `museion_last_scan_timestamp_seconds` | gauge | none; absent until a scan completes |
+| `museion_cover_jobs` | gauge | `state` (`due`, `waiting`, `gave_up`) |
+| `museion_cover_oldest_due_seconds` | gauge | none; 0 if no job is due |
+| `museion_disk_free_bytes`, `museion_disk_size_bytes` | gauge | |
+| `museion_library_bytes` | gauge | |
+| `museion_build_info` | gauge | `version`, `commit` |
+
+The metrics of the Go runtime and of the process are there too.
+
+A cover job is `waiting` until its next attempt, and also while it runs. During its last
+attempt it is `gave_up` already. `POST /library/covers/retry` tries those again, and the
+log says why each one failed.
+
+**Alerts.** [`deploy/prometheus/alerts.yml`](deploy/prometheus/alerts.yml) expects a
+job named `museion`:
+
+```yaml
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: museion
+    static_configs: [{targets: ["server:9090"]}]
+```
+
+`MuseionCoversStuck` means that a job has been due for over an hour and the server starts
+none. A long queue after a large import does not fire it. Covers that the server gave up
+on, and a full library, do not alert: see `gave_up` and `no_room` above.
+
 ## Configuration
 
 Read from the environment and `.env` (or `.env.example` when there is no
@@ -666,7 +924,7 @@ Read from the environment and `.env` (or `.env.example` when there is no
 
 | Variable        | Default  | Description                                            |
 |-----------------|----------|--------------------------------------------------------|
-| `PORT`          | —        | HTTP port                                              |
+| `PORT`          | `8000`   | HTTP port                                              |
 | `DB_DRIVER`     | —        | `sqlite`, `postgresql` or `mysql`                      |
 | `DB_HOST`       | —        | Database host                                          |
 | `DB_PORT`       | —        | Database port                                          |
@@ -683,6 +941,9 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `LIBRARY_MAX_GB` | `0`     | Maximum size of all books; over it, `507`; `0` = no limit |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
 | `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables; default of `scan_interval_minutes` |
+| `LOG_FORMAT`    | `text`   | `text` or `json`                                       |
+| `LOG_LEVEL`     | `info`   | `debug`, `info`, `warn` or `error`                     |
+| `METRICS_ADDR`  | empty    | Address of `GET /metrics`, e.g. `:9090`; empty = off   |
 
 For S3, the server reads the standard AWS variables (also from `.env`):
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_PROFILE`, or
@@ -716,14 +977,31 @@ An empty list (default) uses the connection address.
 ## Development
 
 ```sh
+cp .env.example .env     # SQLite by default
+make migrate-up          # create the tables
+make start               # serve on :8000
+```
+
+The binary has its own commands, for a server without the repository:
+
+| Command                                   | Does                                            |
+|-------------------------------------------|-------------------------------------------------|
+| `server`                                  | Serves the API                                  |
+| `server migrate up`, `down [N]`, `status` | Applies, rolls back or lists the migrations     |
+| `server healthcheck`                      | Exits 0 if the server on this machine and its database answer, or 1 |
+| `server version`                          | Prints the version, commit and build date       |
+
+```sh
 make help          # list targets
 make test          # tests with -race, writes coverage.out
 make cover-check   # tests + minimum coverage (65% in total, 50% per function)
-make lint          # gofmt, go vet, module boundaries, README tree, dead code, govulncheck, golangci-lint
+make lint          # gofmt, go vet, module boundaries, README tree, deploy files, scripts, dead code, govulncheck, golangci-lint
 make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
 make loadtest      # load tests (build tag loadtest)
+make alerts        # check the Prometheus alert rules (needs Docker)
+make smoke         # build the image and check it with compose (DB=postgres or mysql)
 ```
 
 The S3 tests run against a real S3-compatible service only when
@@ -757,6 +1035,10 @@ TEST_DB_DRIVER=mysql TEST_DB_PORT=53306 TEST_DB_PASSWORD=test go test ./... -rac
 `TEST_DB_HOST` and `TEST_DB_USER` default to `127.0.0.1` and the administrator of
 each database. New tests get theirs from `dbtest.Open`.
 
+SQLite skips the tests of what only Postgres and MySQL have, such as the lock of the
+migrations. Their names end in `Dialect`, and with the same variables
+`scripts/check-dialect-tests.sh` runs them and fails if one was skipped.
+
 [`api/openapi.yaml`](api/openapi.yaml) is written by hand, and the tests keep it true:
 they fail for a route that is not in it, or an answer with a status or a field that it
 does not describe. A new route also goes in `TestEveryAnswerIsAsDescribed`, and one with a
@@ -765,14 +1047,26 @@ audit log, unless it is under `/library/`. An answer that is hard to provoke her
 `503`, is compared in the test of its module, with `apitest.Serve`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
-every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.
+every push and PR, runs the tests on Postgres and MySQL and checks that none of
+the `Dialect` ones was skipped, builds the Docker image for
+`amd64` and `arm64`, runs `scripts/smoke.sh` on it with each database, and runs the load
+tests nightly.
+
+### Releases
+
+A push to `master` publishes the `edge` image. A tag publishes a version, once CI has
+passed, and creates its GitHub release with the compose files:
+
+```sh
+git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
+```
+
+A tag such as `v1.0.0-rc.1` is a pre-release: it does not move `latest`, `1` or `1.0`.
 
 ### Docker
 
 ```sh
-docker build -t museion .
-docker run -p 8000:8000 -v museion-data:/data --env-file .env museion
+docker build --pull -t museion .
+docker run --rm -v museion-data:/data museion migrate up
+docker run -p 127.0.0.1:8000:8000 -v museion-data:/data museion
 ```
-
-The image is `distroless/static`, runs as a non-root user, and keeps its data
-in the `/data` volume.

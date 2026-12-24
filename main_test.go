@@ -28,9 +28,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"go-museion/internal/platform/accesslog"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/db/dbtest"
+	"go-museion/internal/platform/metrics"
 )
 
 const testPassword = "Correct-Horse-9-Battery"
@@ -42,6 +44,8 @@ const testSetupToken = "setup-token-for-tests"
 type testServer struct {
 	routes  []string        // the patterns of the API
 	worked  map[string]bool // those of them that answered with a success
+	numbers *metrics.Metrics
+	logs    *syncBuffer
 	conn    *sql.DB
 	dialect db.Dialect
 	handler http.Handler
@@ -67,15 +71,34 @@ func newTestServerIn(t *testing.T, options db.Options, dataDir string, dist fs.F
 	cfg := config.Config{DataDir: dataDir, UploadMaxMB: 1, UploadMaxConcurrent: 2, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
 	routes := &recordingMux{ServeMux: http.NewServeMux()}
-	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, dist, slog.New(slog.DiscardHandler))
+	numbers, logs := metrics.New("test", "abc"), new(syncBuffer)
+	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, dist, accesslog.NewLogger(logs, false, slog.LevelDebug), numbers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{routes: routes.patterns, worked: map[string]bool{}, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{numbers: numbers, logs: logs, routes: routes.patterns, worked: map[string]bool{}, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
+}
+
+// syncBuffer is a log that can be read while the server, or a job, writes to it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // finishCovers waits until no cover has to be made, then stops the background jobs. A
