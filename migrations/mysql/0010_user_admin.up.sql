@@ -5,5 +5,5 @@
 
 ALTER TABLE users ADD COLUMN disabled_at DATETIME(6);
 ALTER TABLE users ADD COLUMN last_login_at DATETIME(6);
-UPDATE users SET disabled_at = UTC_TIMESTAMP(6) WHERE disabled = TRUE;
+UPDATE users SET disabled_at = UTC_TIMESTAMP(6) WHERE disabled;
 ALTER TABLE users DROP COLUMN disabled;
