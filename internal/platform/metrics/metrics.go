@@ -91,8 +91,9 @@ func (m *Metrics) ExpectStorage(backends, operations []string) {
 	}
 }
 
-// sizesTimeout is less than the 10 seconds Prometheus waits for an answer.
-const sizesTimeout = 5 * time.Second
+// readTimeout is for what is read when Prometheus asks, which happens side by side. It is
+// less than the 10 seconds Prometheus waits for an answer.
+const readTimeout = 5 * time.Second
 
 // Sizes adds the space on the disk of dir, and the size of the library as told by
 // libraryBytes. Both are read when Prometheus asks.
@@ -121,7 +122,7 @@ func (s *sizes) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect leaves out what it cannot read, so the other metrics still get through.
 func (s *sizes) Collect(ch chan<- prometheus.Metric) {
-	ctx, cancel := context.WithTimeout(context.Background(), sizesTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 	if n, err := s.libraryBytes(ctx); err != nil {
 		s.log.WarnContext(ctx, "could not read the size of the library", "err", err)
@@ -132,4 +133,40 @@ func (s *sizes) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(s.free, prometheus.GaugeValue, free)
 		ch <- prometheus.MustNewConstMetric(s.total, prometheus.GaugeValue, total)
 	}
+}
+
+// CoverJobs adds the number of cover jobs by state, and for how long the oldest one has been
+// due, as told by read. It is read when Prometheus asks.
+func (m *Metrics) CoverJobs(read func(ctx context.Context, now time.Time) (states map[string]int64, oldestDue time.Duration, err error), log *slog.Logger) {
+	m.registry.MustRegister(&coverJobs{
+		read: read, log: log,
+		jobs:   prometheus.NewDesc("museion_cover_jobs", "Covers that are not made yet.", []string{"state"}, nil),
+		oldest: prometheus.NewDesc("museion_cover_oldest_due_seconds", "How long the oldest due cover job has been due; 0 if none is.", nil, nil),
+	})
+}
+
+type coverJobs struct {
+	read         func(context.Context, time.Time) (map[string]int64, time.Duration, error)
+	log          *slog.Logger
+	jobs, oldest *prometheus.Desc
+}
+
+func (c *coverJobs) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.jobs
+	ch <- c.oldest
+}
+
+// Collect leaves out what it cannot read, like the one of sizes.
+func (c *coverJobs) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
+	defer cancel()
+	states, oldestDue, err := c.read(ctx, time.Now())
+	if err != nil {
+		c.log.WarnContext(ctx, "could not read the cover jobs", "err", err)
+		return
+	}
+	for state, n := range states {
+		ch <- prometheus.MustNewConstMetric(c.jobs, prometheus.GaugeValue, float64(n), state)
+	}
+	ch <- prometheus.MustNewConstMetric(c.oldest, prometheus.GaugeValue, oldestDue.Seconds())
 }

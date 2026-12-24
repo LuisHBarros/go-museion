@@ -32,3 +32,20 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "The {{ $labels.backend }} storage of {{ $labels.instance }} keeps failing"
+
+      # The age alone also grows during a large import, as covers are made one at a time.
+      # Stuck is when the same job stays the oldest and the number of due jobs never falls:
+      # new books only add to it. It can be wrong while a scan adds books faster than covers
+      # are made and many jobs are due since the same moment, as after an upgrade or a retry.
+      #
+      # Nothing alerts on gave_up: a broken image stays broken.
+      - alert: MuseionCoversStuck
+        expr: |
+          museion_cover_oldest_due_seconds > 3600
+            and delta(museion_cover_oldest_due_seconds[30m]) > 1700
+            and ignoring (state) resets(museion_cover_jobs{state="due"}[30m]) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} has not made a cover for 30 minutes, and one has been due for {{ $value | humanizeDuration }}"
+          description: "Its log may say \"could not work on the cover jobs\". A restart loses no covers."

@@ -70,3 +70,61 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations: {summary: "10% of the answers of a are errors"}
+
+  # A job that runs for longer than its first retry is due again, so it is here too.
+  - name: a worker that hangs on its only job
+    interval: 1m
+    input_series:
+      - {series: 'museion_cover_oldest_due_seconds{instance="a"}', values: "0+60x120"}
+      - {series: 'museion_cover_jobs{instance="a", state="due"}', values: "1x120"}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: MuseionCoversStuck}
+      - eval_time: 70m
+        alertname: MuseionCoversStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: &stuck
+              summary: "a has not made a cover for 30 minutes, and one has been due for 1h 10m 0s"
+              description: "Its log may say \"could not work on the cover jobs\". A restart loses no covers."
+
+  - name: a worker that hangs while books are added
+    interval: 1m
+    input_series:
+      - {series: 'museion_cover_oldest_due_seconds{instance="a"}', values: "0+60x120"}
+      - {series: 'museion_cover_jobs{instance="a", state="due"}', values: "1+5x120"}
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: MuseionCoversStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations: *stuck
+
+  # All of the jobs of an upgrade or of a retry are due since the same moment.
+  - name: many jobs that take hours, and are being done
+    interval: 1m
+    input_series:
+      - {series: 'museion_cover_oldest_due_seconds{instance="a"}', values: "0+60x240"}
+      - {series: 'museion_cover_jobs{instance="a", state="due"}', values: "9000-30x240"}
+    alert_rule_test:
+      - {eval_time: 70m, alertname: MuseionCoversStuck}
+      - {eval_time: 230m, alertname: MuseionCoversStuck}
+
+  - name: a scan that adds books faster than their covers are made
+    interval: 1m
+    input_series:
+      - {series: 'museion_cover_oldest_due_seconds{instance="a"}', values: "0+45x240"}
+      - {series: 'museion_cover_jobs{instance="a", state="due"}', values: "0+90x240"}
+    alert_rule_test:
+      - {eval_time: 100m, alertname: MuseionCoversStuck}
+      - {eval_time: 230m, alertname: MuseionCoversStuck}
+
+  - name: many new jobs, and covers that cannot be made
+    interval: 1m
+    input_series:
+      - {series: 'museion_cover_oldest_due_seconds{instance="a"}', values: "0x100 0+60x20"}
+      - {series: 'museion_cover_jobs{instance="a", state="due"}', values: "0x100 5000x20"}
+      - {series: 'museion_cover_jobs{instance="a", state="waiting"}', values: "4x120"}
+      - {series: 'museion_cover_jobs{instance="a", state="gave_up"}', values: "3x120"}
+    alert_rule_test:
+      - {eval_time: 90m, alertname: MuseionCoversStuck}
+      - {eval_time: 119m, alertname: MuseionCoversStuck}

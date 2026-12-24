@@ -808,11 +808,17 @@ network.
 | `museion_storage_errors_total` | counter | `backend`, `operation` |
 | `museion_login_failures_total` | counter | `reason` (`invalid_credentials`, `locked_out`, `error`) |
 | `museion_last_scan_timestamp_seconds` | gauge | none; absent until a scan completes |
+| `museion_cover_jobs` | gauge | `state` (`due`, `waiting`, `gave_up`) |
+| `museion_cover_oldest_due_seconds` | gauge | none; 0 if no job is due |
 | `museion_disk_free_bytes`, `museion_disk_size_bytes` | gauge | |
 | `museion_library_bytes` | gauge | |
 | `museion_build_info` | gauge | `version`, `commit` |
 
 The metrics of the Go runtime and of the process are there too.
+
+A cover job is `waiting` until its next attempt, and also while it runs. During its last
+attempt it is `gave_up` already. `POST /library/covers/retry` tries those again, and the
+log says why each one failed.
 
 **Alerts.** [`deploy/prometheus/alerts.yml`](deploy/prometheus/alerts.yml) expects a
 job named `museion`:
@@ -823,6 +829,10 @@ scrape_configs:
   - job_name: museion
     static_configs: [{targets: ["server:9090"]}]
 ```
+
+`MuseionCoversStuck` means that a job has been due for over an hour and the server starts
+none. A long queue after a large import does not fire it. Covers that the server gave up
+on, and a full library, do not alert: see `gave_up` and `no_room` above.
 
 ## Configuration
 

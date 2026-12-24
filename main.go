@@ -172,6 +172,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return nil, nil, fmt.Errorf("backfill book search: %w", err)
 	}
 	numbers.Sizes(cfg.DataDir, libraryService.TotalSize, logger)
+	numbers.CoverJobs(libraryService.CoverJobStates, logger)
 	tempDir := filepath.Join(cfg.DataDir, "tmp")
 	disk := limit.NewDisk(cfg.DataDir, cfg.MinFreeDiskMB<<20)
 	covers := ingest.NewCoverWorker(stores, libraryService, tempDir, disk, logger)
