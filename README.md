@@ -610,6 +610,9 @@ in through the same gateway, and choose their address.
 
 ### Upgrades
 
+Only the latest release gets fixes: there are no patches for older versions. The tag of
+a version, such as `1.4.2`, never moves.
+
 [Back up](#backup) first, then:
 
 ```sh
