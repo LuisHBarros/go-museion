@@ -223,9 +223,10 @@ func TestUploadsAtOnce(t *testing.T) {
 	} {
 		t.Run("first "+name, func(t *testing.T) {
 			f := newFixture(t)
-			f.svc.opts.Uploads = limit.New(1, 0)
+			// The wait is for the first upload: free takes the slot for a moment.
+			f.svc.opts.Uploads = limit.New(1, 100*time.Millisecond)
 			srv := httptest.NewServer(f.mux())
-			defer srv.Close()
+			t.Cleanup(srv.Close) // not deferred: it waits for the first upload, which a cleanup ends
 			first := startSlowUpload(t, srv.URL)
 			waitFor(t, func() bool { return !free(f.svc.opts.Uploads) })
 
