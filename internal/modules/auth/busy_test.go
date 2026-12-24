@@ -4,8 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"go-museion/internal/platform/apitest"
 	"go-museion/internal/platform/limit"
 )
 
@@ -36,10 +38,23 @@ func TestHashesAreLimited(t *testing.T) {
 	if _, err := svc.Register(t.Context(), "carol", "carol@example.com", testPassword, ""); !errors.Is(err, limit.ErrBusy) {
 		t.Errorf("Register = %v, want ErrBusy", err)
 	}
-	rec := httptest.NewRecorder()
-	h.fail(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/auth/login", nil), limit.ErrBusy)
-	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
-		t.Errorf("answer = %d with Retry-After %q, want 503 with one", rec.Code, rec.Header().Get("Retry-After"))
+	mux := http.NewServeMux()
+	h.Routes(mux)
+	const password = `"password":"` + testPassword + `"`
+	for request, body := range map[string]string{
+		"POST /auth/register":          `{"username":"carol","email":"carol@example.com",` + password + `}`,
+		"POST /auth/login":             `{"username":"robert",` + password + `}`,
+		"POST /auth/password":          `{"current_password":"` + testPassword + `","new_password":"another-password-2!"}`,
+		"POST /admin/users":            `{"username":"carol","email":"carol@example.com",` + password + `,"role":"user"}`,
+		"POST /admin/users/1/password": `{` + password + `}`,
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer root-token")
+		rec := apitest.Serve(t, mux, req)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s = %d %s with Retry-After %q, want 503 with one", request, rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+		}
 	}
 
 	giveBack()

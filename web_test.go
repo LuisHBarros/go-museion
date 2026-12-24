@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"go-museion/internal/platform/apitest"
 	"go-museion/internal/platform/db/dbtest"
 )
 
@@ -22,7 +23,7 @@ func TestAppDoesNotHideTheAPI(t *testing.T) {
 		s.handler.ServeHTTP(rec, jsonRequest(t, method, path, ""))
 		return rec
 	}
-	for _, route := range operations(t) {
+	for _, route := range apitest.Operations(t) {
 		path := strings.NewReplacer("{id}", "1", "{n}", "0", "{bookId}", "1", "{bookmarkId}", "1").Replace(route.Path)
 		for _, request := range [][2]string{{"GET", path}, {"GET", path + "/nothing"}, {"POST", path + "/nothing"}} {
 			got, want := send(with, request[0], request[1]), send(without, request[0], request[1])

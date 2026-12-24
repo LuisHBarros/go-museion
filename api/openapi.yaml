@@ -96,6 +96,7 @@ paths:
           description: The username or email is taken.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Busy"}
         "500": {$ref: "#/components/responses/Internal"}
   /auth/login:
     post:
@@ -121,6 +122,7 @@ paths:
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "403": {$ref: "#/components/responses/NoClientHeader"}
+        "503": {$ref: "#/components/responses/Busy"}
         "500": {$ref: "#/components/responses/Internal"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
   /auth/logout:
@@ -174,6 +176,7 @@ paths:
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "403": {$ref: "#/components/responses/NoClientHeader"}
+        "503": {$ref: "#/components/responses/Busy"}
         "500": {$ref: "#/components/responses/Internal"}
   /admin/users:
     get:
@@ -213,6 +216,7 @@ paths:
           description: The username or email is taken.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Busy"}
         "500": {$ref: "#/components/responses/Internal"}
   /admin/users/{id}:
     delete:
@@ -301,6 +305,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Busy"}
         "500": {$ref: "#/components/responses/Internal"}
   /admin/audit:
     get:
@@ -309,7 +314,7 @@ paths:
       summary: "What sudo did to the accounts and the settings, newest first"
       description: |-
         Entries are kept for 180 days. Changes to the catalog, uploads and scans are not
-        here, nor a request that changed nothing.
+        here, nor a scheduled cleanup or a request that changed nothing, such as a dry run.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
@@ -815,6 +820,7 @@ paths:
           description: A book still uses it.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Busy"}
         "500": {$ref: "#/components/responses/Internal"}
   /library/books/{id}/file:
     get:
@@ -925,7 +931,7 @@ paths:
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "503":
-          description: The storage that holds it is not available.
+          description: "The storage that holds it is not available, or the server is busy and says `Retry-After`."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "422":
@@ -972,7 +978,7 @@ paths:
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "503":
-          description: The storage that holds it is not available.
+          description: "The storage that holds it is not available, or the server is busy and says `Retry-After`."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "422":
@@ -1366,6 +1372,11 @@ paths:
           description: A file or the whole upload is too large.
           content:
             application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+        "507":
+          description: "There is not enough free disk space, or the library is full."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+        "503": {$ref: "#/components/responses/Busy"}
         "415":
           description: "The file is not an EPUB, PDF, CBZ or CBR."
           content:
@@ -1392,6 +1403,23 @@ paths:
           description: The server is shutting down.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "507":
+          description: The scan stopped because there is no room for more books.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/covers/retry:
+    post:
+      operationId: retryCovers
+      tags: [ingest]
+      summary: Try the covers again that the server gave up on
+      responses:
+        "202":
+          description: They are queued.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/RetriedCovers"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "500": {$ref: "#/components/responses/Internal"}
   /settings/server:
     get:
@@ -1455,7 +1483,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: "Files are being moved, are still on S3, or the server has no S3 credentials."
+          description: "Files are being moved or cleaned up, are still on S3, or the server has no S3 credentials."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "500": {$ref: "#/components/responses/Internal"}
@@ -1489,7 +1517,7 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
-          description: "A move is running, or the target is not the active backend."
+          description: "A move or a cleanup is running, or the target is not the active backend."
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "503":
@@ -1510,6 +1538,48 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "409":
           description: No move is running.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /settings/storage/cleanup:
+    get:
+      operationId: getCleanup
+      tags: [settings]
+      summary: The running cleanup or the last one
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/CleanupStatus"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: startCleanup
+      tags: [settings]
+      summary: Count or delete the files that no book uses
+      description: |-
+        Only counts them, unless `dry_run` is false. It trusts the database: after an old backup
+        is restored, every newer file looks unused. Files of the last 24 hours always stay. If
+        suspiciously many would go, it deletes none and ends as `failed`, unless `force` is true.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/StartCleanupRequest"}}
+      responses:
+        "202":
+          description: It started.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/CleanupStatus"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: A move or a cleanup is running.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: The server is shutting down.
           content:
             application/json: {schema: {$ref: "#/components/schemas/Error"}}
         "500": {$ref: "#/components/responses/Internal"}
@@ -1552,6 +1622,12 @@ components:
         application/json: {schema: {$ref: "#/components/schemas/Error"}}
     Internal:
       description: Something failed on the server. Its log says what.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Busy:
+      description: The server does too much at once. Wait as long as `Retry-After` says.
+      headers:
+        Retry-After: {required: true, description: Seconds, schema: {type: integer, minimum: 1}}
       content:
         application/json: {schema: {$ref: "#/components/schemas/Error"}}
     TooManyRequests:
@@ -1667,10 +1743,10 @@ components:
         created_at: {type: string, format: date-time}
         actor_id: {type: integer, format: int64}
         actor_name: {type: string, description: "As it was then"}
-        action: {type: string, enum: [create_user, set_role, disable_user, enable_user, reset_password, delete_user, set_server_options, set_storage, start_move, cancel_move]}
+        action: {type: string, enum: [create_user, set_role, disable_user, enable_user, reset_password, delete_user, set_server_options, set_storage, start_move, cancel_move, start_cleanup]}
         target_id: {type: integer, format: int64, nullable: true, description: "The user. null for a change to the settings"}
         target_name: {type: string, description: "Empty for a change to the settings"}
-        detail: {type: string, description: "The role for create_user and set_role, the names of what changed for set_server_options and set_storage, the target for start_move. Empty otherwise"}
+        detail: {type: string, description: "The role for create_user and set_role, the names of what changed for set_server_options and set_storage, the target for start_move, force for a start_cleanup with it. Empty otherwise"}
         client_ip: {type: string}
     AuditList:
       type: object
@@ -1789,7 +1865,7 @@ components:
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         file_url: {type: string, description: "Signed link. Only in the answers of GET"}
-        cover_url: {type: string, description: "Signed link. It answers 404 if the book has no cover"}
+        cover_url: {type: string, description: "Signed link. Left out until the book has a cover"}
         pages_url: {type: string, description: "Signed link. Comics only"}
     BookInput:
       type: object
@@ -1821,8 +1897,8 @@ components:
         author_ids: {type: array, items: {type: integer, format: int64}, nullable: true, description: "Main author first"}
         genre_ids: {type: array, items: {type: integer, format: int64}, nullable: true}
         published_at: {type: string, description: "A date such as 1937-09-21 or empty"}
-        format: {type: string, enum: [epub, pdf, cbz, cbr, ""], description: "Cannot change"}
-        storage_key: {type: string, description: "Cannot change"}
+        format: {type: string, nullable: true, enum: [epub, pdf, cbz, cbr, "", null], description: "Cannot change"}
+        storage_key: {type: string, nullable: true, description: "Cannot change"}
     BookList:
       type: object
       required: [items, total]
@@ -1971,7 +2047,7 @@ components:
       properties:
         name: {type: string}
         book_id: {type: integer, format: int64, description: "The new book. For a duplicate, the one that has the file"}
-        error: {type: string, enum: [duplicate, too large, unsupported format, internal error], description: "Left out if the file was added"}
+        error: {type: string, enum: [duplicate, too large, unsupported format, not enough free disk space, the library is full, internal error], description: "Left out if the file was added"}
     UploadResponse:
       type: object
       required: [results]
@@ -1990,6 +2066,11 @@ components:
         added: {type: integer}
         skipped: {type: integer, description: "Already in the library"}
         failed: {type: integer}
+    RetriedCovers:
+      type: object
+      required: [queued]
+      properties:
+        queued: {type: integer, format: int64, description: How many}
     ServerOptionsInput:
       type: object
       required: [server_name, registration_mode, session_ttl_hours, login_max_attempts, login_lockout_minutes]
@@ -2001,9 +2082,11 @@ components:
         login_lockout_minutes: {type: integer, minimum: 1, maximum: 1440}
         upload_max_mb: {type: integer, format: int64, nullable: true, description: "null for the value of the environment"}
         scan_interval_minutes: {type: integer, format: int64, nullable: true, minimum: 0, maximum: 10080, description: "0 for no scans, or at least 15. null for the value of the environment"}
+        cleanup_interval_hours: {type: integer, minimum: 0, maximum: 720, description: "0 or left out for no scheduled cleanups"}
+        comic_memory_mb: {type: integer, nullable: true, minimum: 50, maximum: 4096, description: "MiB for the comic pages being read or sent. null or left out for 200"}
     ServerOptions:
       type: object
-      required: [server_name, registration_mode, upload_max_mb, scan_interval_minutes, upload_max_mb_effective, upload_max_mb_ceiling, scan_interval_minutes_effective, session_ttl_hours, login_max_attempts, login_lockout_minutes, updated_at]
+      required: [server_name, registration_mode, upload_max_mb, scan_interval_minutes, upload_max_mb_effective, upload_max_mb_ceiling, scan_interval_minutes_effective, session_ttl_hours, login_max_attempts, login_lockout_minutes, cleanup_interval_hours, comic_memory_mb, updated_at]
       properties:
         server_name: {type: string, maxLength: 60}
         registration_mode: {type: string, enum: [open, closed]}
@@ -2015,6 +2098,8 @@ components:
         session_ttl_hours: {type: integer, minimum: 1, maximum: 720}
         login_max_attempts: {type: integer, minimum: 3, maximum: 50}
         login_lockout_minutes: {type: integer, minimum: 1, maximum: 1440}
+        cleanup_interval_hours: {type: integer, minimum: 0, maximum: 720, description: 0 for no scheduled cleanups}
+        comic_memory_mb: {type: integer, minimum: 50, maximum: 4096, description: MiB for the comic pages being read or sent}
         updated_at: {type: string, format: date-time}
     S3Settings:
       type: object
@@ -2054,6 +2139,25 @@ components:
         moved: {type: integer, format: int64}
         failed: {type: integer, format: int64}
         target: {$ref: "#/components/schemas/Backend"}
+        last_error: {type: string}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+    StartCleanupRequest:
+      type: object
+      properties:
+        dry_run: {type: boolean, default: true, description: Only count them}
+        force: {type: boolean, default: false, description: Delete them even if they are suspiciously many}
+    CleanupStatus:
+      type: object
+      required: [state, dry_run, scanned, orphans, orphan_bytes, deleted, failed]
+      properties:
+        state: {type: string, enum: [idle, running, done, failed, cancelled]}
+        dry_run: {type: boolean}
+        scanned: {type: integer, format: int64}
+        orphans: {type: integer, format: int64, description: Files that no book uses}
+        orphan_bytes: {type: integer, format: int64}
+        deleted: {type: integer, format: int64}
+        failed: {type: integer, format: int64}
         last_error: {type: string}
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time}

@@ -3,7 +3,7 @@
 #
 # Fails if the project tree in the README lacks a package that the commands are built
 # from, or names a path that does not exist. It does not check the descriptions, the
-# rest of the README, or packages that only tests use, such as dbtest.
+# rest of the README, or packages that only tests use, such as dbtest and apitest.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

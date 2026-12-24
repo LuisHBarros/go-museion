@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go-museion/internal/platform/apitest"
 	"go-museion/internal/platform/limit"
 )
 
@@ -26,9 +27,7 @@ func TestComicPagesAreLimited(t *testing.T) {
 	mux := http.NewServeMux()
 	h.ReaderRoutes(mux, func(_ string, next http.Handler) http.Handler { return next })
 	get := func() *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "GET", "/library/books/1/pages", nil))
-		return w
+		return apitest.Serve(t, mux, httptest.NewRequestWithContext(t.Context(), "GET", "/library/books/1/pages", nil))
 	}
 	release, err := h.comics.Acquire(t.Context())
 	if err != nil {

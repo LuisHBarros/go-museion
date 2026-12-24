@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/apitest"
 )
 
 // put stores a file on a backend.
@@ -156,8 +157,7 @@ func TestDeleteStopsWaiting(t *testing.T) {
 
 	// A request that goes on waiting is told to come back.
 	path := "books/" + strconv.FormatInt(b.ID, 10)
-	w := httptest.NewRecorder()
-	a.mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "DELETE", "/library/"+path, nil))
+	w := apitest.Serve(t, a.mux, httptest.NewRequestWithContext(t.Context(), "DELETE", "/library/"+path, nil))
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
 		t.Errorf("DELETE of a locked book = %d %s, want 503 with Retry-After", w.Code, w.Body)
 	}

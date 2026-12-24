@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go-museion/internal/platform/apitest"
 )
 
 type formPart struct {
@@ -59,8 +61,7 @@ func (f *fixture) upload(t *testing.T, parts ...formPart) (int, uploadResponse) 
 	contentType, body := form(t, parts...)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/library/books/upload", body)
 	req.Header.Set("Content-Type", contentType)
-	rec := httptest.NewRecorder()
-	f.mux().ServeHTTP(rec, req)
+	rec := apitest.Serve(t, f.mux(), req)
 	var got uploadResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode %s: %v", rec.Body, err)

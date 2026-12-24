@@ -44,9 +44,12 @@ linters:
         only-in-tests:
           files:
             - "!$test"
+            - "!**/internal/platform/apitest/*.go"
           deny:
             - pkg: github.com/getkin/kin-openapi
               desc: it checks api/openapi.yaml in the tests; the server does not need it
+            - pkg: go-museion/internal/platform/apitest
+              desc: it is for tests
     gocritic:
       enabled-checks:
         - paramTypeCombine # func(a, b string), not func(a string, b string); same rule as SonarCloud

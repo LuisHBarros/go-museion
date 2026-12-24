@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+
+	"go-museion/internal/platform/apitest"
 )
 
 // requiredTest sends bodies to a server that has one of everything.
@@ -27,7 +30,7 @@ const passwordField = `"password":"` + testPassword + `"`
 func TestRequiredFieldsAreRequired(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true") // or the storage settings look for a cloud, for seconds
 	s := newRequiredTest(t)
-	bodies, routes := fullBodies(), operations(t)
+	bodies, routes := fullBodies(), apitest.Operations(t)
 	for _, pattern := range slices.Sorted(maps.Keys(routes)) {
 		body := routes[pattern].Operation.RequestBody
 		if body == nil || body.Value.Content["application/json"] == nil {
@@ -94,9 +97,10 @@ func fullBodies() map[string]string {
 		"PUT /collections/{id}/order":                    `{"book_ids":[]}`,
 
 		"PUT /settings/server": `{"server_name":"Home","registration_mode":"open","session_ttl_hours":3,"login_max_attempts":50,
-			"login_lockout_minutes":15,"upload_max_mb":1,"scan_interval_minutes":0}`,
+			"login_lockout_minutes":15,"upload_max_mb":1,"scan_interval_minutes":0,"cleanup_interval_hours":24,"comic_memory_mb":100}`,
 		"PUT /settings/storage":          `{"active_backend":"local","s3":{}}`,
 		"POST /settings/storage/migrate": `{"target":"local"}`,
+		"POST /settings/storage/cleanup": `{"dry_run":true,"force":false}`,
 	}
 }
 
@@ -107,9 +111,6 @@ func (s *requiredTest) checkRequired(t *testing.T, pattern string, schema *opena
 	}
 	if code := s.send(t, pattern, full); code >= 400 {
 		t.Errorf("%s with every field = %d", pattern, code)
-	}
-	if pattern == "POST /settings/storage/migrate" {
-		s.waitForMove(t) // or the settings cannot change
 	}
 	for field := range full {
 		body := maps.Clone(full)
@@ -140,22 +141,24 @@ func (s *requiredTest) send(t *testing.T, pattern string, body map[string]json.R
 		req.Header.Set("Authorization", "Bearer "+s.sudo)
 		req.Header.Set("X-Museion-Client", "test")
 		code := s.serve(t, req).Code
+		if code == http.StatusAccepted {
+			s.waitForFiles(t, s.sudo)
+		}
 		if code != 429 || time.Now().After(deadline) { // progress takes two saves a second
 			return code
 		}
 	}
 }
 
-func (s *requiredTest) waitForMove(t *testing.T) {
+// waitForFiles waits until no move and no cleanup runs, which refuse each other and new
+// settings.
+func (s *testServer) waitForFiles(t *testing.T, sudo string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		var move struct{ State string }
-		s.do(t, jsonRequest(t, "GET", "/settings/storage/migrate", ""), s.sudo, 200, &move)
-		if move.State != "running" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the move did not end")
-		}
+	for _, job := range []string{"migrate", "cleanup"} {
+		waitFor(t, func() bool {
+			var status struct{ State string }
+			s.do(t, jsonRequest(t, "GET", "/settings/storage/"+job, ""), sudo, 200, &status)
+			return status.State != "running"
+		})
 	}
 }

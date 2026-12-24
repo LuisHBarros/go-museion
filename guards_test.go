@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/getkin/kin-openapi/routers"
+
+	"go-museion/internal/platform/apitest"
 )
 
 // guardedTest is a server with the credentials of a user who is not sudo.
@@ -35,7 +37,7 @@ func TestEveryRouteIsGuarded(t *testing.T) {
 	s.cookie = cookies[0]
 
 	checked := 0
-	for pattern, route := range operations(t) {
+	for pattern, route := range apitest.Operations(t) {
 		if security := route.Operation.Security; security != nil && len(*security) == 0 {
 			continue // public
 		}

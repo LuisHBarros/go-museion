@@ -64,6 +64,8 @@ internal/
     storage/                file storage: local disk and S3, behind a Storage interface
     comic/                  the pages of CBZ and CBR files
     httpjson/               JSON request decoding and responses
+    httpserver/             the write timeout, which every wait must stay below
+    limit/                  limits on work at once, memory and disk space
     router/                 what the modules need of a router to register their routes
     cors/                   CORS middleware
     slug/                   slugs for names and titles
@@ -200,7 +202,8 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   people while registration is closed, changes roles, resets passwords, and
   disables or deletes users. Each action goes to the server log and to the **audit
   log**, `GET /admin/audit`, without passwords. The audit log also has the changes to the
-  [settings](#settings) and the moves of files, but not edits of the catalog, uploads or
+  [settings](#settings), the moves of files and the cleanups that sudo starts, but not a
+  scheduled cleanup or a dry run, edits of the catalog, uploads or
   scans, nor a request that changed nothing. It keeps the names of who did it and to whom,
   also after they are deleted, and forgets an action after 180 days.
 - **There is always at least one active sudo.** There can be several, but
@@ -392,10 +395,10 @@ and `role` is `user` or `sudo`.
 An audit entry is `{id, created_at, actor_id, actor_name, action, target_id,
 target_name, detail, client_ip}`. `action` is `create_user`, `set_role`,
 `disable_user`, `enable_user`, `reset_password`, `delete_user`, `set_server_options`,
-`set_storage`, `start_move` or `cancel_move`. `detail` is the role for the first two, the
+`set_storage`, `start_move`, `cancel_move` or `start_cleanup`. `detail` is the role for the first two, the
 names of the options that changed (never their values) for `set_server_options` and
-`set_storage`, the target for `start_move`, and empty for the others. The last four have no
-target user: `target_id` is `null` and `target_name` is empty.
+`set_storage`, the target for `start_move`, `force` for a `start_cleanup` with it, and empty
+for the others. The last five have no target user: `target_id` is `null` and `target_name` is empty.
 
 Errors: `400` invalid input, `404` no such user, `409` username or email taken, the
 last active sudo, or your own account.
@@ -756,7 +759,8 @@ each database. New tests get theirs from `dbtest.Open`.
 they fail for a route that is not in it, or an answer with a status or a field that it
 does not describe. A new route also goes in `TestEveryAnswerIsAsDescribed`, and one with a
 JSON body in `TestRequiredFieldsAreRequired`. What only sudo can change has to be in the
-audit log, unless it is under `/library/`.
+audit log, unless it is under `/library/`. An answer that is hard to provoke here, such as
+`503`, is compared in the test of its module, with `apitest.Serve`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
 every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for `amd64` and `arm64`, and runs the load tests nightly.

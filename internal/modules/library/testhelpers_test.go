@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/apitest"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
@@ -70,8 +71,7 @@ func (a *testAPI) files(t *testing.T, id int64) api.StoredFiles {
 // may be nil. It returns the raw body.
 func (a *testAPI) do(t *testing.T, method, path, body string, wantStatus int, dst any) string {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	a.mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, "/library/"+path, strings.NewReader(body)))
+	rec := apitest.Serve(t, a.mux, httptest.NewRequestWithContext(t.Context(), method, "/library/"+path, strings.NewReader(body)))
 	got := rec.Body.String()
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, got, wantStatus)
