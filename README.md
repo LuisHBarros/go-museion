@@ -306,8 +306,8 @@ true. A cleanup and a file move never run
 together.
 
 > **Warning:** the cleanup trusts the database. After restoring an old backup, every
-> newer file looks unused: turn `cleanup_interval_hours` off first. Never let two
-> servers share a bucket **and** prefix, or a `DATA_DIR`: each would delete the
+> newer file looks unused: turn `cleanup_interval_hours` off right after the start, see
+> [Restore](#restore). Never let two servers share a bucket **and** prefix, or a `DATA_DIR`: each would delete the
 > other's files.
 
 The first scheduled cleanup comes a whole interval after the server starts, and a
@@ -775,6 +775,13 @@ first applies the migrations that are newer than the backup:
 ```sh
 docker compose up -d
 ```
+
+If `cleanup_interval_hours` was on when you made the backup, set it to `0` now, in the
+[server options](#server-options). It is saved in the database, so setting it before the
+restore does nothing. The cleanup deletes the files that the restored database does not
+know, such as the books that a bucket got after the backup. The first one comes a whole
+interval after the start, which is at least an hour. Turn it on again once you have
+copied the files that you want to keep.
 
 With S3, also bring back the objects that were deleted since, from the backup of the
 bucket or from its versions. The rest is the same.
