@@ -137,3 +137,19 @@ func logDuration(m dsl.Matcher) {
 		Where(!m.File().Name.Matches(`_test\.go$`)).
 		Report(`use slog.Float64("..._ms", ...): in JSON, slog.Duration is nanoseconds without a unit`)
 }
+
+// noURLInLogs keeps the query string of a request out of the logs: it has the signature
+// of a signed link, which opens the file for whoever reads the log. The route is in
+// r.Pattern, and an error may add r.URL.Path.
+//
+// It looks at the text of the call that logs, or of log.With. It does not follow variables,
+// nor see a URL inside an error.
+func noURLInLogs(m dsl.Matcher) {
+	m.Import("log/slog")
+
+	const query = `\.(RequestURI|RawQuery|URL\.(String|Query|RequestURI|Redacted)\(|URL\s*[,)])`
+	m.Match(`$log.$_($*_)`).
+		Where((m["log"].Type.Is(`*slog.Logger`) || m["log"].Text.Matches(`^slog$`)) &&
+			m["$$"].Text.Matches(query)).
+		Report(`a query string can have the signature of a signed link; log r.Pattern or r.URL.Path`)
+}

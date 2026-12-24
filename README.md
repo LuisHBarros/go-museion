@@ -657,10 +657,10 @@ its files, or newer, no longer matches them. Try a restore once before you need 
 ### Monitoring
 
 **Logs** go to stderr, one line per request with its method, route, status, bytes,
-`duration_ms` and `request_id`. The path and the query string are never logged, as the
-query has the signature of signed links. Every line about a request has its id, which
-the answer has too, as `X-Request-ID`. A proxy may choose the id: at most 64 letters,
-digits or dashes. Health checks only show with `LOG_LEVEL=debug`.
+`duration_ms` and `request_id`. The query string is never logged, as it has the
+signature of signed links; the path only shows with an error. Every line about a
+request has its id, which the answer has too, as `X-Request-ID`. A proxy may choose the
+id: at most 64 letters, digits or dashes. Health checks only show with `LOG_LEVEL=debug`.
 
 **Metrics.** `METRICS_ADDR=:9090` serves `GET /metrics` on a port of its own. It has no
 authentication, so compose does not publish it: run Prometheus in the same Docker
