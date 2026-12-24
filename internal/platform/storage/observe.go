@@ -8,11 +8,11 @@ import (
 )
 
 // ErrorObserver is told of each operation of a backend that failed: put, open, read,
-// delete or exists.
+// delete, exists or list.
 type ErrorObserver func(backend, operation string)
 
 // Operations are the operations an ErrorObserver can be told of.
-var Operations = []string{"put", "open", "read", "delete", "exists"}
+var Operations = []string{"put", "open", "read", "delete", "exists", "list"}
 
 // observed is a Storage that reports its errors.
 type observed struct {
@@ -61,6 +61,18 @@ func (o *observed) Exists(ctx context.Context, key string) (bool, error) {
 	ok, err := o.Storage.Exists(ctx, key)
 	o.report("exists", err)
 	return ok, err
+}
+
+func (o *observed) List(ctx context.Context, prefix string, fn func(key string, info ObjectInfo) error) error {
+	var fnErr error // what fn returned, which is not the storage's fault
+	err := o.Storage.List(ctx, prefix, func(key string, info ObjectInfo) error {
+		fnErr = fn(key, info)
+		return fnErr
+	})
+	if fnErr == nil {
+		o.report("list", err)
+	}
+	return err
 }
 
 // observedReader reports the first failed read: S3 only fetches an object while it is read.
