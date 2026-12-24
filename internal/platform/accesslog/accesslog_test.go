@@ -15,8 +15,8 @@ import (
 type line struct {
 	Level, Msg, Method, Route string
 	Status, Bytes             int
-	Duration                  int64
-	RequestID                 string `json:"request_id"`
+	DurationMS                float64 `json:"duration_ms"`
+	RequestID                 string  `json:"request_id"`
 }
 
 func newMux() *http.ServeMux {
@@ -25,6 +25,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /missing", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", 404) })
 	mux.HandleFunc("GET /empty", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /panic", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	mux.HandleFunc("GET /slow", func(http.ResponseWriter, *http.Request) { time.Sleep(20 * time.Millisecond) })
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
 	return mux
 }
@@ -68,13 +69,21 @@ func TestMiddleware(t *testing.T) {
 		if tt.want.Method == "" {
 			tt.want.Method = tt.method
 		}
-		tt.want.Msg, tt.want.Duration, tt.want.RequestID = "request", got.Duration, w.Header().Get("X-Request-ID")
-		if got != tt.want || got.RequestID == "" || got.Duration <= 0 {
+		tt.want.Msg, tt.want.DurationMS, tt.want.RequestID = "request", got.DurationMS, w.Header().Get("X-Request-ID")
+		if got != tt.want || got.RequestID == "" || got.DurationMS <= 0 {
 			t.Errorf("%s %s logged %+v, want %+v", tt.method, tt.target, got, tt.want)
 		}
 		if strings.Contains(raw, "secret") {
 			t.Errorf("the log has the path or query: %s", raw)
 		}
+	}
+}
+
+func TestDurationIsInMilliseconds(t *testing.T) {
+	start := time.Now()
+	_, l, _ := serve(t, httptest.NewRequestWithContext(t.Context(), "GET", "/slow", nil))
+	if limit := float64(time.Since(start).Milliseconds() + 1); l.DurationMS < 20 || l.DurationMS > limit {
+		t.Errorf("logged %v ms, want between 20 and %v", l.DurationMS, limit)
 	}
 }
 

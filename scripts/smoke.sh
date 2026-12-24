@@ -11,6 +11,7 @@ set -euo pipefail
 image=${1:?usage: scripts/smoke.sh <image> [sqlite|postgres|mysql]}
 database=${2:-sqlite}
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+root=$PWD
 
 work=$(mktemp -d)
 password="Smoke-$RANDOM$RANDOM-pass!"
@@ -22,10 +23,10 @@ services:
   migrate: {image: "$image", pull_policy: missing}
   server: {image: "$image", pull_policy: missing}
 YAML
-files=(-f compose.yaml)
-if [[ $database != sqlite ]]; then files+=(-f "compose.$database.yaml"); fi
+files=(-f "$root/compose.yaml")
+if [[ $database != sqlite ]]; then files+=(-f "$root/compose.$database.yaml"); fi
 # Without the .env of the developer.
-compose=(docker compose --env-file /dev/null --project-directory . -p "museion-smoke-$database-$$"
+compose=(docker compose --env-file /dev/null --project-directory "$root" -p "museion-smoke-$database-$$"
   "${files[@]}" -f "$work/image.yaml")
 
 # shellcheck disable=SC2329 # called by the trap
@@ -56,6 +57,24 @@ request() {
   got=$(curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' "$@") || fail "curl $*"
   [[ $got == "$want" ]] || fail "status $got, want $want: $(head -c 500 "$work/body")"
 }
+# guide <section>: runs the commands of the README, except those for another database, in
+# $work, and with the compose project of this run.
+guide() (
+  commands=$(awk -v section="### $1" -v database="$database" '
+    /^```/ {code = !code; skip = 0; next}
+    !code && /^#/ {found = $0 == section}
+    code && /^# (PostgreSQL|MySQL)$/ {skip = index(tolower($2), database) != 1}
+    code && found && !skip' "$root/README.md")
+  [[ -n $commands ]] || fail "no commands under $1 in the README"
+  # shellcheck disable=SC2329 # called by the commands
+  docker() {
+    if [[ $1 == compose ]]; then shift; set -- "${compose[@]:1}" "$@"; fi
+    command docker "$@"
+  }
+  export COMPOSE_PROGRESS=quiet
+  cd "$work"
+  eval "$commands"
+)
 field() { jq -er "$1" "$work/body" || fail "no $1 in $(head -c 500 "$work/body")"; }
 
 step "start on an empty volume"
@@ -83,13 +102,13 @@ step "upload a book and open its signed links"
 sample=bruno/samples/sample.cbz
 request 201 "$base/library/books/upload" -H "$auth" -F "file=@$sample"
 book=$(field '.results[0].book_id')
-for ((i = 0; ; i++)); do
-  request 200 "$base/library/books/$book" -H "$auth"
-  if jq -e '.cover_url // "" | . != ""' "$work/body" >/dev/null; then break; fi
-  ((i < 30)) || fail "no cover after 30 seconds"
+request 200 "$base/library/books/$book" -H "$auth"
+file_url=$(field .file_url) cover_url=$(field .cover_url)
+# The cover is made after the upload, and its link answers 404 until then.
+for ((i = 0; i < 30; i++)); do
+  [[ $(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$base$cover_url") == 404 ]] || break
   sleep 1
 done
-file_url=$(field .file_url) cover_url=$(field .cover_url)
 request 200 "$base$cover_url"
 [[ $(head -c 2 "$work/body" | od -An -tx1 | tr -d ' ') == ffd8 ]] || fail "the cover is not a JPEG"
 check_file() {
@@ -117,6 +136,26 @@ request 200 "$base/library/books/$book" -H "$auth"
 file_url=$(field .file_url)
 check_file
 check_logs
+
+step "the backup guide brings back a deleted book"
+guide Backup
+up
+request 204 -X DELETE "$base/library/books/$book" -H "$auth"
+request 404 "$base/library/books/$book" -H "$auth"
+check_restore() {
+  guide Restore
+  up
+  id=$("${compose[@]}" ps -q server)
+  [[ -z $(docker run --rm --volumes-from "$id" alpine find /data ! -user 65532) ]] || fail "the server does not own its files"
+  request 200 "$base/library/books/$book" -H "$auth"
+  file_url=$(field .file_url)
+  check_file
+}
+check_restore
+
+step "and on a new machine"
+"${compose[@]}" down -v >/dev/null 2>&1
+check_restore
 
 step "stop"
 id=$("${compose[@]}" ps -q server)
