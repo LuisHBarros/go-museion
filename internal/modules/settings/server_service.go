@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
@@ -63,7 +62,7 @@ func (s *ServerOptions) Update(ctx context.Context, in SavedServerOptions) (Save
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	in.UpdatedAt = time.Now().UTC()
+	in.UpdatedAt = db.Now()
 	if err := s.repo.Save(ctx, in); err != nil {
 		return SavedServerOptions{}, err
 	}

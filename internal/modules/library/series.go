@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/slug"
 )
 
@@ -26,7 +27,7 @@ func NewSeries(name string) (*Series, error) {
 	if name == "" {
 		return nil, ErrEmptySeriesName
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Series{
 		Name:      name,
 		Slug:      slug.ToSlug(name, false),

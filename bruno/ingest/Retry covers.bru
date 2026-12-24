@@ -1,0 +1,19 @@
+meta {
+  name: Retry covers
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/library/covers/retry
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 202
+}
+
+docs {
+  Sudo only. Tries the covers that the server gave up on again.
+}

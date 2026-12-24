@@ -13,6 +13,7 @@ import (
 
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/limit"
 )
 
 const (
@@ -32,6 +33,8 @@ const (
 	resultTooLarge    = "too large"
 	resultUnsupported = "unsupported format"
 	resultInternal    = "internal error"
+	resultDiskFull    = "not enough free disk space"
+	resultLibraryFull = "the library is full"
 )
 
 // Handler exposes the ingest service over HTTP.
@@ -51,14 +54,18 @@ func NewHandler(svc *Service, scanner *Scanner, log *slog.Logger) *Handler {
 //
 //	POST /library/books/upload  multipart form -> 201 {results: [{name, book_id, error}]}
 //	POST /library/scan                         -> 200 {added, skipped, failed}
+//	POST /library/covers/retry                 -> 202 {queued}; the covers that could not be
+//	                                              made are tried again
 //
 // The form has one or more "file" parts. A "genre_ids" field, with
 // comma-separated ids, applies to all of them and must come first, since the
-// files are added as they arrive. An upload is not all or nothing: results tells
+// files are added as they arrive. Only a few uploads run at once: one more gets 503 before
+// its body is read. An upload is not all or nothing: results tells
 // what happened to each file, also when the answer is an error.
 func (h *Handler) Routes(mux *http.ServeMux, canWrite func(http.Handler) http.Handler) {
 	mux.Handle("POST /library/books/upload", canWrite(http.HandlerFunc(h.upload)))
 	mux.Handle("POST /library/scan", canWrite(http.HandlerFunc(h.scan)))
+	mux.Handle("POST /library/covers/retry", canWrite(http.HandlerFunc(h.retryCovers)))
 }
 
 // uploadResult is what happened to one file. BookID is the new book or, for a
@@ -82,13 +89,20 @@ type requestError struct {
 }
 
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
+	release, err := h.svc.opts.Uploads.Acquire(r.Context())
+	if err != nil {
+		w.Header().Set("Retry-After", "30")
+		httpjson.Error(w, http.StatusServiceUnavailable, "too many uploads at once, try again later")
+		return
+	}
+	defer release()
 	r.Body = http.MaxBytesReader(w, r.Body, maxFilesPerUpload*h.svc.maxBytes()+maxOverheadBytes)
 	form, err := r.MultipartReader()
 	if err != nil {
 		httpjson.Error(w, http.StatusBadRequest, "body must be multipart/form-data")
 		return
 	}
-	u := &upload{Handler: h, deadlines: http.NewResponseController(w), results: []uploadResult{}}
+	u := &upload{Handler: h, size: r.ContentLength, deadlines: http.NewResponseController(w), results: []uploadResult{}}
 	status, msg := http.StatusCreated, ""
 	if err := u.readForm(r.Context(), form); err != nil {
 		status, msg = err.status, err.msg
@@ -106,6 +120,8 @@ func singleStatus(res uploadResult) (status int, msg string) {
 		return http.StatusRequestEntityTooLarge, res.Error
 	case resultUnsupported:
 		return http.StatusUnsupportedMediaType, res.Error
+	case resultDiskFull, resultLibraryFull:
+		return http.StatusInsufficientStorage, res.Error
 	case resultInternal:
 		return http.StatusInternalServerError, res.Error
 	default:
@@ -117,6 +133,7 @@ func singleStatus(res uploadResult) (status int, msg string) {
 type upload struct {
 	*Handler
 	deadlines *http.ResponseController
+	size      int64 // of the whole body, or -1 if it is not known
 	genreIDs  []int64
 	results   []uploadResult
 }
@@ -182,7 +199,7 @@ func (u *upload) readGenres(part io.Reader) *requestError {
 
 func (u *upload) addFile(ctx context.Context, part *multipart.Part) *requestError {
 	res := uploadResult{Name: part.FileName()}
-	id, err := u.svc.Ingest(ctx, Source{Name: res.Name, Reader: part}, u.genreIDs)
+	id, err := u.svc.Ingest(ctx, Source{Name: res.Name, Reader: part, AtMost: u.size}, u.genreIDs)
 	u.svc.imported(sourceUpload, err)
 	if errors.Is(err, errReadSource) {
 		return bodyError(err)
@@ -201,6 +218,11 @@ func (u *upload) addFile(ctx context.Context, part *multipart.Part) *requestErro
 		res.Error = resultTooLarge
 	case errors.Is(err, ErrUnsupportedFormat):
 		res.Error = resultUnsupported
+	case errors.Is(err, limit.ErrDiskFull):
+		u.log.WarnContext(ctx, "refused an upload", "err", err)
+		res.Error = resultDiskFull
+	case errors.Is(err, ErrLibraryFull):
+		res.Error = resultLibraryFull
 	default:
 		u.log.ErrorContext(ctx, "could not add an uploaded file", "file", res.Name, "err", err)
 		res.Error = resultInternal
@@ -217,6 +239,18 @@ func bodyError(err error) *requestError {
 	return &requestError{http.StatusBadRequest, "could not read the upload"}
 }
 
+func (h *Handler) retryCovers(w http.ResponseWriter, r *http.Request) {
+	n, err := h.svc.RetryCovers(r.Context())
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "could not retry the covers", "err", err)
+		httpjson.Error(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	httpjson.Write(w, http.StatusAccepted, struct {
+		Queued int64 `json:"queued"`
+	}{n})
+}
+
 // scan answers once the scan is done, which can take hours the first time. It
 // stops if the client goes away.
 func (h *Handler) scan(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +263,9 @@ func (h *Handler) scan(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusConflict, "a scan is already running")
 	case errors.Is(err, ErrScannerStopped):
 		httpjson.Error(w, http.StatusServiceUnavailable, "the server is shutting down")
+	case noRoom(err):
+		h.log.WarnContext(r.Context(), "scan stopped", "err", err)
+		httpjson.Error(w, http.StatusInsufficientStorage, "the scan stopped: there is no room for more books")
 	case err != nil:
 		h.log.ErrorContext(r.Context(), "scan failed", "err", err)
 		httpjson.Error(w, http.StatusInternalServerError, "internal error")

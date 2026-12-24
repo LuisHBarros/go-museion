@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"errors"
-	"time"
 
 	"go-museion/internal/platform/db"
 )
@@ -36,7 +35,7 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password stri
 	if !role.Valid() {
 		return nil, ErrInvalidRole // before the hashing
 	}
-	username, email, hash, err := checkAccount(username, email, password)
+	username, email, hash, err := s.checkAccount(ctx, username, email, password)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +73,7 @@ func (s *Service) SetDisabled(ctx context.Context, actorID, id int64, disabled b
 		}
 		u.DisabledAt = nil
 		if disabled {
-			now := time.Now().UTC()
+			now := db.Now()
 			u.DisabledAt = &now
 			if err := repo.DeleteUserSessions(ctx, id); err != nil {
 				return err
@@ -90,7 +89,7 @@ func (s *Service) ResetPassword(ctx context.Context, id int64, password string) 
 	if err := verifyPasswordStrength(password); err != nil {
 		return err
 	}
-	hash, err := hashPassword(password)
+	hash, err := s.hash(ctx, password)
 	if err != nil {
 		return err
 	}

@@ -71,7 +71,10 @@ func TestLoadMalformedEnvFile(t *testing.T) {
 // setIngest sets the ingest variables for this test; those not in env are unset.
 func setIngest(t *testing.T, env map[string]string) {
 	t.Helper()
-	for _, key := range []string{"DATA_DIR", "UPLOAD_MAX_MB", "LIBRARY_PATHS", "SCAN_INTERVAL"} {
+	for _, key := range []string{
+		"DATA_DIR", "UPLOAD_MAX_MB", "LIBRARY_PATHS", "SCAN_INTERVAL",
+		"UPLOAD_MAX_CONCURRENT", "MIN_FREE_DISK_MB", "LIBRARY_MAX_GB",
+	} {
 		t.Setenv(key, env[key])
 	}
 }
@@ -110,13 +113,35 @@ func TestLoadIngestSettings(t *testing.T) {
 	}
 }
 
+func TestLoadLimits(t *testing.T) {
+	check := func(uploads int, freeMB, libraryGB int64) {
+		t.Helper()
+		cfg, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.UploadMaxConcurrent != uploads || cfg.MinFreeDiskMB != freeMB || cfg.LibraryMaxGB != libraryGB {
+			t.Errorf("limits = %d, %d, %d; want %d, %d, %d",
+				cfg.UploadMaxConcurrent, cfg.MinFreeDiskMB, cfg.LibraryMaxGB, uploads, freeMB, libraryGB)
+		}
+	}
+	chdirWith(t, nil)
+	setIngest(t, nil)
+	check(2, 1024, 0)
+	setIngest(t, map[string]string{"UPLOAD_MAX_CONCURRENT": "5", "MIN_FREE_DISK_MB": "0", "LIBRARY_MAX_GB": "200"})
+	check(5, 0, 200)
+}
+
 func TestLoadRejectsBadIngestSettings(t *testing.T) {
 	tests := []struct{ key, value string }{
 		{"UPLOAD_MAX_MB", "lots"},
 		{"UPLOAD_MAX_MB", "0"},
 		{"UPLOAD_MAX_MB", "-5"},
 		{"UPLOAD_MAX_MB", "9223372036854775807"}, // would overflow in bytes
-		{"SCAN_INTERVAL", "6"},                   // no unit
+		{"UPLOAD_MAX_CONCURRENT", "0"},
+		{"MIN_FREE_DISK_MB", "-1"},
+		{"LIBRARY_MAX_GB", "9223372036854775807"},
+		{"SCAN_INTERVAL", "6"}, // no unit
 		{"SCAN_INTERVAL", "-1h"},
 		{"SCAN_INTERVAL", "1ms"}, // a typo that would scan without pause
 	}

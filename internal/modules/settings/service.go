@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
 
@@ -21,6 +24,9 @@ const (
 	// from AWS, looking for an IAM role waits until it.
 	credentialsTimeout = 3 * time.Second
 )
+
+// Does not compile if the client could no longer get the answer.
+const _ = uint64(httpserver.WriteTimeout - checkTimeout - time.Second)
 
 // s3Storage is a storage that can check it reaches its bucket, as *storage.S3.
 type s3Storage interface {
@@ -37,9 +43,11 @@ type Service struct {
 	catalog  api.Catalog
 	log      *slog.Logger
 	mover    *Mover
+	cleaner  *Cleaner
 
-	// mu is held while the settings change or a move starts, so a move only
-	// starts towards the active backend and the settings never change under it.
+	// mu is held while the settings change, or a move or cleanup starts, so a move only
+	// starts towards the active backend, the two never run together and the settings
+	// never change under them.
 	mu sync.Mutex
 
 	problemMu sync.Mutex
@@ -52,14 +60,18 @@ type Service struct {
 
 // NewService returns a Service that keeps the settings in conn and applies them
 // to registry. catalog tells where the files of each book are. dialect must match
-// the database behind conn; db.Open returns the two together.
-func NewService(conn *sql.DB, dialect db.Dialect, registry *storage.Registry, catalog api.Catalog, log *slog.Logger) *Service {
+// the database behind conn; db.Open returns the two together. disk is that of the
+// local backend, which a move must not fill.
+func NewService(conn *sql.DB, dialect db.Dialect, registry *storage.Registry, catalog api.Catalog, disk *limit.Disk, log *slog.Logger) *Service {
+	mover := NewMover(registry, catalog, log)
+	mover.disk = disk
 	return &Service{
 		repo:                 NewRepository(conn, dialect),
 		registry:             registry,
 		catalog:              catalog,
 		log:                  log,
-		mover:                NewMover(registry, catalog, log),
+		mover:                mover,
+		cleaner:              NewCleaner(registry, catalog, log),
 		newS3:                newS3,
 		credentialsAvailable: storage.CredentialsAvailable,
 	}
@@ -147,7 +159,8 @@ func (s *Service) View(ctx context.Context) (StorageView, error) {
 
 // Update validates in and saves it as the storage settings, then applies them.
 // It returns an *InputError for invalid input, and refuses:
-//   - any change while a move is running (ErrMoveRunning);
+//   - any change while a move or a cleanup is running (ErrMoveRunning,
+//     ErrCleanupRunning);
 //   - removing the S3 settings while S3 is active (ErrS3Active);
 //   - changing the bucket, endpoint or prefix, or removing them, while files are
 //     stored on S3, which would lose them (ErrFilesOnS3);
@@ -167,6 +180,9 @@ func (s *Service) Update(ctx context.Context, in StorageSettings) (StorageSettin
 	if s.mover.Running() {
 		return StorageSettings{}, ErrMoveRunning
 	}
+	if s.cleaner.Running() {
+		return StorageSettings{}, ErrCleanupRunning
+	}
 	old, err := s.repo.Load(ctx)
 	if err != nil {
 		return StorageSettings{}, err
@@ -180,7 +196,7 @@ func (s *Service) Update(ctx context.Context, in StorageSettings) (StorageSettin
 			return StorageSettings{}, err
 		}
 	}
-	in.UpdatedAt = time.Now().UTC()
+	in.UpdatedAt = db.Now()
 	if err := s.repo.Save(ctx, in); err != nil {
 		return StorageSettings{}, err
 	}
@@ -278,7 +294,7 @@ func (s *Service) applyRegistry(settings StorageSettings, client s3Storage) erro
 // StartMove starts moving every book's file and covers to target, which must be
 // the active backend so that new files do not land on the one being emptied. It
 // returns an *InputError for an unknown backend, ErrTargetNotActive,
-// ErrMoveRunning or ErrMoverStopped.
+// ErrMoveRunning, ErrCleanupRunning or ErrMoverStopped.
 func (s *Service) StartMove(ctx context.Context, target string) (MoveStatus, error) {
 	if !api.ValidBackend(target) {
 		return MoveStatus{}, &InputError{Field: "target", Reason: "must be local or s3"}
@@ -287,6 +303,9 @@ func (s *Service) StartMove(ctx context.Context, target string) (MoveStatus, err
 	defer s.mu.Unlock()
 	if active, _ := s.registry.Active(); active != target {
 		return MoveStatus{}, ErrTargetNotActive
+	}
+	if s.cleaner.Running() {
+		return MoveStatus{}, ErrCleanupRunning
 	}
 	return s.mover.Start(ctx, target)
 }
@@ -298,6 +317,50 @@ func (s *Service) MoveStatus() MoveStatus { return s.mover.Status() }
 // or ErrNoMove.
 func (s *Service) CancelMove() (MoveStatus, error) { return s.mover.Cancel() }
 
-// Run waits for ctx to be cancelled, then stops the running move, waits for it to
-// stop and refuses new ones. Run it in its own goroutine with the other jobs.
-func (s *Service) Run(ctx context.Context) { s.mover.Run(ctx) }
+// StartCleanup starts deleting the files that no book uses, or only counting them. It
+// returns ErrMoveRunning, ErrCleanupRunning or ErrMoverStopped.
+func (s *Service) StartCleanup(ctx context.Context, opts CleanupOptions) (CleanupStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mover.Running() {
+		return CleanupStatus{}, ErrMoveRunning
+	}
+	return s.cleaner.Start(ctx, opts)
+}
+
+// CleanupStatus returns the progress of the running cleanup, or of the last one.
+func (s *Service) CleanupStatus() CleanupStatus { return s.cleaner.Status() }
+
+// Run waits for ctx to be cancelled, then stops the running move or cleanup, waits for it
+// to stop and refuses new ones. Until then it starts the scheduled cleanups, as often as
+// opts says. The first one comes a whole interval after the start of the server, never
+// at once: that leaves time to turn them off after restoring a database. Run it in its
+// own goroutine with the other jobs.
+func (s *Service) Run(ctx context.Context, opts settingsapi.Options) {
+	defer s.cleaner.Stop()
+	defer s.mover.Stop()
+	ticker := time.NewTicker(cleanupCheckEvery)
+	defer ticker.Stop()
+	last := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			every := opts.Current().CleanupInterval
+			if every <= 0 {
+				last = now // turning them on later starts a new interval
+				continue
+			}
+			if now.Sub(last) < every {
+				continue
+			}
+			// While a move runs, it is tried again at the next tick.
+			if _, err := s.StartCleanup(ctx, CleanupOptions{}); err != nil {
+				s.log.WarnContext(ctx, "scheduled cleanup not started", "err", err)
+				continue
+			}
+			last = now
+		}
+	}
+}

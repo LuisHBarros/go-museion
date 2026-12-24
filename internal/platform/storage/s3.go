@@ -104,7 +104,7 @@ func checkS3Options(opts S3Options) (string, error) {
 		return "", nil
 	}
 	prefix := strings.TrimSuffix(opts.Prefix, "/")
-	if !validKey(prefix) {
+	if !ValidKey(prefix) {
 		return "", fmt.Errorf("storage: invalid S3 prefix %q", opts.Prefix)
 	}
 	return prefix + "/", nil
@@ -409,6 +409,35 @@ func (s *S3) Exists(ctx context.Context, key string) (bool, error) {
 		return false, fmt.Errorf("storage: stat %q: %w", key, err)
 	}
 	return true, nil
+}
+
+// List implements Storage. An upload that was never completed is not an object, so it is
+// not listed.
+func (s *S3) List(ctx context.Context, prefix string, fn func(key string, info ObjectInfo) error) error {
+	dir := strings.TrimSuffix(prefix, "/")
+	if err := checkCall(ctx, dir); err != nil {
+		return err
+	}
+	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: &s.bucket,
+		Prefix: aws.String(s.prefix + dir + "/"),
+	})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return fmt.Errorf("storage: list %q: %w", prefix, err)
+		}
+		for _, o := range page.Contents {
+			key := strings.TrimPrefix(aws.ToString(o.Key), s.prefix)
+			if strings.HasSuffix(key, "/") {
+				continue // some tools create an empty object for each folder
+			}
+			if err := fn(key, ObjectInfo{Size: aws.ToInt64(o.Size), ModTime: aws.ToTime(o.LastModified)}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // isNotFound reports whether err means there is no such object. A missing bucket

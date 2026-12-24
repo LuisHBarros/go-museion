@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/slug"
 )
 
@@ -30,7 +31,7 @@ func NewAuthor(name, image string) (*Author, error) {
 		return nil, ErrEmptyNameOnAuthor
 	}
 
-	now := time.Now().UTC()
+	now := db.Now()
 	return &Author{
 		Name:      name,
 		Slug:      slug.ToSlug(name, true),

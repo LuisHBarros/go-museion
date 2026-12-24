@@ -49,6 +49,50 @@ jobs:
           AWS_SECRET_ACCESS_KEY: museion-secret
       - run: make build
 
+  # The same tests on the other databases. SQLite is in the test job, which also
+  # measures the coverage.
+  dialects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: postgres
+            image: postgres:18-alpine
+            port: 5432
+            health: pg_isready -U postgres
+            options: ""
+          - driver: mysql
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1 -ptest
+            # MySQL syncs every CREATE TABLE to the disk, and each test migrates.
+            options: --tmpfs /var/lib/mysql
+    services:
+      db:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: test
+          MYSQL_ROOT_PASSWORD: test
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+          ${{ matrix.options }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Below the job's limit, so a slow package fails early and is named.
+      - run: go test ./... -race -timeout 5m
+        env:
+          TEST_DB_DRIVER: ${{ matrix.driver }}
+          TEST_DB_PORT: ${{ matrix.port }}
+          TEST_DB_PASSWORD: test
+
   loadtest:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -60,7 +104,7 @@ jobs:
       - run: make loadtest
 
   image:
-    needs: test
+    needs: [test, dialects]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

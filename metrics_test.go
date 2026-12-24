@@ -90,6 +90,7 @@ func TestStorageErrorMetric(t *testing.T) {
 	s := newTestServer(t)
 	sudo := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), sudo, 201, nil)
+	s.finishCovers(t) // or the worker could count an error too
 	var book bookAnswer
 	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), sudo, 200, &book)
 	path := filepath.Join(s.dataDir, book.StorageKey)

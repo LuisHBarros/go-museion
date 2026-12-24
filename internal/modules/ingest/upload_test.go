@@ -69,8 +69,8 @@ func (f *fixture) upload(t *testing.T, parts ...formPart) (int, uploadResponse) 
 }
 
 func TestUpload(t *testing.T) {
-	good := comic(t, "")
-	other := comic(t, "<Title>Other</Title>")
+	good := comicFile(t, "")
+	other := comicFile(t, "<Title>Other</Title>")
 	text := []byte("just text")
 	big := append([]byte("%PDF-"), make([]byte, testMaxBytes)...)
 	file := func(name string, body []byte) formPart { return formPart{"file", name, body} }
@@ -141,7 +141,7 @@ func TestUploadFollowsUploadCap(t *testing.T) {
 
 func TestUploadGenres(t *testing.T) {
 	f := newFixture(t)
-	status, _ := f.upload(t, formPart{"genre_ids", "", []byte(" 3, 1,")}, formPart{"file", "a.cbz", comic(t, "")})
+	status, _ := f.upload(t, formPart{"genre_ids", "", []byte(" 3, 1,")}, formPart{"file", "a.cbz", comicFile(t, "")})
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d", status)
 	}
@@ -153,14 +153,14 @@ func TestUploadGenres(t *testing.T) {
 func TestUploadInternalErrorIsNotLeaked(t *testing.T) {
 	f := newFixture(t)
 	f.catalog.importErr = context.DeadlineExceeded
-	status, got := f.upload(t, formPart{"file", "a.cbz", comic(t, "")})
+	status, got := f.upload(t, formPart{"file", "a.cbz", comicFile(t, "")})
 	if status != http.StatusInternalServerError || got.Error != "internal error" {
 		t.Errorf("got %d %+v", status, got)
 	}
 }
 
 func TestUploadBadBody(t *testing.T) {
-	contentType, body := form(t, formPart{"file", "a.cbz", comic(t, "")})
+	contentType, body := form(t, formPart{"file", "a.cbz", comicFile(t, "")})
 	tests := []struct{ name, contentType, body string }{
 		{"not multipart", "application/json", "{}"},
 		{"cut off in a file", contentType, body.String()[:body.Len()/2]},
@@ -208,7 +208,7 @@ func TestUploadOutlivesServerTimeouts(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	contentType, body := form(t, formPart{"file", "a.cbz", comic(t, "")})
+	contentType, body := form(t, formPart{"file", "a.cbz", comicFile(t, "")})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/library/books/upload", &slowReader{data: body.Bytes()})
 	if err != nil {
 		t.Fatal(err)

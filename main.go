@@ -25,15 +25,13 @@ import (
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/metrics"
 	"go-museion/internal/platform/migrate"
 	"go-museion/internal/platform/storage"
 	"go-museion/migrations"
 )
-
-// coverWorkers is how many covers are made at once. Decoding a large image takes
-// a lot of memory, so it is 1 by default and at most 2.
-const coverWorkers = 1
 
 // run starts the server and blocks until it fails or is told to stop. It
 // returns errors instead of exiting, so its deferred cleanup always runs.
@@ -71,8 +69,7 @@ func run() error {
 		return err
 	}
 	// Not cancelled by the signal but by the end of this function: after the server
-	// has shut down, so the last uploads get their covers, and before the database
-	// is closed.
+	// has shut down, and before the database is closed.
 	jobsCtx, stopJobs := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopJobs()
 	var jobs sync.WaitGroup
@@ -128,7 +125,7 @@ func newServer(addr string, handler http.Handler, logger *slog.Logger) *http.Ser
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		WriteTimeout:      httpserver.WriteTimeout,
 		IdleTimeout:       60 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
@@ -150,9 +147,8 @@ func start(ctx context.Context, server *http.Server, serveErr chan<- error, logg
 // newApp builds the modules and returns the handler of the whole API. When ctx is
 // cancelled, scans stop and no new ones start.
 //
-// runJobs runs the background jobs until its own context is cancelled. It then
-// finishes the covers of the books already added, so cancel it after the server has
-// shut down. It must be called only once.
+// runJobs runs the background jobs until its own context is cancelled, and returns once
+// they have stopped. It must be called only once.
 func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger, numbers *metrics.Metrics) (handler http.Handler, runJobs func(context.Context), err error) {
 	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
@@ -171,16 +167,21 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not load the server options: %w", err)
 	}
-	libraryService := library.NewService(conn, dialect, stores)
+	libraryService := library.NewService(conn, dialect, stores, logger)
 	if err := libraryService.BackfillSearch(ctx); err != nil {
 		return nil, nil, fmt.Errorf("backfill book search: %w", err)
 	}
-	numbers.Sizes(cfg.DataDir, libraryService.TotalBytes, logger)
-	covers := ingest.NewCoverQueue(stores, libraryService, logger, coverWorkers)
+	numbers.Sizes(cfg.DataDir, libraryService.TotalSize, logger)
+	tempDir := filepath.Join(cfg.DataDir, "tmp")
+	disk := limit.NewDisk(cfg.DataDir, cfg.MinFreeDiskMB<<20)
+	covers := ingest.NewCoverWorker(stores, libraryService, tempDir, disk, logger)
 	ingestService, err := ingest.NewService(stores, libraryService, covers, serverOptions, ingest.Options{
-		TempDir:  filepath.Join(cfg.DataDir, "tmp"),
-		OnImport: numbers.Import,
-		OnScan:   numbers.ScanDone,
+		TempDir:         tempDir,
+		Uploads:         limit.New(cfg.UploadMaxConcurrent, 0),
+		Disk:            disk,
+		MaxLibraryBytes: cfg.LibraryMaxGB << 30,
+		OnImport:        numbers.Import,
+		OnScan:          numbers.ScanDone,
 	}, logger)
 	if err != nil {
 		return nil, nil, err
@@ -188,7 +189,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	scanner := ingest.NewScanner(ingestService, cfg.LibraryPaths, logger)
 	// Sudo picks the active backend and moves files between backends. The saved
 	// choice is applied now; an S3 that cannot be reached is logged, not fatal.
-	settingsService := settings.NewService(conn, dialect, stores, libraryService, logger)
+	settingsService := settings.NewService(conn, dialect, stores, libraryService, disk, logger)
 	if err := settingsService.Apply(ctx); err != nil {
 		return nil, nil, fmt.Errorf("could not load the storage settings: %w", err)
 	}
@@ -214,7 +215,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err := authService.InitReaderKey(ctx); err != nil {
 		return nil, nil, fmt.Errorf("initialize reader links: %w", err)
 	}
-	libraryHandler := library.NewHandler(libraryService, logger)
+	libraryHandler := library.NewHandler(libraryService, logger, serverOptions)
 	libraryHandler.Routes(mux, authHandler.RequireLibrary, requireSudo)
 	libraryHandler.ReaderRoutes(mux, authHandler.RequireReader(libraryService))
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)
@@ -229,19 +230,15 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 
 	runJobs = func(ctx context.Context) {
-		coversCtx, stopCovers := context.WithCancel(context.WithoutCancel(ctx))
-		defer stopCovers()
-		var coverJobs, jobs sync.WaitGroup
-		coverJobs.Go(func() { covers.Run(coversCtx) })
+		var jobs sync.WaitGroup
+		jobs.Go(func() { covers.Run(ctx) }) // interrupts a cover, which the next start makes
 		jobs.Go(func() { authService.RunSessionCleanup(ctx, auth.SessionCleanupInterval, logger) })
-		jobs.Go(func() { scanner.Run(ctx) })         // reads the interval every minute
-		jobs.Go(func() { settingsService.Run(ctx) }) // cancels a running move
+		jobs.Go(func() { scanner.Run(ctx) })                        // reads the interval every minute
+		jobs.Go(func() { settingsService.Run(ctx, serverOptions) }) // cancels a running move or cleanup
 
 		<-ctx.Done()
 		scanner.Stop()
 		jobs.Wait()
-		stopCovers() // only now that no scan adds more
-		coverJobs.Wait()
 	}
 	return accesslog.Middleware(logger, numbers.Request, cors.Middleware(cfg.CORSOrigins, mux)), runJobs, nil
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"go-museion/internal/platform/db"
 )
 
 // maxLocatorLength is in characters; the VARCHAR of the MySQL schema uses the same
@@ -64,7 +66,7 @@ func NewProgress(userID, bookID int64, locator string, percent float64, finished
 		Locator:   locator,
 		Percent:   percent,
 		Finished:  finished || percent >= finishedAt,
-		UpdatedAt: time.Now().UTC(),
+		UpdatedAt: db.Now(),
 	}, nil
 }
 

@@ -51,7 +51,7 @@ services:
       timeout: 5s
       start_period: 10s
       start_interval: 1s
-    # The server takes up to 10 seconds to finish requests, and then its last covers.
+    # The server takes up to 10 seconds to finish requests, and then stops its jobs.
     stop_grace_period: 30s
     restart: unless-stopped
     read_only: true

@@ -14,7 +14,7 @@ func ptr(n int64) *int64 { return &n }
 func validServerOptions() SavedServerOptions {
 	return SavedServerOptions{
 		ServerName: "Museion", RegistrationMode: RegistrationClosed,
-		SessionTTLHours: 3, LoginMaxAttempts: 5, LoginLockoutMinutes: 15,
+		SessionTTLHours: 3, LoginMaxAttempts: 5, LoginLockoutMinutes: 15, ComicMemoryMB: 200,
 	}
 }
 
@@ -32,10 +32,11 @@ func TestServerOptionsValidate(t *testing.T) {
 			s.ServerName = strings.Repeat("é", MaxServerNameLength)
 			s.UploadMaxMB, s.ScanIntervalMinutes = ptr(1024), ptr(MaxScanIntervalMinutes)
 			s.SessionTTLHours, s.LoginMaxAttempts, s.LoginLockoutMinutes = 720, 50, 1440
+			s.CleanupIntervalHours, s.ComicMemoryMB = 720, 4096
 		}, ""},
 		{"lower limits", func(s *SavedServerOptions) {
 			s.UploadMaxMB, s.ScanIntervalMinutes = ptr(1), ptr(MinScanIntervalMinutes)
-			s.SessionTTLHours, s.LoginMaxAttempts, s.LoginLockoutMinutes = 1, 3, 1
+			s.SessionTTLHours, s.LoginMaxAttempts, s.LoginLockoutMinutes, s.ComicMemoryMB = 1, 3, 1, 50
 		}, ""},
 		{"scans off", func(s *SavedServerOptions) { s.ScanIntervalMinutes = ptr(0) }, ""},
 		{"no name", func(s *SavedServerOptions) { s.ServerName = "" }, "server_name"},
@@ -53,6 +54,10 @@ func TestServerOptionsValidate(t *testing.T) {
 		{"attempts 2", func(s *SavedServerOptions) { s.LoginMaxAttempts = 2 }, "login_max_attempts"},
 		{"attempts 51", func(s *SavedServerOptions) { s.LoginMaxAttempts = 51 }, "login_max_attempts"},
 		{"lockout 0", func(s *SavedServerOptions) { s.LoginLockoutMinutes = 0 }, "login_lockout_minutes"},
+		{"cleanup negative", func(s *SavedServerOptions) { s.CleanupIntervalHours = -1 }, "cleanup_interval_hours"},
+		{"cleanup 721", func(s *SavedServerOptions) { s.CleanupIntervalHours = 721 }, "cleanup_interval_hours"},
+		{"comic memory 49", func(s *SavedServerOptions) { s.ComicMemoryMB = 49 }, "comic_memory_mb"},
+		{"comic memory 4097", func(s *SavedServerOptions) { s.ComicMemoryMB = 4097 }, "comic_memory_mb"},
 		{"lockout 1441", func(s *SavedServerOptions) { s.LoginLockoutMinutes = 1441 }, "login_lockout_minutes"},
 	}
 	for _, tt := range tests {
@@ -90,6 +95,7 @@ func TestServerOptionsEffective(t *testing.T) {
 	want := settingsapi.ServerOptions{
 		ServerName: "Museion", UploadMaxBytes: 200 << 20, ScanInterval: 6 * time.Hour,
 		SessionTTL: 3 * time.Hour, LoginMaxAttempts: 5, LoginLockout: 15 * time.Minute,
+		ComicMemoryBytes: 200 << 20,
 	}
 	if got := s.effective(env); got != want {
 		t.Errorf("from env = %+v, want %+v", got, want)

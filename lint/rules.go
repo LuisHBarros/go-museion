@@ -125,3 +125,36 @@ func deferClose(m dsl.Matcher) {
 		At(m["f"]).
 		Report(`defer the Close of $f, or return it, right after checking $err`)
 }
+
+// savedTime wants the current time from db.Now, in UTC and in the microseconds that
+// every database keeps: the answer with a time that was just saved is then the same as
+// a later one. No other tool has this rule.
+//
+// It does not see time.Now() kept in a variable and changed to UTC later.
+func savedTime(m dsl.Matcher) {
+	m.Import("time")
+
+	m.Match(`time.Now().UTC()`).
+		Where(m.File().PkgPath.Matches(`/internal/modules/`) && !m.File().Name.Matches(`_test\.go$`)).
+		Report(`use db.Now(), which has the precision that the databases keep`)
+}
+
+// noModTime wants content served from a module without the time of its file. Their URLs
+// have the id of a book, which SQLite gives to the next one after a delete: if both files
+// have the same time, a browser that asks with If-Modified-Since is told to keep the old
+// one. An ETag made from the content or the uid tells them apart. No other tool has this
+// rule.
+//
+// It does not see a Last-Modified header that is set by hand.
+func noModTime(m dsl.Matcher) {
+	m.Import("net/http")
+
+	m.Match(`http.ServeContent($_, $_, $_, $time, $_)`).
+		Where(!m["time"].Text.Matches(`^time\.Time\{\}$`) && m.File().PkgPath.Matches(`/internal/modules/`)).
+		At(m["time"]).
+		Report(`pass time.Time{} and set an ETag; another book can get this URL and have a file of the same time`)
+
+	m.Match(`http.ServeFile($*_)`, `http.ServeFileFS($*_)`).
+		Where(m.File().PkgPath.Matches(`/internal/modules/`)).
+		Report(`use http.ServeContent with time.Time{} and an ETag; another book can get this URL and have a file of the same time`)
+}

@@ -19,6 +19,10 @@ type brokenStore struct {
 func (s brokenStore) Put(context.Context, string, io.Reader, int64) error { return s.err }
 func (s brokenStore) Delete(context.Context, string) error                { return s.err }
 func (s brokenStore) Exists(context.Context, string) (bool, error)        { return false, s.err }
+func (s brokenStore) List(context.Context, string, func(string, ObjectInfo) error) error {
+	return s.err
+}
+
 func (s brokenStore) Open(context.Context, string) (io.ReadSeekCloser, ObjectInfo, error) {
 	if s.reader != nil {
 		return s.reader, ObjectInfo{}, nil

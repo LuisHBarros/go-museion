@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/limit"
 )
 
 // Handler exposes the auth service over HTTP.
@@ -192,6 +193,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		secs := int(math.Ceil(locked.RetryAfter.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(max(secs, 1)))
 		httpjson.Error(w, http.StatusTooManyRequests, "too many failed logins, try again later")
+	case errors.Is(err, limit.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		httpjson.Error(w, http.StatusServiceUnavailable, "the server is busy, try again later")
 	case errors.Is(err, ErrSetupToken):
 		httpjson.Error(w, http.StatusForbidden, "a valid setup token is required")
 	case errors.Is(err, ErrRegistrationClosed):

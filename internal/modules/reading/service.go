@@ -37,7 +37,7 @@ func (s *Service) Save(ctx context.Context, userID, bookID int64, locator string
 	if err != nil {
 		return err
 	}
-	format, err := s.books.BookFormat(ctx, bookID)
+	format, bookUID, err := s.books.BookFormat(ctx, bookID)
 	if errors.Is(err, libraryapi.ErrNotFound) {
 		return ErrBookNotFound
 	}
@@ -47,7 +47,7 @@ func (s *Service) Save(ctx context.Context, userID, bookID int64, locator string
 	if err := checkLocator(format, locator); err != nil {
 		return err
 	}
-	return s.repo.Save(ctx, p)
+	return s.repo.Save(ctx, p, bookUID)
 }
 
 // Get returns the user's progress in the book, or ErrNotFound.

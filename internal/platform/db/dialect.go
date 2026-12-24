@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Dialect is the kind of database in use. It adapts queries written with ?
@@ -18,6 +19,12 @@ const (
 	Postgres Dialect = "postgres"
 	MySQL    Dialect = "mysql"
 )
+
+// Now returns the time in UTC, in the microseconds that every supported database
+// keeps. An answer with a time that was just saved is then the same as a later one.
+func Now() time.Time {
+	return time.Now().UTC().Truncate(time.Microsecond)
+}
 
 // Rebind turns ? placeholders into $1, $2... for Postgres.
 func (d Dialect) Rebind(q string) string {
@@ -56,10 +63,13 @@ func (d Dialect) Exec(ctx context.Context, conn Querier, q string, args ...any) 
 }
 
 // Upsert returns an INSERT that updates setCols instead when a row with the same
-// keyCols exists. Its ? placeholders are the values of keyCols and then of setCols.
-// keyCols must be the primary key or a unique constraint of the table. The names
-// become part of the SQL text, so they must be constants, never input.
-func (d Dialect) Upsert(table string, keyCols, setCols []string) string {
+// keyCols exists. It does nothing unless there is a row that matches cond, such as
+// "books WHERE id = ? AND uid = ?", which must match one row at most: the check and the
+// write are one statement, so nothing can change in between. Its ? placeholders are the
+// values of keyCols, of setCols and then those of cond. keyCols must be the primary key
+// or a unique constraint of the table. The names and cond become part of the SQL text,
+// so they must be constants, never input.
+func (d Dialect) Upsert(table string, keyCols, setCols []string, cond string) string {
 	cols := slices.Concat(keyCols, setCols)
 	conflict, value := " ON CONFLICT ("+strings.Join(keyCols, ", ")+") DO UPDATE SET ", "excluded.%s"
 	if d == MySQL {
@@ -69,8 +79,8 @@ func (d Dialect) Upsert(table string, keyCols, setCols []string) string {
 	for i, c := range setCols {
 		sets[i] = c + " = " + fmt.Sprintf(value, c)
 	}
-	return "INSERT INTO " + table + " (" + strings.Join(cols, ", ") + ") VALUES (" +
-		strings.TrimSuffix(strings.Repeat("?, ", len(cols)), ", ") + ")" + conflict + strings.Join(sets, ", ")
+	return "INSERT INTO " + table + " (" + strings.Join(cols, ", ") + ") SELECT " +
+		strings.TrimSuffix(strings.Repeat("?, ", len(cols)), ", ") + " FROM " + cond + conflict + strings.Join(sets, ", ")
 }
 
 // InsertID runs an INSERT and returns the new id on every dialect.

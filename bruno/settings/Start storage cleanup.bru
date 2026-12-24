@@ -1,0 +1,26 @@
+meta {
+  name: Start storage cleanup
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/settings/storage/cleanup
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "dry_run": true,
+    "force": false
+  }
+}
+
+assert {
+  res.status: eq 202
+}
+
+docs {
+  Sudo only. Counts the files that no book uses. With `dry_run` false it deletes them. `force` skips the safety limit.
+}

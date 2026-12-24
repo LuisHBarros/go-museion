@@ -71,6 +71,7 @@ func TestHandlerNeedsSudo(t *testing.T) {
 	a := newTestAPI(t)
 	for _, route := range []string{
 		"GET storage", "PUT storage", "POST storage/migrate", "GET storage/migrate", "DELETE storage/migrate",
+		"POST storage/cleanup", "GET storage/cleanup",
 	} {
 		method, path, _ := strings.Cut(route, " ")
 		rec := httptest.NewRecorder()

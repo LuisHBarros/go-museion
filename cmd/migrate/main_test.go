@@ -5,13 +5,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 // runMainEnv makes the test binary behave as the migrate command, so the
@@ -26,17 +31,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// workspace is a temp folder with its own migrations/sqlite and database.
+// workspace is a temp folder with its own migrations/<dialect>, and a database.
 type workspace struct {
-	dir, dbPath string
+	dir     string
+	options db.Options
+	conn    *sql.DB
+	dialect db.Dialect
 }
 
 // newWorkspace creates migrations 1 to 3; number N creates the table tN.
 func newWorkspace(t *testing.T) workspace {
 	t.Helper()
 	dir := t.TempDir()
-	w := workspace{dir: dir, dbPath: filepath.Join(dir, "test.db")}
-	if err := os.MkdirAll(filepath.Join(dir, "migrations", "sqlite"), 0o750); err != nil {
+	w := workspace{dir: dir, options: dbtest.Empty(t)}
+	w.conn, w.dialect = dbtest.Connect(t, w.options)
+	if err := os.MkdirAll(filepath.Join(dir, "migrations", string(w.dialect)), 0o750); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	w.write(t, "0001_one.up.sql", `CREATE TABLE t1 (id INTEGER); INSERT INTO t1 VALUES (1);`)
@@ -49,7 +58,7 @@ func newWorkspace(t *testing.T) workspace {
 }
 
 func (w workspace) path(name string) string {
-	return filepath.Join(w.dir, "migrations", "sqlite", name)
+	return filepath.Join(w.dir, "migrations", string(w.dialect), name)
 }
 
 func (w workspace) write(t *testing.T, name, body string) {
@@ -80,7 +89,8 @@ func (w workspace) migrate(t *testing.T, wantCode int, wantStderr []string, args
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = w.dir
 	cmd.Env = []string{
-		runMainEnv + "=1", "DB_DRIVER=sqlite", "DB_NAME=" + w.dbPath,
+		runMainEnv + "=1", "DB_DRIVER=" + w.options.Driver, "DB_NAME=" + w.options.Name, "DB_HOST=" + w.options.Host,
+		"DB_PORT=" + w.options.Port, "DB_USER=" + w.options.User, "DB_PASSWORD=" + w.options.Password,
 		"GORACE=atexit_sleep_ms=0",              // under -race, don't wait 1s at every exit
 		"GOCOVERDIR=" + os.Getenv("GOCOVERDIR"), // set by go test -cover, to count what this process runs
 	}
@@ -126,19 +136,36 @@ func (w workspace) checkApplied(t *testing.T, versions ...string) {
 	if got := w.query(t, `SELECT version FROM schema_migrations ORDER BY version`); !slices.Equal(got, versions) {
 		t.Errorf("recorded versions %v, want %v", got, versions)
 	}
-	if got := w.query(t, `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 't%' ORDER BY name`); !slices.Equal(got, tables) {
+	if got := w.query(t, tablesQuery[w.dialect]); !slices.Equal(got, tables) {
 		t.Errorf("tables %v, want %v", got, tables)
+	}
+}
+
+// tablesQuery lists the tables that newWorkspace names.
+var tablesQuery = map[db.Dialect]string{
+	db.SQLite:   `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 't%' ORDER BY name`,
+	db.Postgres: `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 't%' ORDER BY table_name`,
+	db.MySQL:    `SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 't%' ORDER BY table_name`,
+}
+
+// allTablesQuery lists every table.
+var allTablesQuery = map[db.Dialect]string{
+	db.SQLite:   `SELECT name FROM sqlite_master WHERE type = 'table'`,
+	db.Postgres: `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`,
+	db.MySQL:    `SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()`,
+}
+
+// skipOnMySQL skips a test of a failed file being rolled back whole.
+func (w workspace) skipOnMySQL(t *testing.T) {
+	t.Helper()
+	if w.dialect == db.MySQL {
+		t.Skip("MySQL commits each DDL statement at once, so the first ones stay")
 	}
 }
 
 func (w workspace) query(t *testing.T, q string) []string {
 	t.Helper()
-	conn, err := sql.Open("sqlite", w.dbPath)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-	rows, err := conn.QueryContext(t.Context(), q)
+	rows, err := w.conn.QueryContext(t.Context(), q)
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
@@ -157,15 +184,20 @@ func (w workspace) query(t *testing.T, q string) []string {
 	return out
 }
 
+// summary is the last line that the command logs.
+func summary(t *testing.T, n int, what string) string {
+	return fmt.Sprintf("%s: %d migration(s) %s\n", dbtest.Dialect(t), n, what)
+}
+
 func TestUp(t *testing.T) {
 	w := newWorkspace(t)
 	w.migrate(t, 0, []string{
 		"applied 0001_one\n", "applied 0002_two\n", "applied 0003_three\n",
-		"sqlite: 3 migration(s) applied\n",
+		summary(t, 3, "applied"),
 	}, "up")
 	w.checkApplied(t, "1", "2", "3")
 
-	w.migrate(t, 0, []string{"sqlite: 0 migration(s) applied\n"}, "up")
+	w.migrate(t, 0, []string{summary(t, 0, "applied")}, "up")
 	w.checkApplied(t, "1", "2", "3")
 	if got := w.query(t, `SELECT id FROM t1`); len(got) != 1 {
 		t.Errorf("t1 has %d rows after a repeated up, want 1", len(got))
@@ -176,13 +208,14 @@ func TestUpAppliesOnlyPending(t *testing.T) {
 	w := newWorkspace(t)
 	w.up(t)
 	w.migrate(t, 0, nil, "down")
-	w.migrate(t, 0, []string{"applied 0003_three\n", "sqlite: 1 migration(s) applied\n"}, "up")
+	w.migrate(t, 0, []string{"applied 0003_three\n", summary(t, 1, "applied")}, "up")
 	w.checkApplied(t, "1", "2", "3")
 }
 
 // A failing file is rolled back whole; the ones before it stay applied.
 func TestUpFailingMigration(t *testing.T) {
 	w := newWorkspace(t)
+	w.skipOnMySQL(t)
 	w.write(t, "0002_two.up.sql", `CREATE TABLE t2 (id INTEGER); INSERT INTO missing VALUES (1);`)
 	w.migrate(t, 1, []string{"applied 0001_one\n", "up 0002_two: ", "missing"}, "up")
 	w.checkApplied(t, "1")
@@ -190,7 +223,7 @@ func TestUpFailingMigration(t *testing.T) {
 
 func TestUpNoMigrations(t *testing.T) {
 	w := newWorkspace(t)
-	w.migrate(t, 1, []string{"no migrations in sqlite"}, "-dir", "nowhere", "up")
+	w.migrate(t, 1, []string{"no migrations in " + string(w.dialect)}, "-dir", "nowhere", "up")
 }
 
 func TestDown(t *testing.T) {
@@ -203,19 +236,19 @@ func TestDown(t *testing.T) {
 		{
 			"last one",
 			[]string{"down"},
-			[]string{"rolled back 0003_three\n", "sqlite: 1 migration(s) rolled back\n"},
+			[]string{"rolled back 0003_three\n", summary(t, 1, "rolled back")},
 			[]string{"1", "2"},
 		},
 		{
 			"last N",
 			[]string{"down", "2"},
-			[]string{"rolled back 0003_three\n", "rolled back 0002_two\n", "sqlite: 2 migration(s) rolled back\n"},
+			[]string{"rolled back 0003_three\n", "rolled back 0002_two\n", summary(t, 2, "rolled back")},
 			[]string{"1"},
 		},
 		{
 			"more than applied",
 			[]string{"down", "9"},
-			[]string{"rolled back 0001_one\n", "sqlite: 3 migration(s) rolled back\n"},
+			[]string{"rolled back 0001_one\n", summary(t, 3, "rolled back")},
 			nil,
 		},
 	}
@@ -234,7 +267,7 @@ func TestDownSkipsPending(t *testing.T) {
 	w := newWorkspace(t)
 	w.up(t)
 	w.migrate(t, 0, nil, "down")
-	w.migrate(t, 0, []string{"rolled back 0002_two\n", "sqlite: 1 migration(s) rolled back\n"}, "down")
+	w.migrate(t, 0, []string{"rolled back 0002_two\n", summary(t, 1, "rolled back")}, "down")
 	w.checkApplied(t, "1")
 }
 
@@ -248,6 +281,7 @@ func TestDownMissingFile(t *testing.T) {
 
 func TestDownFailingMigration(t *testing.T) {
 	w := newWorkspace(t)
+	w.skipOnMySQL(t)
 	w.write(t, "0003_three.down.sql", `DROP TABLE t3; DROP TABLE missing;`)
 	w.up(t)
 	w.migrate(t, 1, []string{"down 0003_three: ", "missing"}, "down")
@@ -273,10 +307,8 @@ func TestUsageErrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorkspace(t)
+			w.options.Host, w.options.Name = "nowhere.invalid", "" // it must not connect
 			w.migrate(t, 2, usage, args...)
-			if _, err := os.Stat(w.dbPath); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("database was opened: stat error %v", err)
-			}
 		})
 	}
 }
@@ -291,4 +323,30 @@ func TestStatus(t *testing.T) {
 	w.remove(t, "0003_three.up.sql")
 	w.remove(t, "0003_three.down.sql")
 	w.migrate(t, 0, []string{"applied 0002_two\n", "unknown 0003\n"}, "status")
+}
+
+// The real migrations go up, down and up again on an empty database.
+func TestRepositoryMigrations(t *testing.T) {
+	w := newWorkspace(t)
+	files, err := filepath.Glob(filepath.Join(dbtest.MigrationsDir(), string(w.dialect), "*.up.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("migrations: %v, %v", files, err)
+	}
+	n := len(files)
+	applied := func(want int) {
+		t.Helper()
+		if got := w.query(t, `SELECT version FROM schema_migrations`); len(got) != want {
+			t.Errorf("%d migrations recorded, want %d", len(got), want)
+		}
+	}
+	dir := []string{"-dir", dbtest.MigrationsDir()}
+	w.migrate(t, 0, []string{summary(t, n, "applied")}, append(dir, "up")...)
+	applied(n)
+	w.migrate(t, 0, []string{summary(t, n, "rolled back")}, append(dir, "down", strconv.Itoa(n))...)
+	applied(0)
+	if left := w.query(t, allTablesQuery[w.dialect]); !slices.Equal(left, []string{"schema_migrations"}) {
+		t.Errorf("tables left after all downs: %v", left)
+	}
+	w.migrate(t, 0, []string{summary(t, n, "applied")}, append(dir, "up")...)
+	applied(n)
 }

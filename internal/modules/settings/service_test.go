@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
 )
 
@@ -199,6 +200,7 @@ func TestUpdateKeepsRegistryIfSaveFails(t *testing.T) {
 // saveDirectly writes settings as a previous run of the server would have.
 func saveDirectly(t *testing.T, e *testEnv, s StorageSettings) {
 	t.Helper()
+	s.UpdatedAt = db.Now()
 	if err := e.svc.repo.Save(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}

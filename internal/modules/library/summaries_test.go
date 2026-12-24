@@ -61,7 +61,7 @@ func TestSummaries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			conn := &countingQuerier{Querier: a.conn}
-			got, err := summaries(ctx, conn, db.SQLite, tt.ids)
+			got, err := summaries(ctx, conn, a.dialect, tt.ids)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,10 +85,10 @@ func TestSummaries(t *testing.T) {
 func TestBookFormat(t *testing.T) {
 	a := newTestAPI(t)
 	a.do(t, "POST", "books", `{"title":"Mort","format":"pdf","storage_key":"b"}`, 201, nil)
-	if got, err := a.svc.BookFormat(t.Context(), 1); got != "pdf" || err != nil {
-		t.Errorf("BookFormat = %q, %v; want pdf", got, err)
+	if got, uid, err := a.svc.BookFormat(t.Context(), 1); got != "pdf" || uid != a.uid(t, 1) || err != nil {
+		t.Errorf("BookFormat = %q, %q, %v; want pdf and the uid of the book", got, uid, err)
 	}
-	if _, err := a.svc.BookFormat(t.Context(), 2); !errors.Is(err, ErrNotFound) {
+	if _, _, err := a.svc.BookFormat(t.Context(), 2); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown book: %v, want ErrNotFound", err)
 	}
 }

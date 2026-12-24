@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
+	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/storage"
 
+	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/modules/library/api"
 )
 
@@ -31,57 +32,33 @@ func otherBackend(target string) string {
 	return api.BackendLocal
 }
 
-// SetCover records the storage key of the book's cover and the backend that holds
-// it. It returns ErrNotFound if there is no book with this id and uid.
-func (s *Service) SetCover(ctx context.Context, bookID int64, bookUID, coverKey, backend string) error {
-	if err := checkBackend("cover_backend", backend); err != nil {
+// MoveFile records that the file of book moved to another backend. It returns
+// ErrNotFound if no book has its id, and ErrChanged, changing nothing, if another book
+// has it now, or if the key or the backend is not the one in book any more. The book's
+// updated_at stays.
+func (s *Service) MoveFile(ctx context.Context, book api.StoredFiles, to string) error {
+	if err := firstError(checkBackend("storage_backend", book.StorageBackend), checkBackend("storage_backend", to)); err != nil {
 		return err
 	}
-	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_key = ?, cover_backend = ?, updated_at = ? WHERE id = ? AND uid = ?",
-		coverKey, backend, time.Now().UTC(), bookID, bookUID))
-	if err != nil {
-		return fmt.Errorf("set cover: %w", err)
-	}
-	if n > 0 {
-		return nil
-	}
-	// MySQL counts the rows that changed, so the book may still be there.
-	current, err := s.BookUID(ctx, bookID)
-	if err != nil {
-		return err
-	}
-	if current == "" || current != bookUID {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// MoveFile records that the file at key moved from one backend to another one. It
-// returns ErrNotFound if there is no such book, and ErrChanged, changing nothing, if
-// the book no longer has that key on that backend. The book's updated_at stays.
-func (s *Service) MoveFile(ctx context.Context, bookID int64, key, from, to string) error {
-	if err := firstError(checkBackend("storage_backend", from), checkBackend("storage_backend", to)); err != nil {
-		return err
-	}
-	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET storage_backend = ? WHERE id = ? AND storage_key = ? AND storage_backend = ?",
-		to, bookID, key, from))
+	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET storage_backend = ? WHERE id = ? AND uid = ? AND storage_key = ? AND storage_backend = ?",
+		to, book.BookID, book.BookUID, book.StorageKey, book.StorageBackend))
 	if err != nil {
 		return fmt.Errorf("move file: %w", err)
 	}
-	return s.checkMoved(ctx, bookID, n)
+	return s.checkMoved(ctx, book.BookID, n)
 }
 
 // MoveCover is MoveFile for the cover.
-func (s *Service) MoveCover(ctx context.Context, bookID int64, key, from, to string) error {
-	if err := firstError(checkBackend("cover_backend", from), checkBackend("cover_backend", to)); err != nil {
+func (s *Service) MoveCover(ctx context.Context, book api.StoredFiles, to string) error {
+	if err := firstError(checkBackend("cover_backend", book.CoverBackend), checkBackend("cover_backend", to)); err != nil {
 		return err
 	}
-	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_backend = ? WHERE id = ? AND cover_key = ? AND cover_backend = ?",
-		to, bookID, key, from))
+	n, err := affected(s.dialect.Exec(ctx, s.conn, "UPDATE books SET cover_backend = ? WHERE id = ? AND uid = ? AND cover_key = ? AND cover_backend = ?",
+		to, book.BookID, book.BookUID, book.CoverKey, book.CoverBackend))
 	if err != nil {
 		return fmt.Errorf("move cover: %w", err)
 	}
-	return s.checkMoved(ctx, bookID, n)
+	return s.checkMoved(ctx, book.BookID, n)
 }
 
 // checkMoved tells why a move changed no book, if n, the number that it did, is 0.
@@ -177,15 +154,31 @@ type FileInfo struct {
 	Book *Book
 }
 
-// Page requests do not need author or genre links.
+// errOtherBook means that the book of the request's signed link is gone, and maybe that
+// another one has its id.
+var errOtherBook = errors.New("library: the link is for a book that is gone")
+
+// readerBook returns the book to read. Page requests do not need author or genre links.
+//
+// The guard checked a signed link against the book that had the id then. This row can be
+// of the next one, so its uid must be the same, or it returns errOtherBook.
 func (s *Service) readerBook(ctx context.Context, id int64) (*Book, error) {
-	return newRepository(s.conn, s.dialect, booksTable).getRow(ctx, id)
+	b, err := newRepository(s.conn, s.dialect, booksTable).getRow(ctx, id)
+	linked := authapi.LinkedBook(ctx)
+	if linked != "" && (errors.Is(err, ErrNotFound) || err == nil && b.UID != linked) {
+		return nil, errOtherBook
+	}
+	return b, err
 }
 
 // BookUID returns the uid of the book, or "" if there is no such book.
 func (s *Service) BookUID(ctx context.Context, bookID int64) (string, error) {
+	return bookUIDOf(ctx, s.conn, s.dialect, bookID)
+}
+
+func bookUIDOf(ctx context.Context, conn db.Querier, d db.Dialect, bookID int64) (string, error) {
 	var uid string
-	err := s.dialect.QueryRow(ctx, s.conn, "SELECT uid FROM books WHERE id = ?", bookID).Scan(&uid)
+	err := d.QueryRow(ctx, conn, "SELECT uid FROM books WHERE id = ?", bookID).Scan(&uid)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("query uid of book: %w", err)
 	}
@@ -210,7 +203,7 @@ func (s *Service) OpenFile(ctx context.Context, id int64) (io.ReadSeekCloser, Fi
 	return s.open(ctx, b, b.StorageBackend, b.StorageKey)
 }
 
-// OpenCover opens one of the two sizes generated by the cover queue.
+// OpenCover opens one of the two sizes made by the cover worker.
 func (s *Service) OpenCover(ctx context.Context, id int64, width int) (io.ReadSeekCloser, FileInfo, error) {
 	b, err := s.readerBook(ctx, id)
 	if err != nil {
@@ -224,14 +217,4 @@ func (s *Service) OpenCover(ctx context.Context, id int64, width int) (io.ReadSe
 		key = api.CoverKeyNextTo(b.CoverKey, width)
 	}
 	return s.open(ctx, b, b.CoverBackend, key)
-}
-
-// TotalBytes returns the size of all book files. Manual entries, whose size is not
-// known, count as 0.
-func (s *Service) TotalBytes(ctx context.Context) (int64, error) {
-	var n int64
-	if err := s.dialect.QueryRow(ctx, s.conn, "SELECT COALESCE(SUM(size_bytes), 0) FROM books").Scan(&n); err != nil {
-		return 0, fmt.Errorf("sum the size of the books: %w", err)
-	}
-	return n, nil
 }

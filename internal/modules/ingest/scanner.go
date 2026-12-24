@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go-museion/internal/platform/limit"
 )
 
 // Scanner adds the books it finds in some folders. It never changes the folders.
@@ -114,7 +116,8 @@ func newTicker(d time.Duration) (ticks <-chan time.Time, stop func()) {
 }
 
 // Scan looks at every book file once. A file that cannot be added does not stop
-// it. It returns ErrScanRunning if another scan is running, ErrScannerStopped if
+// it, unless there is no room for more: that is limit.ErrDiskFull or ErrLibraryFull. It
+// returns ErrScanRunning if another scan is running, ErrScannerStopped if
 // Stop interrupts it, and the error of ctx if that is cancelled.
 func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
 	if !s.mu.TryLock() {
@@ -187,6 +190,9 @@ func (s *Scanner) visit(ctx context.Context, res *ScanResult, root, path string,
 		s.svc.imported(sourceScan, err)
 	}
 	s.count(ctx, res, path, err)
+	if noRoom(err) {
+		return fmt.Errorf("at %s: %w", path, err)
+	}
 	return ctx.Err()
 }
 
@@ -232,6 +238,11 @@ func (s *Scanner) addFile(ctx context.Context, path string) error {
 	}
 	_, err = s.svc.Ingest(ctx, Source{Name: filepath.Base(path), Reader: f, Size: info.Size()}, nil)
 	return err
+}
+
+// noRoom reports whether err means that no more books fit.
+func noRoom(err error) bool {
+	return errors.Is(err, limit.ErrDiskFull) || errors.Is(err, ErrLibraryFull)
 }
 
 func hasBookExtension(path string) bool {

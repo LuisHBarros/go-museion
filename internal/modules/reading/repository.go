@@ -33,15 +33,23 @@ func (p *Progress) dests() []any {
 }
 
 // Save stores p in place of what the user had for the book. It returns
-// ErrBookNotFound if there is no such book.
-func (r *Repository) Save(ctx context.Context, p *Progress) error {
-	_, err := r.d.Exec(ctx, r.db, r.d.Upsert("reading_progress", keyColumns, valueColumns),
-		p.UserID, p.BookID, p.Locator, p.Percent, p.Finished, p.UpdatedAt)
+// ErrBookNotFound, storing nothing, if there is no book with the id of p and this uid:
+// the locator would not fit the next book with that id.
+func (r *Repository) Save(ctx context.Context, p *Progress, bookUID string) error {
+	res, err := r.d.Exec(ctx, r.db, r.d.Upsert("reading_progress", keyColumns, valueColumns, "books WHERE id = ? AND uid = ?"),
+		p.UserID, p.BookID, p.Locator, p.Percent, p.Finished, p.UpdatedAt, p.BookID, bookUID)
 	if db.IsForeignKeyViolation(err) {
 		return ErrBookNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("save progress: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("save progress: %w", err)
+	}
+	if n == 0 { // MySQL counts the rows that changed, but updated_at always does
+		return ErrBookNotFound
 	}
 	return nil
 }

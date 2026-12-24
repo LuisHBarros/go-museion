@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/db/dbtest"
 )
 
 // runMainEnv makes the test binary behave as the server, so that the tests can check
@@ -51,16 +51,27 @@ func serverCommand(t *testing.T, env ...string) *exec.Cmd {
 	return cmd
 }
 
+// serverDatabase makes a database that the server itself migrated, as it does not start on
+// any other, and returns the variables that name it.
+func serverDatabase(t *testing.T) (env []string) {
+	t.Helper()
+	o := dbtest.Empty(t)
+	env = []string{
+		"DB_DRIVER=" + o.Driver, "DB_NAME=" + o.Name, "DB_HOST=" + o.Host,
+		"DB_PORT=" + o.Port, "DB_USER=" + o.User, "DB_PASSWORD=" + o.Password,
+	}
+	if code, out := runServer(t, []string{"migrate", "up"}, env...); code != 0 {
+		t.Fatalf("migrate: exit code %d; output:\n%s", code, out)
+	}
+	return env
+}
+
 // serveUntilReady starts the server on an empty database, calls ready with the addresses
 // it listens on, stops it with SIGTERM and returns its log. metrics is empty if it does
 // not serve any.
 func serveUntilReady(t *testing.T, ready func(api, metrics string), env ...string) string {
 	t.Helper()
-	database := []string{"DB_DRIVER=sqlite", "DB_NAME=" + filepath.Join(t.TempDir(), "test.db")}
-	if code, out := runServer(t, []string{"migrate", "up"}, database...); code != 0 {
-		t.Fatalf("migrate: exit code %d; output:\n%s", code, out)
-	}
-	cmd := serverCommand(t, append(database, env...)...)
+	cmd := serverCommand(t, append(serverDatabase(t), env...)...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -145,10 +156,7 @@ func TestServerRefusesShortSetupToken(t *testing.T) {
 }
 
 func TestDBHealth(t *testing.T) {
-	conn, _, err := db.Open(t.Context(), db.Options{Driver: "sqlite", Name: filepath.Join(t.TempDir(), "test.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
+	conn, _ := dbtest.Open(t)
 	handler := dbHealth(conn, slog.New(slog.DiscardHandler))
 	check := func(want int) {
 		t.Helper()

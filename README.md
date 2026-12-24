@@ -142,8 +142,12 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - **Folder scan** — checks every minute and scans `LIBRARY_PATHS` once the scan
   interval has passed since the last scan (off when `0`). The interval comes from
   the [server options](#server-options), so a change applies within a minute.
-- **Cover queue** — makes cover images after a book is added (1 worker, to keep
-  memory low). On shutdown it finishes the covers already queued.
+- **Covers** — makes the covers of new books, one at a time to keep memory low. The
+  jobs are rows of `cover_jobs`, created with their book, so a crash loses none. A
+  storage or database error is tried again after 1 min, 5 min, 30 min, 2 h and 12 h;
+  a broken image gives up at once.
+- **Storage cleanup** — deletes files that no book uses, when sudo asks for it or
+  every `cleanup_interval_hours` (off by default).
 - **File move** — moves book files and covers to another storage backend when
   sudo starts it (see [Storage](#storage)). Cancelled on shutdown; start it
   again to resume.
@@ -198,9 +202,10 @@ CRUD for five resources: **authors, genres, publishers, series and books**.
   answers `409`.
 - Formats: `epub`, `pdf`, `cbz`, `cbr`.
 - The `format` and `storage_key` of a book describe its stored file, so they are
-  set once, when the book is created. A `PUT` can leave them out or send back the
-  same values; anything else answers `400`.
-- A book created with `POST` can't have a `storage_key` under `books/` or
+  set once, when the book is created. A `PUT` can leave them out, send them empty
+  (which counts as left out) or send back the same values; anything else answers `400`.
+- The `storage_key` of a book created with `POST` is a relative path in its simplest
+  form: `comics/one.cbz`, not `/comics//one.cbz`. It can't be under `books/` or
   `covers/`, where the server keeps its own files.
 
 ### Collections
@@ -247,9 +252,9 @@ Turns a file into a book, from an upload or a folder scan:
    backend.
 6. Create the book, finding or creating its authors, publisher and series by
    slug, in one transaction.
-7. Queue the embedded cover; it is resized to `covers/<book uid>/300.jpg` and
-   `covers/<book uid>/600.jpg`. Covers made before books had a `uid` stay in
-   `covers/<book id>/`.
+7. Have its cover made in the background, from the stored file, as
+   `covers/<book uid>/<random>/300.jpg` and `600.jpg`. Older covers stay where
+   they are.
 
 Scanned folders are only read, never changed.
 
@@ -286,6 +291,27 @@ the original deleted. A book that fails is left where it is and counted; the
 job goes on. If a book's file or cover changes during its move, both copies are
 kept and the book counts as failed; start the move again to retry. One move runs at a time, and settings can't change meanwhile. A
 cancelled or interrupted move resumes where it stopped when started again.
+
+**Deleting files.** Deleting a book deletes its file and covers. The file of a
+manual entry is not the server's, so it stays. If the storage fails, the book is gone
+and its files are left for the cleanup.
+
+**Cleanup.** Crashes, failed deletes and interrupted moves leave files that no book
+uses. `POST /settings/storage/cleanup` counts them, and with `"dry_run": false`
+deletes them. It only looks under `books/` and `covers/`, and keeps every file from
+the last 24 hours. If over 20% of a backend would go, and either that is over 50 files
+or no file there older than 24 hours has a book, it stops without deleting anything, unless `force` is
+true. A cleanup and a file move never run
+together.
+
+> **Warning:** the cleanup trusts the database. After restoring an old backup, every
+> newer file looks unused: turn `cleanup_interval_hours` off first. Never let two
+> servers share a bucket **and** prefix, or a `DATA_DIR`: each would delete the
+> other's files.
+
+The first scheduled cleanup comes a whole interval after the server starts, and a
+restart begins the wait again. So a server that is restarted more often than
+`cleanup_interval_hours` never cleans up by itself.
 
 ## Routes
 
@@ -371,7 +397,9 @@ that book is deleted it answers `401`, even if a new book gets the same id.
 Browsers keep what a signed link gives them (files and pages for good, covers for a
 day). With a Bearer token the URL only has the id, so the answer is
 `Cache-Control: private, no-cache`: the browser asks each time, and gets a `304`
-if its copy is still right.
+if its copy is still right. Only the `ETag` tells that; there is no `Last-Modified`,
+since two files can have the same time. The file of a book created with `POST` has no
+`ETag`, so it is sent in full each time.
 
 > **Upgrading:** the `0011_book_uid` migration gives each book a `uid`, which the
 > links now cover. Links issued before the upgrade stop working; clients get new
@@ -446,13 +474,18 @@ Errors: `400` invalid percent or locator, `404` no such book, `429` too many sav
 |--------|-------------------------|------|-----------------------|---------------------------------------------|
 | POST   | `/library/books/upload` | 🛡️   | `multipart/form-data` | `201 {results: [{name, book_id, error}]}`   |
 | POST   | `/library/scan`         | 🛡️   | —                     | `200 {added, skipped, failed}`              |
+| POST   | `/library/covers/retry` | 🛡️   | —                     | `202 {queued}`                              |
 
 **Upload.** Send one or more `file` parts. An optional `genre_ids` field
 (comma-separated ids) applies to every file and must come **before** them.
 Each file is reported on its own: `error` is `duplicate` (with the existing
-`book_id`), `too large`, `unsupported format` or `internal error`. With a single
-file, its failure becomes the status: `413`, `415` or `500` (a duplicate is
+`book_id`), `too large`, `unsupported format`, `not enough free disk space`,
+`the library is full` or `internal error`. With a single
+file, its failure becomes the status: `413`, `415`, `507` or `500` (a duplicate is
 still `201`).
+
+Only `UPLOAD_MAX_CONCURRENT` uploads run at once. One more gets `503` with
+`Retry-After`, before its files are read.
 
 ```sh
 curl -X POST localhost:8000/library/books/upload \
@@ -463,7 +496,10 @@ curl -X POST localhost:8000/library/books/upload \
 ```
 
 **Scan.** Scans `LIBRARY_PATHS` now and answers when done (can take long the
-first time). `409` if a scan is already running, `503` during shutdown.
+first time). `409` if a scan is already running, `503` during shutdown,
+`507` if it stopped because there is no room for more books.
+
+**Retry covers.** Tries the covers that the server gave up on again. `queued` is how many.
 
 ### Settings
 
@@ -474,6 +510,8 @@ first time). `409` if a scan is already running, `503` during shutdown.
 | POST   | `/settings/storage/migrate`  | 🛡️   | `{target}`                  | `202` move status            |
 | GET    | `/settings/storage/migrate`  | 🛡️   | —                           | `200` move status            |
 | DELETE | `/settings/storage/migrate`  | 🛡️   | —                           | `200` move status, once cancelled |
+| POST   | `/settings/storage/cleanup`  | 🛡️   | `{dry_run, force}`          | `202` cleanup status; `dry_run` is true unless you send false |
+| GET    | `/settings/storage/cleanup`  | 🛡️   | —                           | `200` cleanup status         |
 | GET    | `/settings/server`           | 🛡️   | —                           | `200` server options         |
 | PUT    | `/settings/server`           | 🛡️   | all server options          | `200` server options         |
 
@@ -484,10 +522,12 @@ configured.
 Storage settings are `{active_backend, backend_in_use, s3,
 s3_credentials_available, s3_error, updated_at}`. A move status is `{state,
 target, total, moved, failed, last_error, started_at, finished_at}`, with
-`state` one of `idle`, `running`, `done`, `failed`, `cancelled`.
+`state` one of `idle`, `running`, `done`, `failed`, `cancelled`. A cleanup status is
+`{state, dry_run, scanned, orphans, orphan_bytes, deleted, failed, last_error,
+started_at, finished_at}`.
 
 Errors: `400` invalid input or the bucket can't be used (the message says why),
-`409` a move is running, no move to cancel, no S3 credentials, files still on
+`409` a move or cleanup is running, no move to cancel, no S3 credentials, files still on
 S3, S3 still active, or the target is not the active (or a configured)
 backend; `503` during shutdown.
 
@@ -521,18 +561,27 @@ Options sudo can change at runtime, without a restart:
 | `session_ttl_hours`     | `3`      | 1–720                                 |
 | `login_max_attempts`    | `5`      | 3–50                                  |
 | `login_lockout_minutes` | `15`     | 1–1440                                |
+| `cleanup_interval_hours` | `0`     | `0` (off) or 1–720; the first cleanup comes a whole interval after the server starts |
+| `comic_memory_mb`       | `200`    | 50–4096: server RAM, in MiB, for comic pages being read or sent |
 
 `PUT` replaces every field, so send the whole form; an omitted nullable field
-counts as `null`. `GET` and `PUT` also return `upload_max_mb_effective`,
+counts as `null`, an omitted `cleanup_interval_hours` as `0` and an omitted
+`comic_memory_mb` as `200`. `GET` and `PUT` also return `upload_max_mb_effective`,
 `scan_interval_minutes_effective`, `upload_max_mb_ceiling` and `updated_at`.
 Errors: `400` naming the invalid field. If `UPLOAD_MAX_MB` is later lowered
 below a saved `upload_max_mb`, the lower value applies.
+
+A comic page stays in the server's memory until the client has received it, and
+`comic_memory_mb` bounds what all pages take together. Reading a page needs 50 MiB
+of it free, the largest a page can be; when none is free in 5 seconds, the answer
+is `503` with `Retry-After`. At most 4 comics are read at once, whatever the value.
 
 ```sh
 curl -X PUT localhost:8000/settings/server -H "Authorization: Bearer $TOKEN" \
   -d '{"server_name":"Home library","registration_mode":"open","upload_max_mb":null,
        "scan_interval_minutes":360,"session_ttl_hours":24,
-       "login_max_attempts":5,"login_lockout_minutes":15}'
+       "login_max_attempts":5,"login_lockout_minutes":15,
+       "cleanup_interval_hours":0,"comic_memory_mb":200}'
 ```
 
 > **Upgrading:** the `0005_server_options` migration creates the options with
@@ -698,6 +747,9 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `TRUSTED_PROXIES` | empty | Comma-separated CIDRs of trusted reverse proxies |
 | `DATA_DIR`      | `./data` | Local backend, and temp files (always needed)          |
 | `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file; default and ceiling of `upload_max_mb` |
+| `UPLOAD_MAX_CONCURRENT` | `2` | Uploads at once; one more gets `503`                |
+| `MIN_FREE_DISK_MB` | `1024` | Free space to keep in `DATA_DIR`; a book that would use it gets `507`, and a move to local storage ends as `failed`. On local storage a book needs twice its size while it is added |
+| `LIBRARY_MAX_GB` | `0`     | Maximum size of all books; over it, `507`; `0` = no limit |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
 | `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables; default of `scan_interval_minutes` |
 | `LOG_FORMAT`    | `text`   | `text` or `json`                                       |
@@ -714,6 +766,14 @@ Everything else that can change at runtime is in the
 [server options](#server-options). Database settings, `SETUP_TOKEN`, `CORS_ORIGINS`, S3
 credentials, `DATA_DIR` and `LIBRARY_PATHS` stay in the environment only:
 they are needed before the database opens, are secret, or are host paths.
+
+### Limits
+
+Besides the variables above, the server makes at most 2 password hashes and reads 4
+comics at once, and `comic_memory_mb` of the [server options](#server-options) bounds
+the memory of comic pages. A request that waits over 5 seconds for its turn gets `503`
+with `Retry-After`. The largest cover allowed takes the server to about 500 MB of memory,
+however many clients there are; `make loadtest` checks it.
 
 ### Reverse proxies
 
@@ -771,14 +831,25 @@ AWS_ACCESS_KEY_ID=museion AWS_SECRET_ACCESS_KEY=museion-secret make test
 
 The tests create the bucket.
 
-To include the reader integration test, create an empty local database named
-`museion_test` with a user of the same name. Set `TEST_READER_DRIVER` to
-`postgres` or `mysql`, set `TEST_READER_PORT` and `TEST_READER_PASSWORD`, then
-run `make test`. The test applies the migrations and rolls them back.
+The tests use SQLite. To run them on Postgres or MySQL, as CI also does, start an
+empty server and name it in `TEST_DB_DRIVER`. Each test creates a database of its
+own there and drops it, so never use a server that holds anything of value:
+
+```sh
+docker run -d --rm --name museion-pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:18-alpine
+TEST_DB_DRIVER=postgres TEST_DB_PORT=55432 TEST_DB_PASSWORD=test go test ./... -race
+
+docker run -d --rm --name museion-mysql -p 127.0.0.1:53306:3306 --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD=test mysql:8.4
+TEST_DB_DRIVER=mysql TEST_DB_PORT=53306 TEST_DB_PASSWORD=test go test ./... -race
+```
+
+`TEST_DB_HOST` and `TEST_DB_USER` default to `127.0.0.1` and the administrator of
+each database. New tests get theirs from `dbtest.Open`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
-every push and PR, builds the Docker image for `amd64` and `arm64`, runs
-`scripts/smoke.sh` on it with each database, and runs the load tests nightly.
+every push and PR, runs the tests on Postgres and MySQL, builds the Docker image for
+`amd64` and `arm64`, runs `scripts/smoke.sh` on it with each database, and runs the load
+tests nightly.
 
 ### Releases
 

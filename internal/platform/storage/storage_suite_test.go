@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // runStorageTests checks the Storage contract on stores made by newStore, each one
@@ -23,6 +25,7 @@ func runStorageTests(t *testing.T, newStore func(t *testing.T) Storage, reopen f
 		{"PutStopsOnCancel", testPutStopsOnCancel},
 		{"Delete", testDelete},
 		{"Missing", testMissing},
+		{"List", testList},
 		{"InvalidKeys", testInvalidKeys},
 		{"UnusualKeys", testUnusualKeys},
 		{"CancelledContext", testCancelledContext},
@@ -321,5 +324,50 @@ func testConcurrentPuts(t *testing.T, s Storage) {
 	}
 	if len(got) != 100_000 || bytes.Count(got, got[:1]) != len(got) {
 		t.Error("the stored object mixes several writes")
+	}
+}
+
+func testList(t *testing.T, s Storage) {
+	list := func(prefix string) (keys []string) {
+		t.Helper()
+		err := s.List(t.Context(), prefix, func(key string, info ObjectInfo) error {
+			if info.Size != int64(len(key)) || time.Since(info.ModTime) > time.Hour {
+				t.Errorf("%s: %+v, want its size and time", key, info)
+			}
+			keys = append(keys, key)
+			return nil
+		})
+		if err != nil {
+			t.Errorf("List(%q): %v", prefix, err)
+		}
+		slices.Sort(keys)
+		return keys
+	}
+	if got := list("books/"); len(got) != 0 {
+		t.Errorf("empty storage has %q", got)
+	}
+	want := []string{"books/a b", "books/ab/cd/1", "books/ab/cd/2", "books/ab/x", "books/z"}
+	for _, key := range append([]string{"booksmark", "covers/1/300.jpg", "top"}, want...) {
+		mustPut(t, s, key, key)
+	}
+	if got := list("books/"); !slices.Equal(got, want) {
+		t.Errorf("List = %q, want %q", got, want)
+	}
+	if got := list("books/ab/cd/"); !slices.Equal(got, want[1:3]) {
+		t.Errorf("List of a subfolder = %q, want %q", got, want[1:3])
+	}
+
+	errStop, calls := errors.New("stop"), 0
+	err := s.List(t.Context(), "books/", func(string, ObjectInfo) error { calls++; return errStop })
+	if !errors.Is(err, errStop) || calls != 1 {
+		t.Errorf("fn failed: %v after %d calls, want its error after 1", err, calls)
+	}
+	if err := s.List(t.Context(), "../", nil); !errors.Is(err, ErrInvalidKey) {
+		t.Errorf("invalid prefix: %v, want ErrInvalidKey", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.List(ctx, "books/", nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
 	}
 }

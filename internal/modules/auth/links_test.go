@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"go-museion/internal/modules/auth/api"
 )
 
 // fakeBooks has the uids of books by id. The id 500 makes it fail.
@@ -42,6 +45,10 @@ func newLinkTest(t *testing.T) *linkTest {
 	l.mux.Handle("GET /library/books/{id}/cover", guard("cover", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if u, ok := UserFromContext(r.Context()); !ok || u.ID != l.user.ID {
 			t.Errorf("user = %v, want the one of the link", u)
+		}
+		// Only this book may be read, also if another one gets the id now.
+		if id, err := strconv.ParseInt(r.PathValue("id"), 10, 64); err != nil || api.LinkedBook(r.Context()) != l.books[id] {
+			t.Errorf("linked book = %q, want the one that was checked", api.LinkedBook(r.Context()))
 		}
 	})))
 	return l

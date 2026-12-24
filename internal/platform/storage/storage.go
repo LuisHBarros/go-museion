@@ -36,18 +36,24 @@ type Storage interface {
 	// Delete removes the object. Deleting a missing one is not an error.
 	Delete(ctx context.Context, key string) error
 	Exists(ctx context.Context, key string) (bool, error)
+	// List calls fn for each object whose key starts with prefix, a folder such as
+	// "books/", in no particular order, until fn returns an error, which List then
+	// returns. It includes what an interrupted Put may have left there. Objects
+	// that come or go meanwhile may be missed.
+	List(ctx context.Context, prefix string, fn func(key string, info ObjectInfo) error) error
 }
 
 // checkCall returns an error if the key is not valid or ctx is already done.
 func checkCall(ctx context.Context, key string) error {
-	if !validKey(key) {
+	if !ValidKey(key) {
 		return fmt.Errorf("%w: %q", ErrInvalidKey, key)
 	}
 	return ctx.Err()
 }
 
-// validKey reports whether key is a slash-separated path in its simplest form.
-func validKey(key string) bool {
+// ValidKey reports whether key is a slash-separated path in its simplest form. Every
+// method of a Storage returns ErrInvalidKey for one that is not.
+func ValidKey(key string) bool {
 	// fs.ValidPath refuses empty, absolute and unclean paths, but allows ".".
 	return fs.ValidPath(key) && key != "." && !strings.ContainsAny(key, "\\\x00")
 }
