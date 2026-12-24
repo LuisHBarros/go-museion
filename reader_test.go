@@ -115,7 +115,12 @@ func TestLinksDoNotSurviveTheirBook(t *testing.T) {
 		if got.Results[0].BookID != 1 {
 			t.Fatalf("%s is book %d, want 1", name, got.Results[0].BookID)
 		}
-		s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
+		for deadline := time.Now().Add(10 * time.Second); links.Cover == ""; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no cover_url for %s", name)
+			}
+			s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
+		}
 		return links
 	}
 	paths := func(l readerLinks) []string {
@@ -129,7 +134,6 @@ func TestLinksDoNotSurviveTheirBook(t *testing.T) {
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil) // no such book
 	}
 	current := upload("new.cbz", comic(4))
-	s.finishCovers(t)
 	for _, link := range paths(old) {
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil)
 	}

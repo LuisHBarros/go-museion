@@ -53,7 +53,8 @@ type seriesResponse struct {
 
 func toSeriesResponse(_ context.Context, s *Series) seriesResponse { return seriesResponse(*s) }
 
-// bookResponse has null for a series, publisher or date the book does not have.
+// bookResponse has null for a series, publisher or date the book does not have. It has no
+// CoverURL until the cover is made, nor PagesURL if the book is not a comic.
 type bookResponse struct {
 	FileURL     string `json:"file_url,omitempty"`
 	CoverURL    string `json:"cover_url,omitempty"`
@@ -88,7 +89,9 @@ func toBookResponse(ctx context.Context, b *Book) bookResponse {
 	var file, cover, pages string
 	if sign := authapi.ReaderSigner(ctx); sign != nil {
 		file = sign(b.ID, b.UID, "file")
-		cover = sign(b.ID, b.UID, "cover")
+		if b.CoverKey != "" {
+			cover = sign(b.ID, b.UID, "cover")
+		}
 		if b.Format == FormatCBZ || b.Format == FormatCBR {
 			pages = sign(b.ID, b.UID, "page")
 		}
