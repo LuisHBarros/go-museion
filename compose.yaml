@@ -50,7 +50,6 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 10s
-      start_interval: 1s
     # The server takes up to 10 seconds to finish requests, and then its last covers.
     stop_grace_period: 30s
     restart: unless-stopped

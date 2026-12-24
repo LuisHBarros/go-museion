@@ -33,7 +33,6 @@ services:
       interval: 10s
       timeout: 5s
       start_period: 120s
-      start_interval: 1s
     restart: unless-stopped
 
 volumes:
