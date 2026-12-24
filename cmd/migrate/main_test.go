@@ -350,3 +350,19 @@ func TestRepositoryMigrations(t *testing.T) {
 	w.migrate(t, 0, []string{summary(t, n, "applied")}, append(dir, "up")...)
 	applied(n)
 }
+
+// Only MySQL leaves a migration unfinished, but every database refuses to go on.
+func TestUnfinishedMigration(t *testing.T) {
+	w := newWorkspace(t)
+	w.up(t)
+	w.query(t, `UPDATE schema_migrations SET applied_at = '' WHERE version = 3`)
+	for _, command := range []string{"up", "down"} {
+		w.migrate(t, 1, []string{"migration 0003 did not finish: restore the backup\n"}, command)
+		w.checkApplied(t, "1", "2", "3")
+	}
+	w.migrate(t, 0, []string{"applied 0002_two\n", "unfinished 0003_three\n"}, "status")
+	w.remove(t, "0003_three.up.sql")
+	w.remove(t, "0003_three.down.sql")
+	w.migrate(t, 0, []string{"applied 0002_two\n", "unknown, unfinished 0003\n"}, "status")
+	w.migrate(t, 1, []string{"migration 0003 did not finish"}, "up")
+}

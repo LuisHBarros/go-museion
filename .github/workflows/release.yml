@@ -75,6 +75,8 @@ jobs:
       - run: |
           flags=()
           if [[ $TAG == *-* ]]; then flags+=(--prerelease); fi
+          previous=$(./scripts/previous-tag.sh "$TAG")
+          if [[ -n $previous ]]; then flags+=(--notes-start-tag "$previous"); fi
           gh release create "$TAG" --verify-tag --generate-notes --notes-file notes.md "${flags[@]}" \
             compose.yaml compose.postgres.yaml compose.mysql.yaml
         env:

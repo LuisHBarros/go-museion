@@ -10,7 +10,11 @@ import (
 )
 
 // locks are the statements that take and give back the lock of each dialect. The first
-// waits, and returns 1 once it has the lock. SQLite needs none: it has a single writer.
+// waits, and returns 1 once it has the lock.
+//
+// SQLite has none, so only one process should migrate it. Two at once may both read the
+// applied versions before either writes. The slower one then fails, for example with
+// "table already exists", and is rolled back: the other finishes, and no data is lost.
 //
 // Postgres has locks per database; the number is arbitrary ("museion" in ASCII). MySQL shares
 // their names, of at most 64 characters, between all databases of the server, and wants a
@@ -28,7 +32,8 @@ var locks = map[db.Dialect]struct{ take, giveBack string }{
 }
 
 // locked runs fn with the applied versions while no other process migrates the same
-// database. The lock belongs to a connection, so fn must use the one it gets.
+// database, unless refuse has something against them. The lock belongs to a connection,
+// so fn must use the one it gets.
 func (m *Migrator) locked(ctx context.Context, fn func(conn *sql.Conn, applied map[int64]bool) error) (err error) {
 	conn, err := m.conn.Conn(ctx)
 	if err != nil {
@@ -60,6 +65,9 @@ func (m *Migrator) locked(ctx context.Context, fn func(conn *sql.Conn, applied m
 	// Read only now: whoever had the lock before may have applied some.
 	applied, err := appliedVersions(ctx, conn)
 	if err != nil {
+		return err
+	}
+	if err := m.refuse(applied); err != nil {
 		return err
 	}
 	return fn(conn, applied)

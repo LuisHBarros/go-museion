@@ -29,10 +29,14 @@ services:
       AWS_SECRET_ACCESS_KEY:
       AWS_REGION:
     volumes: [data:/data]
+    # On MySQL a migration that has started runs to its end: cut in half, it needs the
+    # backup. The other databases stop at once.
+    stop_grace_period: 10m
     restart: "no"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    logging: {driver: local} # rotates; the default driver never does
 
   server:
     image: *image
@@ -50,13 +54,13 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 10s
-      start_interval: 1s
     # The server takes up to 10 seconds to finish requests, and then stops its jobs.
     stop_grace_period: 30s
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    logging: {driver: local}
 
 volumes:
   data:

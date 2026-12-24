@@ -56,13 +56,52 @@ func TestServerChecksMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.ExecContext(t.Context(), `INSERT INTO schema_migrations VALUES (9000, '')`); err != nil {
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO schema_migrations VALUES (9000, '2030-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
 	refuses(`database has migration 9000, which this version does not know: run the newer version`)
+}
+
+// An older version must not touch a newer database: its "down" would skip the newer
+// migration and roll back one that this depends on.
+func TestMigrateRefusesNewerDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	env := []string{"DB_DRIVER=sqlite", "DB_NAME=" + path}
+	if code, out := runServer(t, []string{"migrate", "up"}, env...); code != 0 {
+		t.Fatalf("migrate up: exit code %d; output:\n%s", code, out)
+	}
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(t.Context(), `INSERT INTO schema_migrations VALUES (9000, '2030-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	recorded := func() (rows string) {
+		t.Helper()
+		if err := conn.QueryRowContext(t.Context(), `SELECT GROUP_CONCAT(version || ' ' || applied_at, '; ' ORDER BY version)
+ FROM schema_migrations`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := recorded()
+	for _, args := range [][]string{{"migrate", "up"}, {"migrate", "down"}, {"migrate", "down", "2"}} {
+		const want = "database has migration 9000, which this version does not know: run the newer version"
+		if code, out := runServer(t, args, env...); code != 1 || !strings.Contains(out, want) {
+			t.Errorf("%v: exit code %d, want 1 and %q; output:\n%s", args, code, want, out)
+		}
+		if after := recorded(); after != before {
+			t.Errorf("%v: schema_migrations has %s\nwant %s", args, after, before)
+		}
+	}
+	if code, out := runServer(t, []string{"migrate", "status"}, env...); code != 0 || !strings.Contains(out, "unknown 9000\n") {
+		t.Errorf("status: exit code %d, want 0 and the unknown version; output:\n%s", code, out)
+	}
 }
 
 func TestHealthcheck(t *testing.T) {

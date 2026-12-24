@@ -74,6 +74,7 @@ internal/
     slug/                   slugs for names and titles
 lint/rules.go               go-ruleguard rules used by golangci-lint
 scripts/check-modules.sh    enforces module boundaries
+scripts/check-deploy.sh     checks the compose files, the Dockerfile and the workflows
 scripts/smoke.sh            runs an image with the compose files and checks it
 ```
 
@@ -658,6 +659,9 @@ in through the same gateway, and choose their address.
 
 ### Upgrades
 
+Only the latest release gets fixes: there are no patches for older versions. The tag of
+a version, such as `1.4.2`, never moves.
+
 [Back up](#backup) first, then:
 
 ```sh
@@ -668,6 +672,13 @@ docker compose pull && docker compose up -d
 says why, and the new version does not serve requests. To go back to an older
 version, restore the backup, or roll the new migrations back **before** changing the
 image: `docker compose run --rm migrate migrate down 1`.
+
+MySQL cannot undo a migration that fails halfway, or that a power cut stops: the schema
+stays half changed. The server and every later `migrate up` or `down` then refuse with
+`migration 0011 did not finish: restore the backup`. Do that before you try again, unless
+`migrate` is still running. Stopping the containers does not cause this: on MySQL, a
+migration that has started gets 10 minutes to finish. SQLite and PostgreSQL undo the
+whole migration, so there is nothing to restore.
 
 ### Backup
 
@@ -806,7 +817,7 @@ The binary has its own commands, for a server without the repository:
 make help          # list targets
 make test          # tests with -race, writes coverage.out
 make cover-check   # tests + minimum coverage (65% in total, 50% per function)
-make lint          # gofmt, go vet, module boundaries, dead code, govulncheck, golangci-lint
+make lint          # gofmt, go vet, module boundaries, deploy files, scripts, dead code, govulncheck, golangci-lint
 make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
