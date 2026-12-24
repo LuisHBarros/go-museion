@@ -74,6 +74,7 @@ internal/
     slug/                   slugs for names and titles
 lint/rules.go               go-ruleguard rules used by golangci-lint
 scripts/check-modules.sh    enforces module boundaries
+scripts/check-deploy.sh     checks the compose files, the Dockerfile and the workflows
 scripts/smoke.sh            runs an image with the compose files and checks it
 ```
 
@@ -746,7 +747,7 @@ The binary has its own commands, for a server without the repository:
 make help          # list targets
 make test          # tests with -race, writes coverage.out
 make cover-check   # tests + minimum coverage (65% in total, 50% per function)
-make lint          # gofmt, go vet, module boundaries, dead code, govulncheck, golangci-lint
+make lint          # gofmt, go vet, module boundaries, deploy files, scripts, dead code, govulncheck, golangci-lint
 make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
