@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -374,6 +375,10 @@ func TestScanEndToEnd(t *testing.T) {
 
 func countFiles(t *testing.T, dir string) int {
 	t.Helper()
+	// A folder is only made with its first file.
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
 	n := 0
 	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {

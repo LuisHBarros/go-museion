@@ -308,8 +308,9 @@ func (m *moveTest) importDuringDelete(data []byte) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	if got := m.run("", nil); got.Moved != 1 {
-		m.t.Fatalf("status = %+v, want 1 moved", got)
+	// Where ids are not reused, the move can reach the new book too, and move it.
+	if got := m.run("", nil); got.State != settings.MoveDone || got.Failed != 0 || got.Moved < 1 || got.Moved > 2 {
+		m.t.Fatalf("status = %+v, want done with 1 or 2 moved", got)
 	}
 	<-imported
 	if againErr != nil {
