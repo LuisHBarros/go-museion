@@ -28,7 +28,8 @@ var locks = map[db.Dialect]struct{ take, giveBack string }{
 }
 
 // locked runs fn with the applied versions while no other process migrates the same
-// database. The lock belongs to a connection, so fn must use the one it gets.
+// database, unless refuse has something against them. The lock belongs to a connection,
+// so fn must use the one it gets.
 func (m *Migrator) locked(ctx context.Context, fn func(conn *sql.Conn, applied map[int64]bool) error) (err error) {
 	conn, err := m.conn.Conn(ctx)
 	if err != nil {
@@ -60,6 +61,9 @@ func (m *Migrator) locked(ctx context.Context, fn func(conn *sql.Conn, applied m
 	// Read only now: whoever had the lock before may have applied some.
 	applied, err := appliedVersions(ctx, conn)
 	if err != nil {
+		return err
+	}
+	if err := m.refuse(applied); err != nil {
 		return err
 	}
 	return fn(conn, applied)

@@ -109,9 +109,8 @@ func (m *Migrator) Check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if unknown := m.unknown(applied); len(unknown) > 0 {
-		return fmt.Errorf("database has migration %04d, which this version does not know: run the newer version that added it, or restore a backup",
-			unknown[len(unknown)-1])
+	if err := m.refuse(applied); err != nil {
+		return err
 	}
 	switch behind := len(m.migrations) - len(applied); behind {
 	case 0:
@@ -121,6 +120,16 @@ func (m *Migrator) Check(ctx context.Context) error {
 	default:
 		return fmt.Errorf("database is %d migrations behind, run: server migrate up", behind)
 	}
+}
+
+// refuse returns an error that says what to do if this version must not touch a database
+// with these applied versions. An older version would roll back the wrong migration.
+func (m *Migrator) refuse(applied map[int64]bool) error {
+	if unknown := m.unknown(applied); len(unknown) > 0 {
+		return fmt.Errorf("database has migration %04d, which this version does not know: run the newer version that added it, or restore a backup",
+			unknown[len(unknown)-1])
+	}
+	return nil
 }
 
 // unknown returns the applied versions that have no migration here, oldest first.
