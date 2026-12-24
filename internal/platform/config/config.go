@@ -6,7 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/netip"
 	"os"
 	"strconv"
@@ -15,11 +15,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/joho/godotenv"
+
+	"go-museion/internal/platform/db"
 )
 
 // Defaults of the ingest settings, and the limits that catch typos in them and a
 // setup token that is easy to guess.
 const (
+	defaultPort        = "8000"
 	defaultDataDir     = "./data"
 	defaultUploadMaxMB = 1024
 	maxUploadMaxMB     = 1 << 20 // 1 TiB
@@ -32,7 +35,8 @@ const (
 )
 
 // Config holds the settings as they were read: except for the ingest settings, the trusted
-// proxies and the setup token, nothing is validated and no defaults are applied, so an unset variable is an
+// proxies and the setup token, nothing is validated, and except for the ingest settings and
+// the port, no defaults are applied, so an unset variable is an
 // empty field. Port is the HTTP port. The DB fields are described in db.Options;
 // for SQLite, DBName is the file path and the host, port, user and password are
 // not used.
@@ -65,21 +69,39 @@ type Config struct {
 	LibraryPaths []string
 	// ScanInterval is the time between scans of LibraryPaths; 0 disables them.
 	ScanInterval time.Duration
+	// LogJSON and LogLevel are how the server logs.
+	LogJSON  bool
+	LogLevel slog.Level
+	// MetricsAddr is where GET /metrics listens, apart from the API, such as ":9090".
+	// Empty turns it off.
+	MetricsAddr string
+}
+
+// DBOptions returns the settings that db.Open needs.
+func (c Config) DBOptions() db.Options {
+	return db.Options{
+		Driver:   c.DBDriver,
+		Host:     c.DBHost,
+		Port:     c.DBPort,
+		Name:     c.DBName,
+		User:     c.DBUser,
+		Password: c.DBPassword,
+	}
 }
 
 // Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS,
 // TRUSTED_PROXIES, SETUP_TOKEN, DATA_DIR,
 // UPLOAD_MAX_MB, UPLOAD_MAX_CONCURRENT, MIN_FREE_DISK_MB, LIBRARY_MAX_GB,
-// LIBRARY_PATHS and SCAN_INTERVAL, after loading .env from the
-// working directory, or .env.example if there is no .env. Variables already set in
-// the environment win over the file. Having neither file is fine; an unreadable or
-// malformed one is an error, and so is a number or SCAN_INTERVAL that is
+// LIBRARY_PATHS, SCAN_INTERVAL, LOG_FORMAT, LOG_LEVEL and METRICS_ADDR, after loading
+// .env from the working directory, or .env.example if there is no .env. Variables already
+// set in the environment win over the file. Having neither file is fine; an unreadable or
+// malformed one is an error, and so is a number, SCAN_INTERVAL, LOG_FORMAT or LOG_LEVEL that is
 // not valid, or a SETUP_TOKEN that is too short.
 func Load() (Config, error) {
 	err := godotenv.Load(".env")
 	if errors.Is(err, os.ErrNotExist) {
 		if err = godotenv.Load(".env.example"); err == nil {
-			log.Println("no .env file, using .env.example")
+			slog.Info("no .env file, using .env.example")
 		}
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -106,21 +128,21 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	logJSON, logLevel, err := parseLog(os.Getenv("LOG_FORMAT"), os.Getenv("LOG_LEVEL"))
+	if err != nil {
+		return Config{}, err
+	}
 	setupToken := os.Getenv("SETUP_TOKEN")
 	if setupToken != "" && utf8.RuneCountInString(setupToken) < minSetupToken {
 		return Config{}, fmt.Errorf("config: SETUP_TOKEN must have at least %d characters", minSetupToken)
 	}
-	var trusted []netip.Prefix
-	for _, cidr := range splitList(os.Getenv("TRUSTED_PROXIES")) {
-		p, err := netip.ParsePrefix(cidr)
-		if err != nil {
-			return Config{}, fmt.Errorf("TRUSTED_PROXIES: %w", err)
-		}
-		trusted = append(trusted, p)
+	trusted, err := parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, err
 	}
 	return Config{
 		TrustedProxies:      trusted,
-		Port:                os.Getenv("PORT"),
+		Port:                cmp.Or(os.Getenv("PORT"), defaultPort),
 		DBDriver:            os.Getenv("DB_DRIVER"),
 		DBPort:              os.Getenv("DB_PORT"),
 		DBHost:              os.Getenv("DB_HOST"),
@@ -136,6 +158,9 @@ func Load() (Config, error) {
 		LibraryMaxGB:        libraryGB,
 		LibraryPaths:        splitList(os.Getenv("LIBRARY_PATHS")),
 		ScanInterval:        scanInterval,
+		LogJSON:             logJSON,
+		LogLevel:            logLevel,
+		MetricsAddr:         os.Getenv("METRICS_ADDR"),
 	}, nil
 }
 
@@ -162,6 +187,41 @@ func parseScanInterval(v string) (time.Duration, error) {
 		return 0, fmt.Errorf("config: SCAN_INTERVAL is %q, want 0 or a duration of at least %v, such as 6h", v, minScanInterval)
 	}
 	return d, nil
+}
+
+func parseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var trusted []netip.Prefix
+	for _, cidr := range splitList(v) {
+		p, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
+		}
+		trusted = append(trusted, p)
+	}
+	return trusted, nil
+}
+
+func parseLog(format, level string) (json bool, l slog.Level, err error) {
+	switch format {
+	case "", "text":
+	case "json":
+		json = true
+	default:
+		return false, 0, fmt.Errorf("config: LOG_FORMAT is %q, want text or json", format)
+	}
+	switch level {
+	case "debug":
+		l = slog.LevelDebug
+	case "", "info":
+		l = slog.LevelInfo
+	case "warn":
+		l = slog.LevelWarn
+	case "error":
+		l = slog.LevelError
+	default:
+		return false, 0, fmt.Errorf("config: LOG_LEVEL is %q, want debug, info, warn or error", level)
+	}
+	return json, l, nil
 }
 
 // splitList splits a comma-separated value, dropping empty entries.

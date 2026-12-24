@@ -36,6 +36,7 @@ linters:
             - github.com/joho/godotenv
             - github.com/nwaples/rardecode/v2
             - github.com/pdfcpu/pdfcpu
+            - github.com/prometheus/client_golang
             - golang.org/x/crypto
             - golang.org/x/image
             - golang.org/x/text

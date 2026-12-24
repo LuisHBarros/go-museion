@@ -18,6 +18,11 @@ type Querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// Beginner starts transactions: a *sql.DB, or a *sql.Conn to stay on one connection.
+type Beginner interface {
+	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+}
+
 // WithTransaction runs fn in a transaction: it commits if fn returns nil and
 // rolls back if fn returns an error or panics. fn gets a Querier, not the
 // *sql.Tx, so only WithTransaction can end the transaction.
@@ -26,7 +31,7 @@ type Querier interface {
 // &sql.TxOptions{Isolation: sql.LevelSerializable} the transaction can fail
 // with an error IsSerializationFailure reports; the caller should retry it
 // from the start.
-func WithTransaction(ctx context.Context, conn *sql.DB, opts *sql.TxOptions, fn func(tx Querier) error) (err error) {
+func WithTransaction(ctx context.Context, conn Beginner, opts *sql.TxOptions, fn func(tx Querier) error) (err error) {
 	tx, err := conn.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)

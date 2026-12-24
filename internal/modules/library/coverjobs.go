@@ -37,6 +37,34 @@ func (s *Service) NextCoverJob(ctx context.Context, now time.Time) (job api.Cove
 	return job, true, nil
 }
 
+// CoverJobStates returns how many cover jobs are due, waiting for their next attempt and
+// gave_up at this time, and for how long the oldest one has been due, or 0.
+//
+// A job that runs is saved with its next attempt, so it is waiting, or gave_up if it is the
+// last one: that is what it will be if the server crashes now.
+func (s *Service) CoverJobStates(ctx context.Context, now time.Time) (states map[string]int64, oldestDue time.Duration, err error) {
+	now = now.UTC()
+	var due, waiting, gaveUp int64
+	err = s.dialect.QueryRow(ctx, s.conn, `
+		SELECT COUNT(CASE WHEN next_attempt_at <= ? THEN 1 END), COUNT(CASE WHEN next_attempt_at > ? THEN 1 END),
+			COUNT(*) - COUNT(next_attempt_at)
+		FROM cover_jobs`, now, now).Scan(&due, &waiting, &gaveUp)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count cover jobs: %w", err)
+	}
+	// Not MIN(next_attempt_at) above: SQLite returns that as text, not as a time.
+	var oldest time.Time
+	err = s.dialect.QueryRow(ctx, s.conn,
+		"SELECT next_attempt_at FROM cover_jobs WHERE next_attempt_at <= ? ORDER BY next_attempt_at LIMIT 1", now).Scan(&oldest)
+	switch {
+	case err == nil:
+		oldestDue = now.Sub(oldest)
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, 0, fmt.Errorf("query the oldest cover job: %w", err)
+	}
+	return map[string]int64{"due": due, "waiting": waiting, "gave_up": gaveUp}, oldestDue, nil
+}
+
 // ofBook is the condition that a cover job is of the book with an id, given twice, and a uid.
 const ofBook = "book_id = ? AND EXISTS (SELECT 1 FROM books WHERE id = ? AND uid = ?)"
 

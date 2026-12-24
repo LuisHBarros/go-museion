@@ -3,6 +3,7 @@ package library
 import (
 	"database/sql"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -139,6 +140,52 @@ func TestCoverJobsMigration(t *testing.T) {
 	}
 }
 
+func TestCoverJobStates(t *testing.T) {
+	a := newTestAPI(t)
+	now := db.Now()
+	check := func(due, waiting, gaveUp int64, oldest time.Duration) {
+		t.Helper()
+		want := map[string]int64{"due": due, "waiting": waiting, "gave_up": gaveUp}
+		if got, age, err := a.svc.CoverJobStates(t.Context(), now); err != nil || !maps.Equal(got, want) || age != oldest {
+			t.Errorf("states = %v, %v, %v; want %v, %v", got, age, err, want, oldest)
+		}
+	}
+	check(0, 0, 0, 0)
+
+	save := func(sum string, next *time.Time) {
+		t.Helper()
+		b := a.importWithJob(t, sum)
+		job := api.CoverJob{BookID: b.ID, BookUID: b.UID, Attempts: 1}
+		if err := a.svc.SaveCoverJob(t.Context(), job, 0, next, "disk full"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(d time.Duration) *time.Time { t := now.Add(d); return &t }
+	save("gave up", nil)
+	save("later", at(time.Microsecond))
+	check(0, 1, 1, 0)
+	save("now", at(0)) // due, as for the worker
+	check(1, 1, 1, 0)
+	// Another time zone, and no fraction of a second: SQLite compares text.
+	whole := now.Add(-time.Hour).Truncate(time.Second).In(time.FixedZone("", 5*3600))
+	save("an hour ago", &whole)
+	save("half an hour ago", at(-30*time.Minute))
+	check(3, 1, 1, now.Sub(whole))
+	now = now.In(time.FixedZone("", -5*3600))
+	check(3, 1, 1, now.Sub(whole))
+}
+
+// The jobs of the migration have the time of the database, in its own format.
+func TestCoverJobStatesAfterTheMigration(t *testing.T) {
+	a := newTestAPI(t)
+	a.imports(t, draft("aa"))
+	dbtest.Migrate(t, a.conn, a.dialect, "0012_cover_jobs.down.sql", "0012_cover_jobs.up.sql")
+	states, age, err := a.svc.CoverJobStates(t.Context(), time.Now().Add(time.Hour))
+	if err != nil || states["due"] != 1 || age < 59*time.Minute || age > 61*time.Minute {
+		t.Errorf("states = %v, %v, %v; want one that is due for an hour", states, age, err)
+	}
+}
+
 func TestCoverJobDatabaseErrors(t *testing.T) {
 	a := newTestAPI(t)
 	if err := a.conn.Close(); err != nil {
@@ -148,8 +195,9 @@ func TestCoverJobDatabaseErrors(t *testing.T) {
 	_, retryErr := a.svc.RetryCoverJobs(t.Context())
 	_, sizeErr := a.svc.TotalSize(t.Context())
 	_, keysErr := a.svc.KeysInUse(t.Context(), api.BackendLocal, []string{"a"})
+	_, _, statesErr := a.svc.CoverJobStates(t.Context(), time.Now())
 	for i, err := range []error{
-		nextErr, retryErr, sizeErr, keysErr,
+		nextErr, retryErr, sizeErr, keysErr, statesErr,
 		a.svc.SaveCoverJob(t.Context(), api.CoverJob{}, 0, nil, ""), a.svc.DeleteCoverJob(t.Context(), api.CoverJob{}),
 		a.svc.Books.Delete(t.Context(), 1),
 	} {

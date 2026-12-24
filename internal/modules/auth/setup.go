@@ -24,7 +24,8 @@ func (s *Service) InitSetupToken(ctx context.Context, token string, log *slog.Lo
 			return err
 		}
 		token = rand.Text()
-		log.InfoContext(ctx, "no users yet: the first one to register becomes sudo and needs this setup token", "setup_token", token)
+		// A warning, or a server with LOG_LEVEL=warn could not be set up.
+		log.WarnContext(ctx, "no users yet: the first one to register becomes sudo and needs this setup token", "setup_token", token)
 	}
 	s.setupHash = hashToken(token)
 	return nil

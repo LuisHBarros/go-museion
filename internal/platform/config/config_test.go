@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +43,7 @@ func TestLoadEnvFile(t *testing.T) {
 		{"uses .env.example without .env", map[string]string{".env.example": "PORT=2"}, "", "2"},
 		{"ignores .env.example with .env", map[string]string{".env": "PORT=1", ".env.example": "PORT=2"}, "", "1"},
 		{"environment wins over the file", map[string]string{".env.example": "PORT=2"}, "3", "3"},
-		{"neither file", nil, "", ""},
+		{"neither file", nil, "", "8000"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,6 +188,36 @@ func TestLoadSetupToken(t *testing.T) {
 		}
 		if err != nil && strings.Contains(err.Error(), tt.token) {
 			t.Errorf("the error shows the token: %v", err)
+		}
+	}
+}
+
+func TestLoadLog(t *testing.T) {
+	chdirWith(t, nil)
+	for _, tt := range []struct {
+		format, level string
+		json          bool
+		want          slog.Level
+		err           string
+	}{
+		{"", "", false, slog.LevelInfo, ""},
+		{"text", "debug", false, slog.LevelDebug, ""},
+		{"json", "warn", true, slog.LevelWarn, ""},
+		{"json", "error", true, slog.LevelError, ""},
+		{"xml", "", false, 0, "LOG_FORMAT"},
+		{"", "loud", false, 0, "LOG_LEVEL"},
+	} {
+		t.Setenv("LOG_FORMAT", tt.format)
+		t.Setenv("LOG_LEVEL", tt.level)
+		cfg, err := Load()
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("%q, %q: error %v, want one about %s", tt.format, tt.level, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || cfg.LogJSON != tt.json || cfg.LogLevel != tt.want {
+			t.Errorf("%q, %q: json %v, level %v, error %v", tt.format, tt.level, cfg.LogJSON, cfg.LogLevel, err)
 		}
 	}
 }

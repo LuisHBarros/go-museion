@@ -1,4 +1,13 @@
 .git
-/idea
+.github
+.claude
+.idea
 .env
-/data
+bin
+bruno
+data
+docs
+file-examples
+coverage.out
+*.db
+*.sqlite

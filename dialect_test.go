@@ -1,10 +1,19 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
+	"math"
+	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"go-museion/internal/modules/collections"
 	"go-museion/internal/modules/library"
@@ -12,7 +21,9 @@ import (
 	"go-museion/internal/modules/reading"
 	"go-museion/internal/platform/db"
 	"go-museion/internal/platform/db/dbtest"
+	"go-museion/internal/platform/migrate"
 	"go-museion/internal/platform/storage"
+	"go-museion/migrations"
 )
 
 func TestSearchAndFilters(t *testing.T) {
@@ -61,6 +72,209 @@ func TestUserData(t *testing.T) {
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), token, 201, nil)
 	s.stop()
 	checkUserData(t, s, token)
+}
+
+// TestMigrateDialect applies the migrations twice at once on an empty database: both
+// succeed, and each migration is applied once. Then it rolls all of them back.
+func TestMigrateDialect(t *testing.T) {
+	dbtest.NotSQLite(t, "it has no lock for two migrations at once")
+	options := dbtest.Empty(t)
+	options.MultiStatements = true
+	conn, dialect := dbtest.Connect(t, options)
+	var out [2]strings.Builder
+	var errs [2]error
+	var both sync.WaitGroup
+	for i := range out {
+		both.Go(func() { errs[i] = migrate.Run(t.Context(), options, migrations.Files, &out[i], []string{"up"}) })
+	}
+	both.Wait()
+	migrator, err := migrate.New(conn, dialect, migrations.Files, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(errs[:]...); err != nil {
+		t.Fatalf("migrate up twice at once: %v", err)
+	}
+	if err := migrator.Check(t.Context()); err != nil {
+		t.Error(err)
+	}
+	files, err := fs.Glob(migrations.Files, string(dialect)+"/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out[0].String()+out[1].String(), "applied 0"); n != len(files) {
+		t.Errorf("%d migrations applied, want %d once; output:\n%s\n%s", n, len(files), &out[0], &out[1])
+	}
+	if err := migrator.Down(t.Context(), math.MaxInt); err != nil {
+		t.Error(err)
+	}
+}
+
+// testMigrator runs migrations of its own on a database of its own.
+type testMigrator struct {
+	*migrate.Migrator
+	dialect db.Dialect
+	conn    *sql.DB
+	files   fstest.MapFS
+	out     strings.Builder
+}
+
+// newTestMigrator returns a migrator for files, by their name without the folder of the
+// dialect, on an empty database.
+func newTestMigrator(t *testing.T, files map[string]string) *testMigrator {
+	t.Helper()
+	options := dbtest.Empty(t)
+	options.MultiStatements = true
+	conn, dialect := dbtest.Connect(t, options)
+	m := &testMigrator{dialect: dialect, conn: conn, files: fstest.MapFS{}}
+	for name, body := range files {
+		m.write(name, body)
+	}
+	var err error
+	if m.Migrator, err = migrate.New(conn, dialect, m.files, &m.out); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// write replaces a file, which the migrator only reads when it runs it.
+func (m *testMigrator) write(name, body string) {
+	m.files[string(m.dialect)+"/"+name] = &fstest.MapFile{Data: []byte(body)}
+}
+
+func (m *testMigrator) wantStatus(t *testing.T, want string) {
+	t.Helper()
+	m.out.Reset()
+	if err := m.Status(t.Context()); err != nil || m.out.String() != want {
+		t.Errorf("status: %v, want:\n%s\ngot:\n%s", err, want, &m.out)
+	}
+}
+
+// ready applies the migrations if command is "down", so that there is something to undo.
+func (m *testMigrator) ready(t *testing.T, command string) {
+	t.Helper()
+	if command != "down" {
+		return
+	}
+	if err := m.Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// upOrDown runs command, on all migrations.
+func (m *testMigrator) upOrDown(ctx context.Context, command string) error {
+	if command == "up" {
+		return m.Up(ctx)
+	}
+	return m.Down(ctx, math.MaxInt)
+}
+
+// TestMigrateUnfinishedDialect runs a file whose second statement fails. PostgreSQL
+// and SQLite roll it back, so it can run again. MySQL has committed the first one: every
+// command must say so, and not run the file again or call it applied.
+func TestMigrateUnfinishedDialect(t *testing.T) {
+	for _, tt := range []struct {
+		command, file, bad string
+		before, after      string // the status if the file is rolled back, and once it ran
+	}{
+		{"up", "0001_half.up.sql", "CREATE TABLE half (id INT); INSERT INTO missing VALUES (1);", "pending", "applied"},
+		{"down", "0001_half.down.sql", "DROP TABLE half; DROP TABLE missing;", "applied", "pending"},
+	} {
+		t.Run(tt.command, func(t *testing.T) {
+			files := map[string]string{"0001_half.up.sql": "CREATE TABLE half (id INT);", "0001_half.down.sql": "DROP TABLE half;"}
+			m := newTestMigrator(t, files)
+			m.ready(t, tt.command)
+			m.write(tt.file, tt.bad)
+			if err := m.upOrDown(t.Context(), tt.command); err == nil || !strings.Contains(err.Error(), "missing") {
+				t.Fatalf("%s with a bad file: %v, want the error of its second statement", tt.command, err)
+			}
+			m.write(tt.file, files[tt.file])
+			if m.dialect == db.MySQL {
+				m.refusesUnfinished(t)
+				return
+			}
+			m.wantStatus(t, tt.before+" 0001_half\n")
+			if err := m.upOrDown(t.Context(), tt.command); err != nil {
+				t.Errorf("%s again: %v", tt.command, err)
+			}
+			m.wantStatus(t, tt.after+" 0001_half\n")
+		})
+	}
+}
+
+// refusesUnfinished checks every command after 0001_half did not finish.
+func (m *testMigrator) refusesUnfinished(t *testing.T) {
+	t.Helper()
+	const want = "migration 0001 did not finish: restore the backup"
+	for name, err := range map[string]error{
+		"up": m.Up(t.Context()), "down": m.Down(t.Context(), 1), "check": m.Check(t.Context()),
+	} {
+		if err == nil || err.Error() != want {
+			t.Errorf("%s after it: %v, want %s", name, err, want)
+		}
+	}
+	m.wantStatus(t, "unfinished 0001_half\n")
+}
+
+// TestMigrateCancelDialect cancels a command while the first of its two files runs.
+// PostgreSQL rolls the file back. MySQL cannot, so it finishes the file and records it.
+// Neither starts the second file.
+func TestMigrateCancelDialect(t *testing.T) {
+	dbtest.NotSQLite(t, "it cannot sleep")
+	sleep := "SELECT SLEEP(2);"
+	const finished = "applied 0001_one\npending 0002_two\n" // after up and after down
+	want := map[string]string{"up": finished, "down": finished}
+	if dbtest.Dialect(t) == db.Postgres {
+		sleep = "SELECT pg_sleep(2);"
+		want = map[string]string{
+			"up": "pending 0001_one\npending 0002_two\n", "down": "applied 0001_one\napplied 0002_two\n",
+		}
+	}
+	for command, status := range want {
+		t.Run(command, func(t *testing.T) {
+			const create, drop = "CREATE TABLE one (id INT);", "DROP TABLE two;"
+			m := newTestMigrator(t, map[string]string{
+				"0001_one.up.sql": create, "0001_one.down.sql": "DROP TABLE one;",
+				"0002_two.up.sql": "CREATE TABLE two (id INT);", "0002_two.down.sql": drop,
+			})
+			m.ready(t, command)
+			m.write("0001_one.up.sql", sleep+create)
+			m.write("0002_two.down.sql", sleep+drop)
+			if err := m.cancelAsleep(t, command); !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v, want %v", command, err, context.Canceled)
+			}
+			m.wantStatus(t, status)
+			// The status is true: what is left to do works.
+			if err := m.Up(t.Context()); err != nil {
+				t.Errorf("up after it: %v", err)
+			}
+		})
+	}
+}
+
+// cancelAsleep runs command, cancels it once a file sleeps, and returns its error.
+// It only looks at its own database: other tests may use the server.
+func (m *testMigrator) cancelAsleep(t *testing.T, command string) error {
+	t.Helper()
+	asleep := `SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE() AND info LIKE 'SELECT SLEEP%'`
+	if m.dialect == db.Postgres {
+		asleep = `SELECT COUNT(*) FROM pg_stat_activity
+ WHERE datname = current_database() AND state = 'active' AND query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()`
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- m.upOrDown(ctx, command) }()
+	for n := 0; n == 0; time.Sleep(20 * time.Millisecond) {
+		if len(done) > 0 {
+			t.Fatalf("%s ended before it was cancelled: %v", command, <-done)
+		}
+		if err := m.conn.QueryRowContext(t.Context(), asleep).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	return <-done
 }
 
 // checkUserData saves the progress of user 1 in the uploaded book 1, and lists it in a

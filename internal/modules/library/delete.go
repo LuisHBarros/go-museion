@@ -155,7 +155,8 @@ func (s *Service) addKeys(ctx context.Context, keys map[string]bool, query strin
 	return nil
 }
 
-// TotalSize returns the size of the files of all books, in bytes.
+// TotalSize returns the size of the files of all books, in bytes. Manual entries, whose
+// size is not known, count as 0.
 func (s *Service) TotalSize(ctx context.Context) (int64, error) {
 	var n int64
 	if err := s.conn.QueryRowContext(ctx, "SELECT COALESCE(SUM(size_bytes), 0) FROM books").Scan(&n); err != nil {

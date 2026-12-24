@@ -25,6 +25,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	backends map[string]Storage
 	active   string
+	onError  ErrorObserver // may be nil
 
 	keySeed  maphash.Seed
 	keyLocks [256]chan struct{} // see LockKey; keys share them
@@ -60,6 +61,21 @@ func (r *Registry) LockKey(ctx context.Context, key string) (unlock func(), err 
 	}
 }
 
+// NewObservedRegistry is NewRegistry, with onError told of the errors of every backend.
+func NewObservedRegistry(local Storage, onError ErrorObserver) *Registry {
+	r := NewRegistry(nil)
+	r.onError = onError
+	r.backends[BackendLocal] = r.observe(BackendLocal, local)
+	return r
+}
+
+func (r *Registry) observe(name string, s Storage) Storage {
+	if r.onError == nil {
+		return s
+	}
+	return &observed{Storage: s, backend: name, onError: r.onError}
+}
+
 // Get returns the backend with the name, or ErrUnknownBackend.
 func (r *Registry) Get(name string) (Storage, error) {
 	r.mu.RLock()
@@ -90,7 +106,7 @@ func (r *Registry) Set(name string, s Storage) error {
 		delete(r.backends, name)
 		return nil
 	}
-	r.backends[name] = s
+	r.backends[name] = r.observe(name, s)
 	return nil
 }
 

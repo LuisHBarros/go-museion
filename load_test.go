@@ -39,9 +39,8 @@ const (
 // Every upload ends well in the end, as the clients that are refused try again.
 func TestLoadParallelUploads(t *testing.T) {
 	dbtest.SQLiteOnly(t, "the memory of the server does not depend on the database")
-	options := dbtest.Migrated(t)
 	port := freePort(t)
-	cmd := serverCommand(t, "DB_DRIVER=sqlite", "DB_NAME="+options.Name, "PORT="+port, "SETUP_TOKEN="+testSetupToken, "MIN_FREE_DISK_MB=0")
+	cmd := serverCommand(t, append(serverDatabase(t), "PORT="+port, "SETUP_TOKEN="+testSetupToken, "MIN_FREE_DISK_MB=0")...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

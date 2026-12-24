@@ -1,0 +1,51 @@
+# Alert rules for go-museion. They expect a scrape job named "museion".
+groups:
+  - name: museion
+    rules:
+      - alert: MuseionDown
+        expr: up{job="museion"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "go-museion on {{ $labels.instance }} does not answer"
+
+      # 507 is a full disk or library: the server works, but needs room.
+      - alert: MuseionErrors
+        expr: |
+          sum by (instance) (rate(museion_http_requests_total{code=~"5..", code!="507"}[5m]))
+            / sum by (instance) (rate(museion_http_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the answers of {{ $labels.instance }} are errors"
+
+      - alert: MuseionDiskAlmostFull
+        expr: museion_disk_free_bytes / museion_disk_size_bytes < 0.10
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the disk of {{ $labels.instance }} is free"
+
+      - alert: MuseionStorageFailing
+        expr: sum by (instance, backend) (increase(museion_storage_errors_total[5m])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "The {{ $labels.backend }} storage of {{ $labels.instance }} keeps failing"
+
+      # The age alone also grows during a large import, as covers are made one at a time.
+      # Stuck is when the same job stays the oldest and the number of due jobs never falls:
+      # new books only add to it. It can be wrong while a scan adds books faster than covers
+      # are made and many jobs are due since the same moment, as after an upgrade or a retry.
+      #
+      # Nothing alerts on gave_up: a broken image stays broken.
+      - alert: MuseionCoversStuck
+        expr: |
+          museion_cover_oldest_due_seconds > 3600
+            and delta(museion_cover_oldest_due_seconds[30m]) > 1700
+            and ignoring (state) resets(museion_cover_jobs{state="due"}[30m]) == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.instance }} has not made a cover for 30 minutes, and one has been due for {{ $value | humanizeDuration }}"
+          description: "Its log may say \"could not work on the cover jobs\". A restart loses no covers."
