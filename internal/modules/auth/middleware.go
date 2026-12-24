@@ -19,13 +19,14 @@ func UserFromContext(ctx context.Context) (*User, bool) {
 }
 
 // RequireAuth lets a request through only with a valid, unexpired session
-// token in "Authorization: Bearer <token>", and puts its user in the context: for
-// this module as UserFromContext returns it, for the others as an api.Principal.
+// token, in "Authorization: Bearer <token>" or in the cookie of a browser, and puts its
+// user in the context: for this module as UserFromContext returns it, for the others as an
+// api.Principal. No cache may keep the answer, unless next sets another Cache-Control: a
+// shared one knows that an answer to Authorization is private, but not one to a cookie.
 func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
+		token, ok := requireSessionToken(w, r)
 		if !ok {
-			unauthorized(w, "missing bearer token")
 			return
 		}
 		user, err := h.svc.Authenticate(r.Context(), token)
@@ -37,8 +38,11 @@ func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 			h.fail(w, r, err)
 			return
 		}
+		w.Header().Set("Cache-Control", "private, no-store")
 		ctx := context.WithValue(r.Context(), ctxKey{}, user)
-		ctx = api.WithPrincipal(ctx, api.Principal{UserID: user.ID, Role: string(user.Role)})
+		ctx = api.WithPrincipal(ctx, api.Principal{
+			UserID: user.ID, Username: user.Username, Role: string(user.Role), ClientIP: h.clientIP(r),
+		})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

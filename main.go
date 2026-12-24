@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"go-museion/api"
 	"go-museion/internal/modules/auth"
 	"go-museion/internal/modules/collections"
 	"go-museion/internal/modules/ingest"
@@ -29,8 +31,10 @@ import (
 	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/metrics"
 	"go-museion/internal/platform/migrate"
+	"go-museion/internal/platform/router"
 	"go-museion/internal/platform/storage"
 	"go-museion/migrations"
+	"go-museion/web"
 )
 
 // run starts the server and blocks until it fails or is told to stop. It
@@ -63,8 +67,12 @@ func run() error {
 		return err
 	}
 
+	dist, err := web.Dist()
+	if err != nil {
+		return fmt.Errorf("could not read the web app: %w", err)
+	}
 	numbers := metrics.New(version, commit)
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, logger, numbers)
+	handler, runJobs, err := newApp(ctx, http.NewServeMux(), cfg, conn, dialect, dist, logger, numbers)
 	if err != nil {
 		return err
 	}
@@ -144,12 +152,20 @@ func start(ctx context.Context, server *http.Server, serveErr chan<- error, logg
 	return nil
 }
 
-// newApp builds the modules and returns the handler of the whole API. When ctx is
-// cancelled, scans stop and no new ones start.
+// routerHandler is what newApp needs of http.ServeMux. The tests wrap one, to know its
+// routes.
+type routerHandler interface {
+	router.Router
+	http.Handler
+}
+
+// newApp builds the modules, registers their routes and those of the web app in dist on
+// mux, and returns the handler of all. When ctx is cancelled, scans stop and no new ones
+// start.
 //
 // runJobs runs the background jobs until its own context is cancelled, and returns once
 // they have stopped. It must be called only once.
-func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dialect, logger *slog.Logger, numbers *metrics.Metrics) (handler http.Handler, runJobs func(context.Context), err error) {
+func newApp(ctx context.Context, mux routerHandler, cfg config.Config, conn *sql.DB, dialect db.Dialect, dist fs.FS, logger *slog.Logger, numbers *metrics.Metrics) (handler http.Handler, runJobs func(context.Context), err error) {
 	local, err := storage.NewLocal(cfg.DataDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not open the data folder: %w", err)
@@ -195,7 +211,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 		return nil, nil, fmt.Errorf("could not load the storage settings: %w", err)
 	}
 
-	mux := http.NewServeMux()
+	mux.HandleFunc("GET /openapi.yaml", api.Serve)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintln(w, "OK")
 	})
@@ -227,6 +243,10 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	collections.NewHandler(collectionsService, logger).Routes(mux, authHandler.RequireLibrary)
 	readingService := reading.NewService(conn, dialect, libraryService)
 	reading.NewHandler(readingService, logger).Routes(mux, authHandler.RequireLibrary)
+
+	if err := web.Routes(mux, dist); err != nil {
+		return nil, nil, fmt.Errorf("could not read the web app: %w", err)
+	}
 
 	context.AfterFunc(ctx, scanner.Stop) // at once, or the server waits for the scan
 

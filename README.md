@@ -46,22 +46,24 @@ talk to each other through a small `api` package.
 
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
+api/                        the OpenAPI specification, served at /openapi.yaml
 commands.go                 the subcommands: migrate, healthcheck, version
 cmd/migrate/                runs the migrations of a folder, for development
-migrations/<dialect>/       SQL for sqlite, postgres and mysql, built into the server
+migrations/                 SQL for sqlite, postgres and mysql, built into the server
 deploy/prometheus/          alert rules
-compose*.yaml               deployment with SQLite, PostgreSQL or MySQL
+compose.yaml                deployment with SQLite; also compose.postgres.yaml and compose.mysql.yaml
 internal/
   modules/
     auth/                   users, roles, sessions, auth middleware
-      api/                  what other modules may use of auth (the current user)
+      api/                  what other modules may use of auth (the current user, the audit log)
     library/                catalog: authors, genres, publishers, series, books
       api/                  what other modules may use of library (Catalog and Books interfaces)
     ingest/                 turns files into books: upload, folder scan, covers
       metadata/             EPUB, PDF, CBZ, CBR and ComicInfo parsers
-    collections/            personal, ordered lists of books
-    reading/                where each user is in each book
+    collections/            personal, ordered lists of books, and favorites
+    reading/                where each user is in each book, and their bookmarks
     settings/               sudo settings: storage backend, moving files between backends
+      api/                  what other modules may use of settings (the server options in effect)
   platform/                 shared infrastructure, no business logic
     config/                 settings from the environment and .env
     db/                     connection, dialects, transactions, error mapping
@@ -69,11 +71,17 @@ internal/
     accesslog/              the logger, and one log line per request
     metrics/                the numbers for Prometheus
     storage/                file storage: local disk and S3, behind a Storage interface
+    comic/                  the pages of CBZ and CBR files
     httpjson/               JSON request decoding and responses
+    httpserver/             the write timeout, which every wait must stay below
+    limit/                  limits on work at once, memory and disk space
+    router/                 what the modules need of a router to register their routes
     cors/                   CORS middleware
     slug/                   slugs for names and titles
+web/                        serves the web app, embedded from web/dist
 lint/rules.go               go-ruleguard rules used by golangci-lint
 scripts/check-modules.sh    enforces module boundaries
+scripts/check-readme.sh     checks this tree against the packages
 scripts/check-deploy.sh     checks the compose files, the Dockerfile and the workflows
 scripts/smoke.sh            runs an image with the compose files and checks it
 ```
@@ -101,6 +109,7 @@ flowchart LR
     settings -->|library/api.Catalog| library
     collections -->|library/api.Books| library
     collections -->|auth/api| auth
+    settings -->|auth/api| auth
     reading -->|library/api.Books| library
     reading -->|auth/api| auth
     ingest --> storage[(platform/storage)]
@@ -110,6 +119,17 @@ flowchart LR
     collections --> db
     reading --> db
 ```
+
+### Web app
+
+The binary also serves a web app: every file in `web/dist` when it is built is embedded
+in it. The app has `/` and everything under `/app/`, which all answer `index.html`, and one
+route for each of its other files, such as `/assets/main-1a2b.js`. Any other path belongs
+to the API, so a wrong one still answers `404`, or `405` for a wrong method.
+
+The app is not in this repository yet, and the server works without it: with no
+`index.html` in `web/dist`, it has the API only. Its build will write to `web/dist`,
+which git ignores, and has to run before `make build`.
 
 ### Layers inside a module
 
@@ -139,7 +159,8 @@ are safe on PostgreSQL and MySQL: the second waits for the first.
 Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 
 - **Session cleanup** — deletes expired sessions every 30 minutes.
-- **Session cleanup** also forgets failed logins older than the lockout window.
+- **Session cleanup** also forgets failed logins older than the lockout window, and
+  deletes the entries of the audit log older than 180 days.
 - **Folder scan** — checks every minute and scans `LIBRARY_PATHS` once the scan
   interval has passed since the last scan (off when `0`). The interval comes from
   the [server options](#server-options), so a change applies within a minute.
@@ -163,6 +184,14 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
 - Login returns a random opaque token, valid for the session length in the
   [server options](#server-options) (**3 hours** by default). Only its SHA-256
   is stored. Changing the length affects new sessions only.
+- A browser can ask for the token in a **cookie** instead, with `"cookie": true` in the
+  login. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, so scripts cannot read
+  it and other sites cannot use it. Requests with it that are not a `GET` also need the
+  header `X-Museion-Client`, with any value; without it they answer `403`. The login
+  itself needs it too. Browsers only keep the cookie over HTTPS or on `localhost`, so a
+  login with `"cookie": true` from a page on plain HTTP answers `400`.
+- A logout ends the session of the bearer token if there is one, and then leaves the cookie
+  alone.
 - After `login_max_attempts` failed logins (default 5) within
   `login_lockout_minutes` (default 15), login answers `429` with `Retry-After`,
   even with the right password. Failures are counted per username and per
@@ -178,19 +207,26 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   `open`.
 - Login spends the same hashing work on unknown usernames, so they can't be
   discovered by timing.
-- Changing the password ends every other session of the user.
+- Changing the password ends every other session of the user. `DELETE /auth/sessions`
+  ends all of them, this one included. Links already signed to books still work until
+  they expire, at most an hour later.
 - Roles: `user` and `sudo`. The first registered user is `sudo` (guarded by a
   serializable transaction, so two concurrent first registrations can't both
   win).
 - `sudo` manages the accounts under [`/admin/users`](#user-management): adds
   people while registration is closed, changes roles, resets passwords, and
-  disables or deletes users. These actions are logged, without passwords.
+  disables or deletes users. Each action goes to the server log and to the **audit
+  log**, `GET /admin/audit`, without passwords. The audit log also has the changes to the
+  [settings](#settings), the moves of files and the cleanups that sudo starts, but not a
+  scheduled cleanup or a dry run, edits of the catalog, uploads or
+  scans, nor a request that changed nothing. It keeps the names of who did it and to whom,
+  also after they are deleted, and forgets an action after 180 days.
 - **There is always at least one active sudo.** There can be several, but
   demoting, disabling or deleting the last one answers `409`. No sudo can disable
   or delete their own account.
 - A disabled user can't log in and loses their sessions at once; enabling the
-  account undoes it. Deleting a user also deletes their collections and reading
-  progress.
+  account undoes it. Deleting a user also deletes everything that is theirs:
+  collections, favorites, bookmarks and reading progress.
 
 ### Library
 
@@ -220,6 +256,10 @@ change it: for anyone else, `sudo` included, it answers `404`.
   their collections.
 - Limits: 500 collections per user and 10,000 books per collection.
 
+**Favorites** are a flag of each user on a book, not a collection, so they cannot be
+renamed or deleted by mistake. They are private too. To show which books of a list are
+favorites, ask `/me/favorites/ids` about the ids of that list.
+
 ### Reading progress
 
 Where each user is in each book, for "Continue reading" and for marking books
@@ -239,6 +279,13 @@ book.
 - The last save wins, also between devices.
 - Each user can save twice a second; more answers `429`. Clients should save at
   most every 5 seconds.
+
+### Bookmarks
+
+Places a user marked in a book, each with an optional note of up to 1,000
+characters. They are private and go away with the user or the book, like progress,
+and use the same `locator` and `percent`. `percent` gives their order. Several can be
+at the same place; the limit is 1,000 per user in one book.
 
 ### Ingest
 
@@ -324,6 +371,7 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 |--------|--------------|------|-------------------------------|
 | GET    | `/health`    | 🌐   | `200 OK`                      |
 | GET    | `/health/db` | 🌐   | `200 OK`, or `503` if DB down |
+| GET    | `/openapi.yaml` | 🌐 | `200`, the [OpenAPI](api/openapi.yaml) 3.0 description of every route here |
 | GET    | `/setup`     | 🌐   | `200 {needs_setup, setup_token_required, server_name, registration_open}` |
 
 `needs_setup` is true until the first account exists; `setup_token_required` and
@@ -334,8 +382,9 @@ Auth: 🌐 public · 🔑 any logged-in user · 🛡️ `sudo` only
 | Method | Path             | Auth | Body                                    | Response                        |
 |--------|------------------|------|-----------------------------------------|---------------------------------|
 | POST   | `/auth/register` | 🌐   | `{username, email, password}`; the first account also `setup_token` | `201` user |
-| POST   | `/auth/login`    | 🌐   | `{username, password}`                  | `200 {token, expires_at}`       |
+| POST   | `/auth/login`    | 🌐   | `{username, password, cookie}`          | `200 {token, expires_at}`; with `cookie: true` the token is in a cookie |
 | POST   | `/auth/logout`   | 🔑\* | —                                       | `204`                           |
+| DELETE | `/auth/sessions` | 🔑   | —                                       | `204`; logs the user out everywhere, here too |
 | GET    | `/auth/me`       | 🔑   | —                                       | `200` user                      |
 | POST   | `/auth/password` | 🔑   | `{current_password, new_password}`      | `204`                           |
 
@@ -353,9 +402,18 @@ A user is `{id, username, email, role, created_at}`.
 | PUT    | `/admin/users/{id}/disabled` | 🛡️   | `{disabled}`                        | `200` user; disabling ends their sessions |
 | POST   | `/admin/users/{id}/password` | 🛡️   | `{password}`                        | `204`; ends their sessions |
 | DELETE | `/admin/users/{id}`          | 🛡️   | —                                   | `204`                |
+| GET    | `/admin/audit`               | 🛡️   | —                                   | `200 {items, total}`, newest first (`?limit=50&offset=0`) |
 
 Here a user is `{id, username, email, role, created_at, last_login_at, disabled}`,
 and `role` is `user` or `sudo`.
+
+An audit entry is `{id, created_at, actor_id, actor_name, action, target_id,
+target_name, detail, client_ip}`. `action` is `create_user`, `set_role`,
+`disable_user`, `enable_user`, `reset_password`, `delete_user`, `set_server_options`,
+`set_storage`, `start_move`, `cancel_move` or `start_cleanup`. `detail` is the role for the first two, the
+names of the options that changed (never their values) for `set_server_options` and
+`set_storage`, the target for `start_move`, `force` for a `start_cleanup` with it, and empty
+for the others. The last five have no target user: `target_id` is `null` and `target_name` is empty.
 
 Errors: `400` invalid input, `404` no such user, `409` username or email taken, the
 last active sudo, or your own account.
@@ -457,6 +515,17 @@ if the book has no cover.
 Errors: `400` invalid input, `404` no such collection or book, `409` name taken,
 `422` a limit is reached.
 
+### Favorites
+
+| Method | Path                           | Auth | Response                                    |
+|--------|--------------------------------|------|---------------------------------------------|
+| PUT    | `/library/books/{id}/favorite` | 🔑   | `204`, also if it already was one           |
+| DELETE | `/library/books/{id}/favorite` | 🔑   | `204`, also if it was not                   |
+| GET    | `/me/favorites`                | 🔑   | `200 {items, total}` of book summaries, newest first (`?limit=50&offset=0`) |
+| GET    | `/me/favorites/ids`            | 🔑   | `200 {book_ids}`, those of `?book_id=1&book_id=2` (at most 200) that are favorites |
+
+Errors: `400` invalid id or too many of them, `404` no such book.
+
 ### Reading progress
 
 | Method | Path                           | Auth | Body                           | Response             |
@@ -470,6 +539,20 @@ Progress is `{book_id, locator, percent, finished, updated_at}`. In `/me/reading
 each item also has `book`, its summary; `status` is `in_progress` or `finished`.
 
 Errors: `400` invalid percent or locator, `404` no such book, `429` too many saves.
+
+### Bookmarks
+
+| Method | Path                                          | Auth | Body                       | Response             |
+|--------|-----------------------------------------------|------|----------------------------|----------------------|
+| GET    | `/library/books/{id}/bookmarks`               | 🔑   | —                          | `200 {items, total}`, from the start of the book to its end (`?limit=100&offset=0`) |
+| POST   | `/library/books/{id}/bookmarks`               | 🔑   | `{locator, percent, note}` | `201` bookmark       |
+| PUT    | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | `{note}`, required; `""` erases it | `200` bookmark |
+| DELETE | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | —                          | `204`                |
+
+A bookmark is `{id, book_id, locator, percent, note, created_at, updated_at}`.
+
+Errors: `400` invalid percent, locator or note, `404` no such book, or no such
+bookmark of yours in it, `422` the limit is reached.
 
 ### Ingest
 
@@ -912,7 +995,7 @@ The binary has its own commands, for a server without the repository:
 make help          # list targets
 make test          # tests with -race, writes coverage.out
 make cover-check   # tests + minimum coverage (65% in total, 50% per function)
-make lint          # gofmt, go vet, module boundaries, deploy files, scripts, dead code, govulncheck, golangci-lint
+make lint          # gofmt, go vet, module boundaries, README tree, deploy files, scripts, dead code, govulncheck, golangci-lint
 make build         # static binary in bin/museion
 make migrate-up    # apply migrations
 make migrate-down  # roll back the last one (N=3 for three)
@@ -955,6 +1038,13 @@ each database. New tests get theirs from `dbtest.Open`.
 SQLite skips the tests of what only Postgres and MySQL have, such as the lock of the
 migrations. Their names end in `Dialect`, and with the same variables
 `scripts/check-dialect-tests.sh` runs them and fails if one was skipped.
+
+[`api/openapi.yaml`](api/openapi.yaml) is written by hand, and the tests keep it true:
+they fail for a route that is not in it, or an answer with a status or a field that it
+does not describe. A new route also goes in `TestEveryAnswerIsAsDescribed`, and one with a
+JSON body in `TestRequiredFieldsAreRequired`. What only sudo can change has to be in the
+audit log, unless it is under `/library/`. An answer that is hard to provoke here, such as
+`503`, is compared in the test of its module, with `apitest.Serve`.
 
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
 every push and PR, runs the tests on Postgres and MySQL and checks that none of

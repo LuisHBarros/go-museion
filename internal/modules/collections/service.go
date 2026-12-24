@@ -41,7 +41,7 @@ func (s *Service) Create(ctx context.Context, userID int64, name, description st
 		return nil, err
 	}
 	err = s.inTx(ctx, func(repo *Repository) error {
-		n, err := repo.Count(ctx, userID)
+		n, err := repo.CountForUpdate(ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -121,15 +121,15 @@ func (s *Service) Get(ctx context.Context, userID, id int64, limit, offset int) 
 // ErrTooManyBooks at the limit.
 func (s *Service) AddBook(ctx context.Context, userID, id, bookID int64) error {
 	err := s.inTx(ctx, func(repo *Repository) error {
+		n, last, err := repo.CountBooksForUpdate(ctx, userID, id) // first, for its lock
+		if err != nil {
+			return err
+		}
 		if err := repo.Owned(ctx, userID, id); err != nil {
 			return err
 		}
 		has, err := repo.HasBook(ctx, id, bookID)
 		if err != nil || has {
-			return err
-		}
-		n, last, err := repo.CountBooks(ctx, id)
-		if err != nil {
 			return err
 		}
 		if n >= maxBooks {

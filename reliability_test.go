@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"go-museion/internal/platform/db/dbtest"
 )
@@ -26,7 +27,7 @@ func TestCoverIsMadeAfterARestart(t *testing.T) {
 		}
 	}
 
-	next := newTestServerIn(t, options, s.dataDir)
+	next := newTestServerIn(t, options, s.dataDir, fstest.MapFS{})
 	next.finishCovers(t)
 	next.do(t, jsonRequest(t, "GET", "/library/books/1/cover", ""), token, 200, nil)
 	for _, link := range coverLinks(t, next, token) {

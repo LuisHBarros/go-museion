@@ -1,5 +1,5 @@
-// Package reading keeps where each user is in each book. Progress is private: a
-// user only ever reads and writes their own.
+// Package reading keeps where each user is in each book, and their bookmarks. Both are
+// private: a user only ever reads and writes their own.
 package reading
 
 import (
@@ -57,8 +57,8 @@ type Progress struct {
 // not checked, since that takes the format of the book. Invalid input gives an
 // *InputError.
 func NewProgress(userID, bookID int64, locator string, percent float64, finished bool) (*Progress, error) {
-	if math.IsNaN(percent) || percent < 0 || percent > 1 {
-		return nil, &InputError{Field: "percent", Reason: "must be a number from 0 to 1"}
+	if err := checkPercent(percent); err != nil {
+		return nil, err
 	}
 	return &Progress{
 		UserID:    userID,
@@ -68,6 +68,13 @@ func NewProgress(userID, bookID int64, locator string, percent float64, finished
 		Finished:  finished || percent >= finishedAt,
 		UpdatedAt: db.Now(),
 	}, nil
+}
+
+func checkPercent(percent float64) error {
+	if math.IsNaN(percent) || percent < 0 || percent > 1 {
+		return &InputError{Field: "percent", Reason: "must be a number from 0 to 1"}
+	}
+	return nil
 }
 
 // checkLocator checks a locator against the format of its book:

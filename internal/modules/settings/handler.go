@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 	"go-museion/internal/platform/storage"
 )
 
@@ -35,7 +36,7 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 //
 // The S3 credentials are never shown nor accepted: they come from the server's
 // environment. s3_credentials_available tells whether it has them.
-func (h *Handler) Routes(mux *http.ServeMux, canChange func(http.Handler) http.Handler) {
+func (h *Handler) Routes(mux router.Router, canChange func(http.Handler) http.Handler) {
 	mux.Handle("GET /settings/storage", canChange(http.HandlerFunc(h.get)))
 	mux.Handle("PUT /settings/storage", canChange(http.HandlerFunc(h.update)))
 	mux.Handle("POST /settings/storage/migrate", canChange(http.HandlerFunc(h.startMove)))
@@ -125,7 +126,7 @@ func (h *Handler) moveStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) cancelMove(w http.ResponseWriter, r *http.Request) {
-	status, err := h.svc.CancelMove()
+	status, err := h.svc.CancelMove(r.Context())
 	if err != nil {
 		h.fail(w, r, err)
 		return

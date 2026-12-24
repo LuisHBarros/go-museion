@@ -1,5 +1,5 @@
-// Package collections lets users keep personal, ordered lists of books. Only the
-// owner of a collection can see or change it.
+// Package collections lets users keep personal, ordered lists of books, and mark books
+// as favorites. Only their owner can see or change them.
 package collections
 
 import (

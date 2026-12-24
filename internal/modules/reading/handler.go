@@ -4,11 +4,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	authapi "go-museion/internal/modules/auth/api"
 	libraryapi "go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 const defaultPageSize = 20
@@ -25,22 +27,31 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, log: log}
 }
 
-// Routes registers the reading endpoints on mux. They act on the progress of the
-// current user:
+// Routes registers the reading endpoints on mux. They act on the progress and the
+// bookmarks of the current user; the bookmarks of others answer 404:
 //
 //	PUT    /library/books/{id}/progress {locator, percent, finished} -> 204; 429
 //	       above 2 saves a second
 //	GET    /library/books/{id}/progress -> 200 progress
 //	DELETE /library/books/{id}/progress -> 204
 //	GET    /me/reading?status=in_progress&limit=20&offset=0 -> 200 {items, total}
+//	GET    /library/books/{id}/bookmarks?limit=100&offset=0 -> 200 {items, total}
+//	POST   /library/books/{id}/bookmarks {locator, percent, note} -> 201 bookmark;
+//	       422 at the limit
+//	PUT    /library/books/{id}/bookmarks/{bookmarkId} {note} -> 200 bookmark
+//	DELETE /library/books/{id}/bookmarks/{bookmarkId} -> 204
 //
 // requireAuth must put the current user in the context as an auth/api.Principal.
-func (h *Handler) Routes(mux *http.ServeMux, requireAuth func(http.Handler) http.Handler) {
+func (h *Handler) Routes(mux router.Router, requireAuth func(http.Handler) http.Handler) {
 	for pattern, serve := range map[string]func(http.ResponseWriter, *http.Request, int64){
-		"PUT /library/books/{id}/progress":    h.save,
-		"GET /library/books/{id}/progress":    h.get,
-		"DELETE /library/books/{id}/progress": h.delete,
-		"GET /me/reading":                     h.list,
+		"PUT /library/books/{id}/progress":                  h.save,
+		"GET /library/books/{id}/progress":                  h.get,
+		"DELETE /library/books/{id}/progress":               h.delete,
+		"GET /me/reading":                                   h.list,
+		"GET /library/books/{id}/bookmarks":                 h.listBookmarks,
+		"POST /library/books/{id}/bookmarks":                h.addBookmark,
+		"PUT /library/books/{id}/bookmarks/{bookmarkId}":    h.setNote,
+		"DELETE /library/books/{id}/bookmarks/{bookmarkId}": h.deleteBookmark,
 	} {
 		mux.Handle(pattern, requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, ok := authapi.PrincipalFrom(r.Context())
@@ -164,6 +175,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpjson.Error(w, http.StatusNotFound, "no progress in this book")
+	case errors.Is(err, ErrBookmarkNotFound):
+		httpjson.Error(w, http.StatusNotFound, "bookmark not found")
+	case errors.Is(err, ErrTooManyBookmarks):
+		httpjson.Error(w, http.StatusUnprocessableEntity, "you have the maximum of "+strconv.Itoa(maxBookmarks)+" bookmarks in this book")
 	case errors.Is(err, ErrBookNotFound):
 		httpjson.Error(w, http.StatusNotFound, "book not found")
 	case errors.Is(err, ErrTooManySaves):

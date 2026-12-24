@@ -1,0 +1,19 @@
+meta {
+  name: Log out everywhere
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/auth/sessions
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Ends every session of the user, this one included. Run `auth/Login` again after it.
+}

@@ -57,7 +57,7 @@ func checkOn(t *testing.T, e *testEnv, id int64, target string) {
 
 func startMove(t *testing.T, e *testEnv, target string) MoveStatus {
 	t.Helper()
-	if _, err := e.svc.StartMove(t.Context(), target); err != nil {
+	if _, err := e.svc.StartMove(sudoContext(t), target); err != nil {
 		t.Fatal(err)
 	}
 	return waitMove(t, e.svc.mover)
@@ -296,7 +296,7 @@ func startGated(t *testing.T, e *testEnv) *gatedStorage {
 	if err := e.registry.Set(storage.BackendS3, gated); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.StartMove(t.Context(), storage.BackendS3); err != nil {
+	if _, err := e.svc.StartMove(sudoContext(t), storage.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	<-gated.entered
@@ -312,17 +312,17 @@ func TestMoveCancelAndResume(t *testing.T) {
 	gated := startGated(t, e)
 
 	// One at a time, and the settings stay.
-	if _, err := e.svc.StartMove(t.Context(), storage.BackendS3); !errors.Is(err, ErrMoveRunning) {
+	if _, err := e.svc.StartMove(sudoContext(t), storage.BackendS3); !errors.Is(err, ErrMoveRunning) {
 		t.Errorf("second move: %v, want ErrMoveRunning", err)
 	}
-	if _, err := e.svc.Update(t.Context(), StorageSettings{ActiveBackend: storage.BackendLocal}); !errors.Is(err, ErrMoveRunning) {
+	if _, err := e.svc.Update(sudoContext(t), StorageSettings{ActiveBackend: storage.BackendLocal}); !errors.Is(err, ErrMoveRunning) {
 		t.Errorf("update during a move: %v, want ErrMoveRunning", err)
 	}
 	if got := e.svc.MoveStatus(); got.State != MoveRunning || got.Total != 3 {
 		t.Errorf("status while running = %+v", got)
 	}
 
-	got, err := e.svc.CancelMove()
+	got, err := e.svc.CancelMove(sudoContext(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestMoverStop(t *testing.T) {
 	if got := e.svc.MoveStatus(); got.State != MoveCancelled {
 		t.Errorf("status after Stop = %+v", got)
 	}
-	if _, err := e.svc.StartMove(t.Context(), storage.BackendS3); !errors.Is(err, ErrMoverStopped) {
+	if _, err := e.svc.StartMove(sudoContext(t), storage.BackendS3); !errors.Is(err, ErrMoverStopped) {
 		t.Errorf("start after Stop: %v, want ErrMoverStopped", err)
 	}
 	e.svc.mover.Stop() // again

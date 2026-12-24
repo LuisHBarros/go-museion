@@ -1,0 +1,2163 @@
+openapi: 3.0.3
+info:
+  title: Museion
+  version: "1"
+  description: |-
+    The HTTP API of a self-hosted library server for e-books and comics.
+
+    - Send the token of `POST /auth/login` as `Authorization: Bearer <token>`.
+    - A browser can log in with `cookie: true` instead. The token is then in a cookie that
+      scripts cannot read. With the cookie, each request that is not a `GET` needs the
+      header `X-Museion-Client`, with any value, or it answers `403`.
+    - A body is JSON of at most 1 MiB. A field that is not described here answers `400`.
+    - `PUT` replaces: a field left out is cleared, not kept. Send back all of them.
+    - Lists take `limit` and `offset`, and answer `{items, total}`. `total` counts all
+      items, not only those of the page.
+    - An error answers `{"error": "..."}`, in words meant for people.
+    - What belongs to another user answers `404`, as if it did not exist.
+    - Every `GET` also answers `HEAD`.
+servers:
+  - url: /
+security:
+  - bearer: []
+  - cookie: []
+tags:
+  - {name: server, description: Health and first run}
+  - {name: auth, description: Accounts and sessions}
+  - {name: admin, description: "User management, for sudo"}
+  - {name: catalog, description: "Books, authors, genres, publishers and series. Only sudo can change them"}
+  - {name: reader, description: "Files, covers and comic pages"}
+  - {name: reading, description: Progress and bookmarks of the current user}
+  - {name: collections, description: Lists and favorites of the current user}
+  - {name: ingest, description: "Adding books from files, for sudo"}
+  - {name: settings, description: "Storage and server options, for sudo"}
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [server]
+      summary: Whether the server runs
+      security: []
+      responses:
+        "200": {description: OK., content: {text/plain: {schema: {type: string}}}}
+  /health/db:
+    get:
+      operationId: getDatabaseHealth
+      tags: [server]
+      summary: Whether the database answers
+      security: []
+      responses:
+        "200": {description: OK., content: {text/plain: {schema: {type: string}}}}
+        "503": {description: The database does not answer., content: {text/plain: {schema: {type: string}}}}
+  /openapi.yaml:
+    get:
+      operationId: getSpecification
+      tags: [server]
+      summary: This document
+      security: []
+      responses:
+        "200": {description: The specification., content: {application/yaml: {schema: {type: string}}}}
+  /setup:
+    get:
+      operationId: getSetup
+      tags: [server]
+      summary: What a first-run or login screen needs
+      security: []
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Setup"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Create an account
+      description: |-
+        The first account becomes `sudo` and needs the `setup_token` that the server logs, or its
+        `SETUP_TOKEN`. Later ones are only possible while registration is open.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/RegisterRequest"}}
+      responses:
+        "201":
+          description: The account.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/User"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "403":
+          description: "The setup token is missing or wrong, or registration is closed."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "409":
+          description: The username or email is taken.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Busy"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Open a session
+      description: |-
+        With `cookie: true`, a page on plain HTTP answers `400`, unless it is on `localhost`:
+        browsers keep the session cookie only over HTTPS. The header `Origin` tells.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/LoginRequest"}}
+      responses:
+        "200":
+          description: The session.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Session"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: Wrong username or password.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "503": {$ref: "#/components/responses/Busy"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: End this session
+      responses:
+        "204": {description: Done.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /auth/sessions:
+    delete:
+      operationId: logoutEverywhere
+      tags: [auth]
+      summary: "End every session of the user, this one included"
+      description: |-
+        Links already signed to books still work until they expire.
+      responses:
+        "204": {description: Done.}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /auth/me:
+    get:
+      operationId: getMe
+      tags: [auth]
+      summary: The current user
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/User"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /auth/password:
+    post:
+      operationId: changePassword
+      tags: [auth]
+      summary: Change the password and end the other sessions
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ChangePasswordRequest"}}
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401":
+          description: "Not logged in, or the current password is wrong."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "503": {$ref: "#/components/responses/Busy"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /admin/users:
+    get:
+      operationId: listUsers
+      tags: [admin]
+      summary: List the users by username
+      parameters:
+        - {name: q, in: query, description: "Text in the username or email", schema: {type: string}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/AdminUserList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createUser
+      tags: [admin]
+      summary: "Create an account, also while registration is closed"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/CreateUserRequest"}}
+      responses:
+        "201":
+          description: The account.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/AdminUser"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: The username or email is taken.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Busy"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /admin/users/{id}:
+    delete:
+      operationId: deleteUser
+      tags: [admin]
+      summary: Delete a user and everything that is theirs
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "The last active sudo, or your own account."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /admin/users/{id}/role:
+    put:
+      operationId: setUserRole
+      tags: [admin]
+      summary: Change the role
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/SetRoleRequest"}}
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/AdminUser"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The last active sudo.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /admin/users/{id}/disabled:
+    put:
+      operationId: setUserDisabled
+      tags: [admin]
+      summary: Disable or enable a user
+      description: |-
+        Disabling ends their sessions and their signed links.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/SetDisabledRequest"}}
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/AdminUser"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: "The last active sudo, or your own account."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /admin/users/{id}/password:
+    post:
+      operationId: resetUserPassword
+      tags: [admin]
+      summary: Give a user a new password and end their sessions
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ResetPasswordRequest"}}
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "503": {$ref: "#/components/responses/Busy"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /admin/audit:
+    get:
+      operationId: listAudit
+      tags: [admin]
+      summary: "What sudo did to the accounts and the settings, newest first"
+      description: |-
+        Entries are kept for 180 days. Changes to the catalog, uploads and scans are not
+        here, nor a scheduled cleanup or a request that changed nothing, such as a dry run.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/AuditList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/authors:
+    get:
+      operationId: listAuthors
+      tags: [catalog]
+      summary: List the authors
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/AuthorList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createAuthor
+      tags: [catalog]
+      summary: Create an author
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/AuthorInput"}}
+      responses:
+        "201":
+          description: The new item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Author"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: It already exists.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/authors/{id}:
+    get:
+      operationId: getAuthor
+      tags: [catalog]
+      summary: Get one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Author"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateAuthor
+      tags: [catalog]
+      summary: Replace the fields of one
+      description: |-
+        Fields left out are cleared.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/AuthorInput"}}
+      responses:
+        "200":
+          description: The new state.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Author"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Another one has the same name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deleteAuthor
+      tags: [catalog]
+      summary: Delete one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: A book still uses it.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/genres:
+    get:
+      operationId: listGenres
+      tags: [catalog]
+      summary: List the genres
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/GenreList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createGenre
+      tags: [catalog]
+      summary: Create a genre
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/GenreInput"}}
+      responses:
+        "201":
+          description: The new item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Genre"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: It already exists.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/genres/{id}:
+    get:
+      operationId: getGenre
+      tags: [catalog]
+      summary: Get one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Genre"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateGenre
+      tags: [catalog]
+      summary: Replace the fields of one
+      description: |-
+        Fields left out are cleared.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/GenreInput"}}
+      responses:
+        "200":
+          description: The new state.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Genre"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Another one has the same name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deleteGenre
+      tags: [catalog]
+      summary: Delete one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: A book still uses it.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/publishers:
+    get:
+      operationId: listPublishers
+      tags: [catalog]
+      summary: List the publishers
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/PublisherList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createPublisher
+      tags: [catalog]
+      summary: Create a publisher
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/PublisherInput"}}
+      responses:
+        "201":
+          description: The new item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Publisher"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: It already exists.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/publishers/{id}:
+    get:
+      operationId: getPublisher
+      tags: [catalog]
+      summary: Get one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Publisher"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updatePublisher
+      tags: [catalog]
+      summary: Replace the fields of one
+      description: |-
+        Fields left out are cleared.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/PublisherInput"}}
+      responses:
+        "200":
+          description: The new state.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Publisher"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Another one has the same name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deletePublisher
+      tags: [catalog]
+      summary: Delete one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: A book still uses it.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/series:
+    get:
+      operationId: listSeries
+      tags: [catalog]
+      summary: List the series
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/SeriesList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createSeries
+      tags: [catalog]
+      summary: Create a series
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/SeriesInput"}}
+      responses:
+        "201":
+          description: The new item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Series"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: It already exists.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/series/{id}:
+    get:
+      operationId: getSeries
+      tags: [catalog]
+      summary: Get one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Series"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateSeries
+      tags: [catalog]
+      summary: Replace the fields of one
+      description: |-
+        Fields left out are cleared.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/SeriesInput"}}
+      responses:
+        "200":
+          description: The new state.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Series"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Another one has the same name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deleteSeries
+      tags: [catalog]
+      summary: Delete one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: A book still uses it.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books:
+    get:
+      operationId: listBooks
+      tags: [catalog]
+      summary: List the books
+      description: |-
+        Each book has signed links: see the reader routes.
+      parameters:
+        - {name: q, in: query, description: "Words that the title, authors, series or publisher must all have", schema: {type: string, minLength: 2, maxLength: 100}}
+        - {name: author_id, in: query, description: "Only books of this author", schema: {type: integer, format: int64, minimum: 1}}
+        - {name: series_id, in: query, description: "Only books of this series", schema: {type: integer, format: int64, minimum: 1}}
+        - {name: publisher_id, in: query, description: "Only books of this publisher", schema: {type: integer, format: int64, minimum: 1}}
+        - {name: genre_id, in: query, description: "Only books of this genre", schema: {type: integer, format: int64, minimum: 1}}
+        - {name: format, in: query, description: "Only these formats. Repeat it for several", schema: {type: array, items: {$ref: "#/components/schemas/Format"}}}
+        - {name: sort, in: query, description: "series needs series_id", schema: {type: string, enum: [title, newest, series], default: title}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/BookList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createBook
+      tags: [catalog]
+      summary: Create a book
+      description: |-
+        For an entry whose file is not managed by the server. Add files with `POST /library/books/upload`.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/BookInput"}}
+      responses:
+        "201":
+          description: The new item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Book"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: It already exists.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/{id}:
+    get:
+      operationId: getBook
+      tags: [catalog]
+      summary: Get one
+      description: |-
+        The book has signed links: see the reader routes.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The item.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Book"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateBook
+      tags: [catalog]
+      summary: Replace the fields of one
+      description: |-
+        Fields left out are cleared, except `format` and `storage_key`: those describe the file and
+        cannot change.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/BookUpdate"}}
+      responses:
+        "200":
+          description: The new state.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Book"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: Another one has the same name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deleteBook
+      tags: [catalog]
+      summary: Delete one
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: A book still uses it.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503": {$ref: "#/components/responses/Busy"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/{id}/file:
+    get:
+      operationId: getBookFile
+      tags: [reader]
+      summary: The file of the book
+      description: |-
+        Answers byte ranges.
+        Use the signed link of the book as it is, or a bearer token. A signed link needs no
+        `Authorization`, works for one hour and only while the book exists.
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - {name: download, in: query, description: "1 to save it under its original name", schema: {type: string, enum: ["1"]}}
+        - $ref: "#/components/parameters/LinkUser"
+        - $ref: "#/components/parameters/LinkExpiry"
+        - $ref: "#/components/parameters/LinkSignature"
+      responses:
+        "200":
+          description: The content.
+          content:
+            application/epub+zip: {schema: {type: string, format: binary}}
+            application/pdf: {schema: {type: string, format: binary}}
+            application/vnd.comicbook+zip: {schema: {type: string, format: binary}}
+            application/vnd.comicbook-rar: {schema: {type: string, format: binary}}
+        "206":
+          description: The range that was asked for.
+          content:
+            application/epub+zip: {schema: {type: string, format: binary}}
+            application/pdf: {schema: {type: string, format: binary}}
+            application/vnd.comicbook+zip: {schema: {type: string, format: binary}}
+            application/vnd.comicbook-rar: {schema: {type: string, format: binary}}
+        "304": {description: Not changed since the `ETag` of `If-None-Match`.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: No such book or no such file.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: The storage that holds it is not available.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+        "416": {description: The range is outside of the file.}
+  /library/books/{id}/cover:
+    get:
+      operationId: getBookCover
+      tags: [reader]
+      summary: The cover of the book
+      description: |-
+        It is made in the background after the book was added.
+        Use the signed link of the book as it is, or a bearer token. A signed link needs no
+        `Authorization`, works for one hour and only while the book exists.
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - {name: size, in: query, description: "Width in pixels", schema: {type: integer, enum: [300, 600], default: 300}}
+        - $ref: "#/components/parameters/LinkUser"
+        - $ref: "#/components/parameters/LinkExpiry"
+        - $ref: "#/components/parameters/LinkSignature"
+      responses:
+        "200":
+          description: The content.
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+        "206":
+          description: The range that was asked for.
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+        "304": {description: Not changed since the `ETag` of `If-None-Match`.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: No such book or it has no cover.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: The storage that holds it is not available.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+        "416": {description: The range is outside of the file.}
+  /library/books/{id}/pages:
+    get:
+      operationId: listBookPages
+      tags: [reader]
+      summary: The pages of a comic
+      description: |-
+        For `cbz` and `cbr` only; others answer `400`.
+        Use the signed link of the book as it is, or a bearer token. A signed link needs no
+        `Authorization`, works for one hour and only while the book exists.
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/LinkUser"
+        - $ref: "#/components/parameters/LinkExpiry"
+        - $ref: "#/components/parameters/LinkSignature"
+      responses:
+        "200":
+          description: The pages.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/PageList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: No such book or no such file.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: "The storage that holds it is not available, or the server is busy and says `Retry-After`."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422":
+          description: The comic is broken or too large.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/{id}/pages/{n}:
+    get:
+      operationId: getBookPage
+      tags: [reader]
+      summary: One page of a comic
+      description: |-
+        With a signed link, put `/{n}` after the path of `pages_url` and keep its query.
+        Use the signed link of the book as it is, or a bearer token. A signed link needs no
+        `Authorization`, works for one hour and only while the book exists.
+      security: [{bearer: []}, {cookie: []}, {signedLink: []}]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - {name: n, in: path, required: true, description: "The page, from 0", schema: {type: integer, minimum: 0}}
+        - $ref: "#/components/parameters/LinkUser"
+        - $ref: "#/components/parameters/LinkExpiry"
+        - $ref: "#/components/parameters/LinkSignature"
+      responses:
+        "200":
+          description: The content.
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/gif: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+        "206":
+          description: The range that was asked for.
+          content:
+            image/jpeg: {schema: {type: string, format: binary}}
+            image/png: {schema: {type: string, format: binary}}
+            image/gif: {schema: {type: string, format: binary}}
+            image/webp: {schema: {type: string, format: binary}}
+        "304": {description: Not changed since the `ETag` of `If-None-Match`.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: "No such book, file or page."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: "The storage that holds it is not available, or the server is busy and says `Retry-After`."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422":
+          description: The comic is broken or too large.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+        "416": {description: The range is outside of the file.}
+  /library/books/{id}/progress:
+    get:
+      operationId: getProgress
+      tags: [reading]
+      summary: Where the user is in the book
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The progress.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Progress"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404":
+          description: The user has not started it.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: saveProgress
+      tags: [reading]
+      summary: Save where the user is
+      description: |-
+        The last save wins. Save at most every 5 seconds: above 2 a second it answers `429`.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/SaveProgressRequest"}}
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+    delete:
+      operationId: deleteProgress
+      tags: [reading]
+      summary: Mark the book as unread
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /me/reading:
+    get:
+      operationId: listReading
+      tags: [reading]
+      summary: "The books the user is reading or has finished, last read first"
+      parameters:
+        - {name: status, in: query, description: "Which books", schema: {type: string, enum: [in_progress, finished], default: in_progress}}
+        - $ref: "#/components/parameters/ShortLimit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ReadingList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/{id}/bookmarks:
+    get:
+      operationId: listBookmarks
+      tags: [reading]
+      summary: "The bookmarks of the user, from the start of the book to its end"
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/LongLimit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/BookmarkList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: addBookmark
+      tags: [reading]
+      summary: Add a bookmark
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/AddBookmarkRequest"}}
+      responses:
+        "201":
+          description: The bookmark.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Bookmark"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422":
+          description: "The user has 1,000 bookmarks in this book, the maximum."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/{id}/bookmarks/{bookmarkId}:
+    put:
+      operationId: updateBookmark
+      tags: [reading]
+      summary: Replace the note of a bookmark
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/BookmarkId"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/UpdateBookmarkRequest"}}
+      responses:
+        "200":
+          description: The bookmark.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Bookmark"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deleteBookmark
+      tags: [reading]
+      summary: Delete a bookmark
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/BookmarkId"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/{id}/favorite:
+    put:
+      operationId: addFavorite
+      tags: [collections]
+      summary: Mark the book as a favorite
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: "It is one now, also if it already was."}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: removeFavorite
+      tags: [collections]
+      summary: Remove the book from the favorites
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: "It is none now, also if it never was."}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /me/favorites:
+    get:
+      operationId: listFavorites
+      tags: [collections]
+      summary: "The favorites of the user, newest first"
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/BookSummaryList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /me/favorites/ids:
+    get:
+      operationId: checkFavorites
+      tags: [collections]
+      summary: Which of these books are favorites
+      description: |-
+        To show the heart in a list of books.
+      parameters:
+        - {name: book_id, in: query, description: "Repeat it for each book", schema: {type: array, maxItems: 200, items: {type: integer, format: int64, minimum: 1}}}
+      responses:
+        "200":
+          description: Those that are.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/FavoriteIds"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /collections:
+    get:
+      operationId: listCollections
+      tags: [collections]
+      summary: The collections of the user by name
+      parameters:
+        - {name: contains, in: query, description: "A book. Each collection then has contains", schema: {type: integer, format: int64, minimum: 1}}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/CollectionList"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: createCollection
+      tags: [collections]
+      summary: Create a collection
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/CollectionInput"}}
+      responses:
+        "201":
+          description: The collection.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Collection"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409":
+          description: The user has a collection with this name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "422":
+          description: "The user has 500 collections, the maximum."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /collections/{id}:
+    get:
+      operationId: getCollection
+      tags: [collections]
+      summary: A collection and one page of its books
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: The collection.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/CollectionDetail"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateCollection
+      tags: [collections]
+      summary: Replace the name and description
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/CollectionInput"}}
+      responses:
+        "200":
+          description: The collection.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Collection"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409":
+          description: The user has a collection with this name.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: deleteCollection
+      tags: [collections]
+      summary: Delete the collection but not its books
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /collections/{id}/order:
+    put:
+      operationId: reorderCollection
+      tags: [collections]
+      summary: Put the books in this order
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ReorderRequest"}}
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /collections/{id}/books/{bookId}:
+    put:
+      operationId: addToCollection
+      tags: [collections]
+      summary: Add a book at the end
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "204": {description: "It is there now, also if it already was."}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422":
+          description: "The collection has 10,000 books, the maximum."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: removeFromCollection
+      tags: [collections]
+      summary: Take a book out
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/BookId"
+      responses:
+        "204": {description: Done.}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "403": {$ref: "#/components/responses/NoClientHeader"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/books/upload:
+    post:
+      operationId: uploadBooks
+      tags: [ingest]
+      summary: Add books from files
+      description: |-
+        An upload is not all or nothing. With several files the answer is `201` even if some were
+        not added: look at the `error` of each result. With one file, a failure is the status of the
+        answer. A `duplicate` is not a failure: `book_id` is the book that has the file already.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data: {schema: {$ref: "#/components/schemas/UploadForm"}}
+      responses:
+        "201":
+          description: What happened to each file.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadResponse"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500":
+          description: The one file could not be added.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+        "400":
+          description: The form is not valid.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+        "413":
+          description: A file or the whole upload is too large.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+        "507":
+          description: "There is not enough free disk space, or the library is full."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+        "503": {$ref: "#/components/responses/Busy"}
+        "415":
+          description: "The file is not an EPUB, PDF, CBZ or CBR."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/UploadError"}}
+  /library/scan:
+    post:
+      operationId: scanLibrary
+      tags: [ingest]
+      summary: Scan the folders of the server for books
+      description: |-
+        Answers when the scan is done, which can take long. It stops if the client goes away.
+      responses:
+        "200":
+          description: What the scan did.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ScanResult"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: A scan is already running.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: The server is shutting down.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "507":
+          description: The scan stopped because there is no room for more books.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /library/covers/retry:
+    post:
+      operationId: retryCovers
+      tags: [ingest]
+      summary: Try the covers again that the server gave up on
+      responses:
+        "202":
+          description: They are queued.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/RetriedCovers"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /settings/server:
+    get:
+      operationId: getServerOptions
+      tags: [settings]
+      summary: The server options
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ServerOptions"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateServerOptions
+      tags: [settings]
+      summary: Replace the server options
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/ServerOptionsInput"}}
+      responses:
+        "200":
+          description: The options.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/ServerOptions"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+  /settings/storage:
+    get:
+      operationId: getStorage
+      tags: [settings]
+      summary: Where files are stored
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/StorageSettings"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+    put:
+      operationId: updateStorage
+      tags: [settings]
+      summary: Choose where new files are stored
+      description: |-
+        Fields left out are cleared. S3 credentials only come from the environment of the server.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/StorageInput"}}
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/StorageSettings"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "Files are being moved or cleaned up, are still on S3, or the server has no S3 credentials."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /settings/storage/migrate:
+    get:
+      operationId: getMove
+      tags: [settings]
+      summary: How the move of files is going
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/MoveStatus"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: startMove
+      tags: [settings]
+      summary: Move the files to the active backend
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/StartMoveRequest"}}
+      responses:
+        "202":
+          description: It started.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/MoveStatus"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: "A move or a cleanup is running, or the target is not the active backend."
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: The server is shutting down.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+    delete:
+      operationId: cancelMove
+      tags: [settings]
+      summary: Cancel the move
+      responses:
+        "200":
+          description: It stopped.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/MoveStatus"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: No move is running.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+  /settings/storage/cleanup:
+    get:
+      operationId: getCleanup
+      tags: [settings]
+      summary: The running cleanup or the last one
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/CleanupStatus"}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "500": {$ref: "#/components/responses/Internal"}
+    post:
+      operationId: startCleanup
+      tags: [settings]
+      summary: Count or delete the files that no book uses
+      description: |-
+        Only counts them, unless `dry_run` is false. It trusts the database: after an old backup
+        is restored, every newer file looks unused. Files of the last 24 hours always stay. If
+        suspiciously many would go, it deletes none and ends as `failed`, unless `force` is true.
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/StartCleanupRequest"}}
+      responses:
+        "202":
+          description: It started.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/CleanupStatus"}}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: A move or a cleanup is running.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "503":
+          description: The server is shutting down.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Error"}}
+        "500": {$ref: "#/components/responses/Internal"}
+components:
+  securitySchemes:
+    cookie: {type: apiKey, in: cookie, name: __Host-museion, description: "From `POST /auth/login` with `cookie`. Other than for `GET`, also send `X-Museion-Client`"}
+    bearer: {type: http, scheme: bearer, description: The token of `POST /auth/login`}
+    signedLink: {type: apiKey, in: query, name: sig, description: "A `file_url`, `cover_url` or `pages_url`, whole"}
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    BookId: {name: bookId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    BookmarkId: {name: bookmarkId, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    ShortLimit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 20}}
+    LongLimit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 100}}
+    Offset: {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+    LinkUser: {name: uid, in: query, description: Part of a signed link, schema: {type: integer, format: int64}}
+    LinkExpiry: {name: exp, in: query, description: "Part of a signed link: when it expires, in Unix seconds", schema: {type: integer, format: int64}}
+    LinkSignature: {name: sig, in: query, description: Part of a signed link, schema: {type: string}}
+  responses:
+    BadRequest:
+      description: The request is not valid. `error` says why.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Unauthorized:
+      description: "No token or link, or it is not valid any more."
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Forbidden:
+      description: "Only sudo can do this, or the session cookie came without `X-Museion-Client`."
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NoClientHeader:
+      description: The session cookie came without `X-Museion-Client`.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    NotFound:
+      description: It does not exist or belongs to another user.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Internal:
+      description: Something failed on the server. Its log says what.
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    Busy:
+      description: The server does too much at once. Wait as long as `Retry-After` says.
+      headers:
+        Retry-After: {required: true, description: Seconds, schema: {type: integer, minimum: 1}}
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+    TooManyRequests:
+      description: Too many requests. Wait as long as `Retry-After` says.
+      headers:
+        Retry-After: {required: true, description: Seconds, schema: {type: integer, minimum: 1}}
+      content:
+        application/json: {schema: {$ref: "#/components/schemas/Error"}}
+  schemas:
+    Format: {type: string, enum: [epub, pdf, cbz, cbr]}
+    Role: {type: string, enum: [user, sudo]}
+    Backend: {type: string, enum: [local, s3]}
+    Locator:
+      type: string
+      maxLength: 1024
+      description: |-
+        A place in a book. `cfi:` and an EPUB CFI for `epub`, `page:` and a number from 1 for
+        `pdf`, `page:` and a number from 0 for `cbz` and `cbr`.
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+    Setup:
+      type: object
+      required: [needs_setup, setup_token_required, server_name, registration_open]
+      properties:
+        needs_setup: {type: boolean, description: "No account exists yet"}
+        setup_token_required: {type: boolean}
+        server_name: {type: string}
+        registration_open: {type: boolean}
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username: {type: string, minLength: 4, maxLength: 64}
+        email: {type: string, minLength: 10, maxLength: 254}
+        password: {type: string, minLength: 6, maxLength: 256, description: "Needs a letter, a digit and a symbol"}
+        setup_token: {type: string, description: "Only for the first account"}
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+        cookie: {type: boolean, description: "For browsers: put the token in a cookie and not in the answer"}
+    Session:
+      type: object
+      required: [expires_at]
+      properties:
+        token: {type: string, description: "Left out with `cookie`"}
+        expires_at: {type: string, format: date-time}
+    User:
+      type: object
+      required: [id, username, email, role, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        username: {type: string}
+        email: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        created_at: {type: string, format: date-time}
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string}
+        new_password: {type: string, minLength: 6, maxLength: 256, description: "Needs a letter, a digit and a symbol"}
+    AdminUser:
+      type: object
+      required: [id, username, email, role, created_at, last_login_at, disabled]
+      properties:
+        id: {type: integer, format: int64}
+        username: {type: string}
+        email: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        created_at: {type: string, format: date-time}
+        last_login_at: {type: string, format: date-time, nullable: true, description: "null before the first login"}
+        disabled: {type: boolean}
+    AdminUserList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/AdminUser"}}
+        total: {type: integer, format: int64}
+    CreateUserRequest:
+      type: object
+      required: [username, email, password, role]
+      properties:
+        username: {type: string, minLength: 4, maxLength: 64}
+        email: {type: string, minLength: 10, maxLength: 254}
+        password: {type: string, minLength: 6, maxLength: 256, description: "Needs a letter, a digit and a symbol"}
+        role: {$ref: "#/components/schemas/Role"}
+    SetRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: {$ref: "#/components/schemas/Role"}
+    SetDisabledRequest:
+      type: object
+      required: [disabled]
+      properties:
+        disabled: {type: boolean}
+    ResetPasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string, minLength: 6, maxLength: 256, description: "Needs a letter, a digit and a symbol"}
+    AuditEntry:
+      type: object
+      required: [id, created_at, actor_id, actor_name, action, target_id, target_name, detail, client_ip]
+      properties:
+        id: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+        actor_id: {type: integer, format: int64}
+        actor_name: {type: string, description: "As it was then"}
+        action: {type: string, enum: [create_user, set_role, disable_user, enable_user, reset_password, delete_user, set_server_options, set_storage, start_move, cancel_move, start_cleanup]}
+        target_id: {type: integer, format: int64, nullable: true, description: "The user. null for a change to the settings"}
+        target_name: {type: string, description: "Empty for a change to the settings"}
+        detail: {type: string, description: "The role for create_user and set_role, the names of what changed for set_server_options and set_storage, the target for start_move, force for a start_cleanup with it. Empty otherwise"}
+        client_ip: {type: string}
+    AuditList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
+        total: {type: integer, format: int64}
+    Author:
+      type: object
+      required: [id, name, slug, image, nationality, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        slug: {type: string}
+        image: {type: string}
+        nationality: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    AuthorInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 255}
+        image: {type: string, maxLength: 512}
+        nationality: {type: string, description: "Two-letter country code or empty"}
+    AuthorList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Author"}}
+        total: {type: integer, format: int64}
+    Genre:
+      type: object
+      required: [id, name, description, slug, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        description: {type: string}
+        slug: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    GenreInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 255}
+        description: {type: string, maxLength: 10000}
+    GenreList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Genre"}}
+        total: {type: integer, format: int64}
+    Publisher:
+      type: object
+      required: [id, name, slug, logo, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        slug: {type: string}
+        logo: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    PublisherInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 255}
+        logo: {type: string, maxLength: 512}
+    PublisherList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Publisher"}}
+        total: {type: integer, format: int64}
+    Series:
+      type: object
+      required: [id, name, slug, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        slug: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SeriesInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 255}
+    SeriesList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Series"}}
+        total: {type: integer, format: int64}
+    Book:
+      type: object
+      required: [id, title, sort_title, slug, isbn, description, language, format, storage_key, storage_backend, series_id, series_index, publisher_id, author_ids, genre_ids, published_at, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        title: {type: string}
+        sort_title: {type: string}
+        slug: {type: string}
+        isbn: {type: string}
+        description: {type: string}
+        language: {type: string}
+        format: {$ref: "#/components/schemas/Format"}
+        storage_key: {type: string}
+        storage_backend: {$ref: "#/components/schemas/Backend"}
+        series_id: {type: integer, format: int64, nullable: true}
+        series_index: {type: number}
+        publisher_id: {type: integer, format: int64, nullable: true}
+        author_ids: {type: array, items: {type: integer, format: int64}, description: "Main author first"}
+        genre_ids: {type: array, items: {type: integer, format: int64}}
+        published_at: {type: string, format: date, nullable: true}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        file_url: {type: string, description: "Signed link. Only in the answers of GET"}
+        cover_url: {type: string, description: "Signed link. Left out until the book has a cover"}
+        pages_url: {type: string, description: "Signed link. Comics only"}
+    BookInput:
+      type: object
+      required: [title, format, storage_key]
+      properties:
+        title: {type: string, maxLength: 500}
+        format: {$ref: "#/components/schemas/Format"}
+        storage_key: {type: string, maxLength: 512, description: "A relative path. Not under books/ or covers/"}
+        isbn: {type: string, maxLength: 32}
+        description: {type: string, maxLength: 10000}
+        language: {type: string, maxLength: 35}
+        series_id: {type: integer, format: int64, nullable: true}
+        series_index: {type: number, description: "Ignored without a series_id"}
+        publisher_id: {type: integer, format: int64, nullable: true}
+        author_ids: {type: array, items: {type: integer, format: int64}, nullable: true, description: "Main author first"}
+        genre_ids: {type: array, items: {type: integer, format: int64}, nullable: true}
+        published_at: {type: string, description: "A date such as 1937-09-21 or empty"}
+    BookUpdate:
+      type: object
+      required: [title]
+      properties:
+        title: {type: string, maxLength: 500}
+        isbn: {type: string, maxLength: 32}
+        description: {type: string, maxLength: 10000}
+        language: {type: string, maxLength: 35}
+        series_id: {type: integer, format: int64, nullable: true}
+        series_index: {type: number, description: "Ignored without a series_id"}
+        publisher_id: {type: integer, format: int64, nullable: true}
+        author_ids: {type: array, items: {type: integer, format: int64}, nullable: true, description: "Main author first"}
+        genre_ids: {type: array, items: {type: integer, format: int64}, nullable: true}
+        published_at: {type: string, description: "A date such as 1937-09-21 or empty"}
+        format: {type: string, nullable: true, enum: [epub, pdf, cbz, cbr, "", null], description: "Cannot change"}
+        storage_key: {type: string, nullable: true, description: "Cannot change"}
+    BookList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Book"}}
+        total: {type: integer, format: int64}
+    BookSummary:
+      type: object
+      required: [id, title, slug, format, authors]
+      properties:
+        id: {type: integer, format: int64}
+        title: {type: string}
+        slug: {type: string}
+        format: {$ref: "#/components/schemas/Format"}
+        authors: {type: array, items: {type: string}, description: "Names, main author first"}
+        cover_url: {type: string, description: "Signed link. Left out if the book has no cover"}
+    BookSummaryList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/BookSummary"}}
+        total: {type: integer, format: int64}
+    Page:
+      type: object
+      required: [index, name, width, height]
+      properties:
+        index: {type: integer, description: "From 0"}
+        name: {type: string}
+        width: {type: integer, description: "0 if not known"}
+        height: {type: integer, description: "0 if not known"}
+    PageList:
+      type: object
+      required: [count, pages]
+      properties:
+        count: {type: integer}
+        pages: {type: array, items: {$ref: "#/components/schemas/Page"}}
+    Progress:
+      type: object
+      required: [book_id, locator, percent, finished, updated_at]
+      properties:
+        book_id: {type: integer, format: int64}
+        locator: {$ref: "#/components/schemas/Locator"}
+        percent: {type: number, minimum: 0, maximum: 1}
+        finished: {type: boolean}
+        updated_at: {type: string, format: date-time}
+    SaveProgressRequest:
+      type: object
+      required: [locator, percent]
+      properties:
+        locator: {$ref: "#/components/schemas/Locator"}
+        percent: {type: number, minimum: 0, maximum: 1}
+        finished: {type: boolean, description: "Always true from a percent of 0.99"}
+    ReadingItem:
+      type: object
+      required: [book_id, locator, percent, finished, updated_at, book]
+      properties:
+        book_id: {type: integer, format: int64}
+        locator: {$ref: "#/components/schemas/Locator"}
+        percent: {type: number, minimum: 0, maximum: 1}
+        finished: {type: boolean}
+        updated_at: {type: string, format: date-time}
+        book: {$ref: "#/components/schemas/BookSummary"}
+    ReadingList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/ReadingItem"}}
+        total: {type: integer, format: int64}
+    Bookmark:
+      type: object
+      required: [id, book_id, locator, percent, note, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        book_id: {type: integer, format: int64}
+        locator: {$ref: "#/components/schemas/Locator"}
+        percent: {type: number, minimum: 0, maximum: 1}
+        note: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    AddBookmarkRequest:
+      type: object
+      required: [locator, percent]
+      properties:
+        locator: {$ref: "#/components/schemas/Locator"}
+        percent: {type: number, minimum: 0, maximum: 1, description: "Gives the order"}
+        note: {type: string, maxLength: 1000}
+    UpdateBookmarkRequest:
+      type: object
+      required: [note]
+      properties:
+        note: {type: string, maxLength: 1000}
+    BookmarkList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Bookmark"}}
+        total: {type: integer, format: int64}
+    FavoriteIds:
+      type: object
+      required: [book_ids]
+      properties:
+        book_ids: {type: array, items: {type: integer, format: int64}}
+    Collection:
+      type: object
+      required: [id, name, description, book_count, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        description: {type: string}
+        book_count: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        contains: {type: boolean, description: "Only in a list with contains"}
+    CollectionInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 100, description: "Unique for the user, ignoring case"}
+        description: {type: string, maxLength: 1000}
+    CollectionList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Collection"}}
+        total: {type: integer, format: int64}
+    CollectionDetail:
+      type: object
+      required: [collection, books]
+      properties:
+        collection: {$ref: "#/components/schemas/Collection"}
+        books: {$ref: "#/components/schemas/BookSummaryList"}
+    ReorderRequest:
+      type: object
+      required: [book_ids]
+      properties:
+        book_ids: {type: array, items: {type: integer, format: int64}, description: "Exactly the books of the collection, each once"}
+    UploadForm:
+      type: object
+      required: [file]
+      properties:
+        file: {type: array, items: {type: string, format: binary}}
+        genre_ids: {type: string, description: "Comma-separated ids for all the files. Must come before them"}
+    UploadResult:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        book_id: {type: integer, format: int64, description: "The new book. For a duplicate, the one that has the file"}
+        error: {type: string, enum: [duplicate, too large, unsupported format, not enough free disk space, the library is full, internal error], description: "Left out if the file was added"}
+    UploadResponse:
+      type: object
+      required: [results]
+      properties:
+        results: {type: array, items: {$ref: "#/components/schemas/UploadResult"}}
+    UploadError:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        results: {type: array, items: {$ref: "#/components/schemas/UploadResult"}, description: "The files before the failure"}
+    ScanResult:
+      type: object
+      required: [added, skipped, failed]
+      properties:
+        added: {type: integer}
+        skipped: {type: integer, description: "Already in the library"}
+        failed: {type: integer}
+    RetriedCovers:
+      type: object
+      required: [queued]
+      properties:
+        queued: {type: integer, format: int64, description: How many}
+    ServerOptionsInput:
+      type: object
+      required: [server_name, registration_mode, session_ttl_hours, login_max_attempts, login_lockout_minutes]
+      properties:
+        server_name: {type: string, maxLength: 60}
+        registration_mode: {type: string, enum: [open, closed]}
+        session_ttl_hours: {type: integer, minimum: 1, maximum: 720}
+        login_max_attempts: {type: integer, minimum: 3, maximum: 50}
+        login_lockout_minutes: {type: integer, minimum: 1, maximum: 1440}
+        upload_max_mb: {type: integer, format: int64, nullable: true, description: "null for the value of the environment"}
+        scan_interval_minutes: {type: integer, format: int64, nullable: true, minimum: 0, maximum: 10080, description: "0 for no scans, or at least 15. null for the value of the environment"}
+        cleanup_interval_hours: {type: integer, minimum: 0, maximum: 720, description: "0 or left out for no scheduled cleanups"}
+        comic_memory_mb: {type: integer, nullable: true, minimum: 50, maximum: 4096, description: "MiB for the comic pages being read or sent. null or left out for 200"}
+    ServerOptions:
+      type: object
+      required: [server_name, registration_mode, upload_max_mb, scan_interval_minutes, upload_max_mb_effective, upload_max_mb_ceiling, scan_interval_minutes_effective, session_ttl_hours, login_max_attempts, login_lockout_minutes, cleanup_interval_hours, comic_memory_mb, updated_at]
+      properties:
+        server_name: {type: string, maxLength: 60}
+        registration_mode: {type: string, enum: [open, closed]}
+        upload_max_mb: {type: integer, format: int64, nullable: true, description: "null for the value of the environment"}
+        scan_interval_minutes: {type: integer, format: int64, nullable: true, minimum: 0, maximum: 10080, description: "0 for no scans, or at least 15. null for the value of the environment"}
+        upload_max_mb_effective: {type: integer, format: int64}
+        upload_max_mb_ceiling: {type: integer, format: int64}
+        scan_interval_minutes_effective: {type: integer, format: int64}
+        session_ttl_hours: {type: integer, minimum: 1, maximum: 720}
+        login_max_attempts: {type: integer, minimum: 3, maximum: 50}
+        login_lockout_minutes: {type: integer, minimum: 1, maximum: 1440}
+        cleanup_interval_hours: {type: integer, minimum: 0, maximum: 720, description: 0 for no scheduled cleanups}
+        comic_memory_mb: {type: integer, minimum: 50, maximum: 4096, description: MiB for the comic pages being read or sent}
+        updated_at: {type: string, format: date-time}
+    S3Settings:
+      type: object
+      properties:
+        bucket: {type: string}
+        region: {type: string}
+        endpoint: {type: string}
+        prefix: {type: string}
+        path_style: {type: boolean}
+    StorageInput:
+      type: object
+      required: [active_backend]
+      properties:
+        active_backend: {$ref: "#/components/schemas/Backend"}
+        s3: {$ref: "#/components/schemas/S3Settings"}
+    StorageSettings:
+      type: object
+      required: [active_backend, backend_in_use, s3, s3_credentials_available, updated_at]
+      properties:
+        active_backend: {$ref: "#/components/schemas/Backend"}
+        backend_in_use: {$ref: "#/components/schemas/Backend"}
+        s3: {$ref: "#/components/schemas/S3Settings"}
+        s3_credentials_available: {type: boolean}
+        updated_at: {type: string, format: date-time}
+        s3_error: {type: string, description: "Why S3 is not in use although it is active"}
+    StartMoveRequest:
+      type: object
+      required: [target]
+      properties:
+        target: {$ref: "#/components/schemas/Backend"}
+    MoveStatus:
+      type: object
+      required: [state, total, moved, failed]
+      properties:
+        state: {type: string, enum: [idle, running, done, failed, cancelled]}
+        total: {type: integer, format: int64}
+        moved: {type: integer, format: int64}
+        failed: {type: integer, format: int64}
+        target: {$ref: "#/components/schemas/Backend"}
+        last_error: {type: string}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+    StartCleanupRequest:
+      type: object
+      properties:
+        dry_run: {type: boolean, default: true, description: Only count them}
+        force: {type: boolean, default: false, description: Delete them even if they are suspiciously many}
+    CleanupStatus:
+      type: object
+      required: [state, dry_run, scanned, orphans, orphan_bytes, deleted, failed]
+      properties:
+        state: {type: string, enum: [idle, running, done, failed, cancelled]}
+        dry_run: {type: boolean}
+        scanned: {type: integer, format: int64}
+        orphans: {type: integer, format: int64, description: Files that no book uses}
+        orphan_bytes: {type: integer, format: int64}
+        deleted: {type: integer, format: int64}
+        failed: {type: integer, format: int64}
+        last_error: {type: string}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}

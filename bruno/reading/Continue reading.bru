@@ -1,0 +1,25 @@
+meta {
+  name: Continue reading
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/me/reading?status=in_progress&limit=20&offset=0
+  body: none
+  auth: inherit
+}
+
+params:query {
+  status: in_progress
+  limit: 20
+  offset: 0
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  `status` is `in_progress` or `finished`.
+}

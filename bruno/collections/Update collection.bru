@@ -1,0 +1,26 @@
+meta {
+  name: Update collection
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/collections/:id
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{collectionId}}
+}
+
+body:json {
+  {
+    "name": "Reading",
+    "description": "This month"
+  }
+}
+
+assert {
+  res.status: eq 200
+}

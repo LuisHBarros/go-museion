@@ -1,0 +1,23 @@
+meta {
+  name: Delete collection
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/collections/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{collectionId}}
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Its books stay in the library.
+}

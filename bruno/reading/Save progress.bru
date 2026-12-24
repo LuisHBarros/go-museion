@@ -1,0 +1,31 @@
+meta {
+  name: Save progress
+  type: http
+  seq: 1
+}
+
+put {
+  url: {{baseUrl}}/library/books/:id/progress
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+body:json {
+  {
+    "locator": "cfi:epubcfi(/6/2)",
+    "percent": 0.1,
+    "finished": false
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  `locator` is `cfi:...` for EPUB and `page:<number>` for the others. 429 above 2 saves a second.
+}

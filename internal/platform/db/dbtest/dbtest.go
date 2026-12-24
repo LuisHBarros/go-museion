@@ -285,3 +285,45 @@ func runFile(ctx context.Context, conn *sql.DB, file string) error {
 	}
 	return nil
 }
+
+// Race runs request n times at once, each with its number from 0, and waits for them. The
+// connections are open before, or the first requests would be over before the last ones
+// begin. On SQLite there is only one, so there the requests go one by one.
+func Race(t testing.TB, conn *sql.DB, n int, request func(i int)) {
+	t.Helper()
+	if conn.Stats().MaxOpenConnections != 1 {
+		openConns(t, conn, n)
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			request(i)
+		})
+	}
+	close(start)
+	wg.Wait()
+}
+
+// openConns leaves n open connections in the pool. Each one is held until all are open, or
+// the pool would give the same one again.
+func openConns(t testing.TB, conn *sql.DB, n int) {
+	t.Helper()
+	conn.SetMaxIdleConns(n)
+	var open, done sync.WaitGroup
+	open.Add(n)
+	for range n {
+		done.Go(func() {
+			c, err := conn.Conn(t.Context())
+			open.Done()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = c.Close() }() // back to the pool
+			open.Wait()
+		})
+	}
+	done.Wait()
+}

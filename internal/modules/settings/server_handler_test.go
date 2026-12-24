@@ -55,7 +55,7 @@ func newServerAPI(t *testing.T) *serverAPI {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(withSudo(r.Context())))
 		})
 	}
 	NewServerHandler(opts, a.users, discard).Routes(a.mux, requireSudo)

@@ -90,8 +90,10 @@ func (c *Cleaner) Status() CleanupStatus {
 func (c *Cleaner) Running() bool { return c.Status().State == MoveRunning }
 
 // Start starts a cleanup in the background and returns at once. It returns
-// ErrCleanupRunning if one is running, and ErrMoverStopped after Stop.
-func (c *Cleaner) Start(ctx context.Context, opts CleanupOptions) (CleanupStatus, error) {
+// ErrCleanupRunning if one is running, and ErrMoverStopped after Stop. record runs once
+// nothing else can stop the cleanup from starting. If it fails, the cleanup does not start.
+// It must not call c.
+func (c *Cleaner) Start(ctx context.Context, opts CleanupOptions, record func() error) (CleanupStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
@@ -99,6 +101,9 @@ func (c *Cleaner) Start(ctx context.Context, opts CleanupOptions) (CleanupStatus
 		return CleanupStatus{}, ErrMoverStopped
 	case c.status.State == MoveRunning:
 		return CleanupStatus{}, ErrCleanupRunning
+	}
+	if err := record(); err != nil {
+		return CleanupStatus{}, err
 	}
 	now := c.now().UTC()
 	c.status = CleanupStatus{State: MoveRunning, DryRun: opts.DryRun, StartedAt: &now}

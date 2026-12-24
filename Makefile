@@ -5,7 +5,7 @@ DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/g
 PROMETHEUS := prom/prometheus:v3.17.0
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
+.PHONY: help start build lint lint-modules lint-readme lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -16,7 +16,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules lint-deploy test-scripts deadcode vuln ## gofmt, go vet, module boundaries, deploy files, scripts, dead code, govulncheck and golangci-lint, like CI
+lint: lint-modules lint-readme lint-deploy test-scripts deadcode vuln ## gofmt, go vet, module boundaries, README tree, deploy files, scripts, dead code, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -24,6 +24,9 @@ lint: lint-modules lint-deploy test-scripts deadcode vuln ## gofmt, go vet, modu
 
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
+
+lint-readme: ## Fail if the project tree in the README does not match the packages
+	@./scripts/check-readme.sh
 
 lint-deploy: ## Check the compose files, the Dockerfile and the workflows
 	@./scripts/check-deploy.sh
@@ -43,10 +46,10 @@ tidy-check: ## Fail if go.mod/go.sum are not tidy
 	git diff --exit-code go.mod go.sum
 
 # -coverpkg counts what a test runs in other packages too. Every package then reports
-# every block, so awk adds them up: Qodana also reads coverage.out. dbtest is left out:
-# it only helps tests, and most of it runs on one database at a time.
+# every block, so awk adds them up: Qodana also reads coverage.out. dbtest and
+# apitest are left out: they only help tests, and most of dbtest runs on one database at a time.
 test: ## Run tests with the race detector and write coverage.out
-	go test ./... -race -coverpkg=$$(go list ./... | grep -v /dbtest$$ | paste -sd, -) -coverprofile=coverage.out
+	go test ./... -race -coverpkg=$$(go list ./... | grep -Ev '/(api|db)test$$' | paste -sd, -) -coverprofile=coverage.out
 	@awk 'NR == 1 { print; next } { n[$$1 " " $$2] += $$3 } \
 		END { for (block in n) print block, n[block] | "sort" }' coverage.out > coverage.out.tmp
 	@mv coverage.out.tmp coverage.out

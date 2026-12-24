@@ -44,7 +44,7 @@ func (c *cleanupTest) put(store storage.Storage, keys ...string) {
 // run runs a cleanup to its end.
 func (c *cleanupTest) run(opts CleanupOptions) CleanupStatus {
 	c.t.Helper()
-	if _, err := c.svc.StartCleanup(c.t.Context(), opts); err != nil {
+	if _, err := c.svc.StartCleanup(sudoContext(c.t), opts); err != nil {
 		c.t.Fatal(err)
 	}
 	<-c.svc.cleaner.done
@@ -264,10 +264,10 @@ func TestCleanupAndMoveExcludeEachOther(t *testing.T) {
 	c.configureS3(t, true)
 	addBook(t, c.testEnv, 2, c.local)
 	startGated(t, c.testEnv)
-	if _, err := c.svc.StartCleanup(t.Context(), CleanupOptions{}); !errors.Is(err, ErrMoveRunning) {
+	if _, err := c.svc.StartCleanup(sudoContext(t), CleanupOptions{}); !errors.Is(err, ErrMoveRunning) {
 		t.Errorf("cleanup during a move: %v, want ErrMoveRunning", err)
 	}
-	if _, err := c.svc.CancelMove(); err != nil {
+	if _, err := c.svc.CancelMove(sudoContext(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -275,13 +275,13 @@ func TestCleanupAndMoveExcludeEachOther(t *testing.T) {
 	if err := c.registry.Set(storage.BackendLocal, &listHook{Storage: c.local, after: func() { close(listed); <-goOn }}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.svc.StartCleanup(t.Context(), CleanupOptions{}); err != nil {
+	if _, err := c.svc.StartCleanup(sudoContext(t), CleanupOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	<-listed
-	_, moveErr := c.svc.StartMove(t.Context(), storage.BackendS3)
-	_, againErr := c.svc.StartCleanup(t.Context(), CleanupOptions{})
-	_, updateErr := c.svc.Update(t.Context(), StorageSettings{ActiveBackend: storage.BackendLocal})
+	_, moveErr := c.svc.StartMove(sudoContext(t), storage.BackendS3)
+	_, againErr := c.svc.StartCleanup(sudoContext(t), CleanupOptions{})
+	_, updateErr := c.svc.Update(sudoContext(t), StorageSettings{ActiveBackend: storage.BackendLocal})
 	for _, err := range []error{moveErr, againErr, updateErr} {
 		if !errors.Is(err, ErrCleanupRunning) {
 			t.Errorf("during a cleanup: %v, want ErrCleanupRunning", err)
@@ -291,7 +291,7 @@ func TestCleanupAndMoveExcludeEachOther(t *testing.T) {
 	go func() { defer close(stopped); c.svc.cleaner.Stop() }()
 	close(goOn)
 	<-stopped
-	if _, err := c.svc.StartCleanup(t.Context(), CleanupOptions{}); !errors.Is(err, ErrMoverStopped) {
+	if _, err := c.svc.StartCleanup(sudoContext(t), CleanupOptions{}); !errors.Is(err, ErrMoverStopped) {
 		t.Errorf("after Stop: %v, want ErrMoverStopped", err)
 	}
 }
@@ -353,4 +353,25 @@ func TestCleanupEndpoints(t *testing.T) {
 	}
 	<-a.svc.cleaner.done
 	a.do(t, "POST", "storage/cleanup", `{"dry":false}`, http.StatusBadRequest, nil)
+}
+
+func TestCleanupConflicts(t *testing.T) {
+	a := newTestAPI(t)
+	listed, goOn := make(chan struct{}), make(chan struct{})
+	if err := a.registry.Set(storage.BackendLocal, &listHook{Storage: a.local, after: func() { close(listed); <-goOn }}); err != nil {
+		t.Fatal(err)
+	}
+	a.do(t, "POST", "storage/cleanup", `{}`, http.StatusAccepted, nil)
+	<-listed
+	for request, body := range map[string]string{
+		"POST storage/cleanup": `{"dry_run":false}`,
+		"POST storage/migrate": `{"target":"local"}`,
+		"PUT storage":          `{"active_backend":"local"}`,
+	} {
+		method, path, _ := strings.Cut(request, " ")
+		a.fails(t, method, path, body, http.StatusConflict, "being cleaned up")
+	}
+	close(goOn)
+	<-a.svc.cleaner.done
+	checkAudit(t, a.conn) // nothing changed
 }

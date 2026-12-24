@@ -9,6 +9,7 @@ import (
 
 	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 // Users tells whether any account exists. The auth service has it.
@@ -41,7 +42,7 @@ func NewServerHandler(opts *ServerOptions, users Users, log *slog.Logger) *Serve
 //	                          means the value from the environment; an omitted
 //	                          cleanup_interval_hours turns scheduled cleanups off,
 //	                          and an omitted or null comic_memory_mb means its default
-func (h *ServerHandler) Routes(mux *http.ServeMux, canChange func(http.Handler) http.Handler) {
+func (h *ServerHandler) Routes(mux router.Router, canChange func(http.Handler) http.Handler) {
 	mux.HandleFunc("GET /setup", h.setup)
 	mux.Handle("GET /settings/server", canChange(http.HandlerFunc(h.get)))
 	mux.Handle("PUT /settings/server", canChange(http.HandlerFunc(h.update)))

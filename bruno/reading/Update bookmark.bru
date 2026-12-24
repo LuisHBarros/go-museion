@@ -1,0 +1,26 @@
+meta {
+  name: Update bookmark
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/library/books/:id/bookmarks/:bookmarkId
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+  bookmarkId: {{bookmarkId}}
+}
+
+body:json {
+  {
+    "note": "Where it begins"
+  }
+}
+
+assert {
+  res.status: eq 200
+}

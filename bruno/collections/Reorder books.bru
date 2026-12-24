@@ -1,0 +1,29 @@
+meta {
+  name: Reorder books
+  type: http
+  seq: 6
+}
+
+put {
+  url: {{baseUrl}}/collections/:id/order
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{collectionId}}
+}
+
+body:json {
+  {
+    "book_ids": [{{bookId}}]
+  }
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  Exactly the books of the collection, each once.
+}

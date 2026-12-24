@@ -22,7 +22,7 @@ func TestServerOptionsUpdate(t *testing.T) {
 	in := validServerOptions()
 	in.ServerName, in.RegistrationMode = " Home ", RegistrationOpen
 	in.UploadMaxMB, in.ScanIntervalMinutes, in.SessionTTLHours = ptr(100), ptr(30), 24
-	saved, err := opts.Update(t.Context(), in)
+	saved, err := opts.Update(sudoContext(t), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestServerOptionsUpdate(t *testing.T) {
 
 	// Back to the environment.
 	in.UploadMaxMB, in.ScanIntervalMinutes = nil, nil
-	if _, err := opts.Update(t.Context(), in); err != nil {
+	if _, err := opts.Update(sudoContext(t), in); err != nil {
 		t.Fatal(err)
 	}
 	if got := opts.Current(); got.UploadMaxBytes != 500<<20 || got.ScanInterval != 2*time.Hour {
@@ -63,7 +63,7 @@ func TestServerOptionsUpdateRefused(t *testing.T) {
 	before := opts.Current()
 	in := validServerOptions()
 	in.UploadMaxMB = ptr(501)
-	_, err = opts.Update(t.Context(), in)
+	_, err = opts.Update(sudoContext(t), in)
 	var inputErr *InputError
 	if !errors.As(err, &inputErr) || inputErr.Field != "upload_max_mb" {
 		t.Fatalf("Update above the ceiling = %v, want an InputError on upload_max_mb", err)
@@ -79,7 +79,7 @@ func TestServerOptionsUpdateRefused(t *testing.T) {
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := opts.Update(t.Context(), validServerOptions()); err == nil {
+	if _, err := opts.Update(sudoContext(t), validServerOptions()); err == nil {
 		t.Error("Update on a closed database: no error")
 	}
 	if got := opts.Current(); got != before {

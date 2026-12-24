@@ -1,0 +1,24 @@
+meta {
+  name: List collections
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/collections?limit=50&offset=0
+  body: none
+  auth: inherit
+}
+
+params:query {
+  limit: 50
+  offset: 0
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Add `contains=<book id>` to know which ones hold a book.
+}

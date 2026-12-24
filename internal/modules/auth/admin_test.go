@@ -72,6 +72,7 @@ var adminRequests = []string{
 	`PUT /admin/users/1/disabled {"disabled":true}`,
 	`POST /admin/users/1/password {"password":"` + testPassword + `"}`,
 	"DELETE /admin/users/1",
+	"GET /admin/audit",
 }
 
 func TestAdminNeedsSudo(t *testing.T) {
@@ -187,10 +188,10 @@ func TestLastSudoIsProtected(t *testing.T) {
 func TestRemovingTheLastSudoFromAnotherAccount(t *testing.T) {
 	a := newAdminTest(t)
 	ctx := t.Context()
-	if _, err := a.svc.SetDisabled(ctx, 2, 1, true); !errors.Is(err, ErrLastSudo) {
+	if _, err := a.svc.SetDisabled(ctx, Actor{ID: 2}, 1, true); !errors.Is(err, ErrLastSudo) {
 		t.Errorf("disable = %v, want ErrLastSudo", err)
 	}
-	if err := a.svc.DeleteUser(ctx, 2, 1); !errors.Is(err, ErrLastSudo) {
+	if err := a.svc.DeleteUser(ctx, Actor{ID: 2}, 1); !errors.Is(err, ErrLastSudo) {
 		t.Errorf("delete = %v, want ErrLastSudo", err)
 	}
 	a.do(t, a.root, "GET /admin/users", 200)

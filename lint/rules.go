@@ -159,6 +159,23 @@ func noModTime(m dsl.Matcher) {
 		Report(`use http.ServeContent with time.Time{} and an ETag; another book can get this URL and have a file of the same time`)
 }
 
+// limitWithoutLock wants the count behind a limit to come from a method that locks what it
+// counts for, with a name that ends in ForUpdate. A count and an insert in one transaction
+// do not keep another request out on Postgres and MySQL. No other tool has this rule.
+//
+// It goes by the names, so it does not see a count with another name, nor whether ForUpdate
+// really locks, and first. The concurrent tests of the limits do.
+func limitWithoutLock(m dsl.Matcher) {
+	m.Match(
+		`$n, $err := $f($*_); if $err != nil { $*_ }; if $n >= $_ { $*_ }`,
+		`$n, $_, $err := $f($*_); if $err != nil { $*_ }; if $n >= $_ { $*_ }`,
+	).
+		Where(m["f"].Text.Matches(`\.Count\w*$`) && !m["f"].Text.Matches(`ForUpdate$`) &&
+			!m.File().Name.Matches(`_test\.go$`)).
+		At(m["f"]).
+		Report(`another request can insert between this count and the insert; count with a ...ForUpdate method that locks the owner first`)
+}
+
 // logDuration wants the unit of a duration in the name of its field. slog.Duration writes
 // 230.312µs as text, but 230312 as JSON: nanoseconds, which nothing says. Tests are exempt.
 //

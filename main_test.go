@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"go-museion/internal/platform/accesslog"
@@ -41,6 +42,8 @@ const testSetupToken = "setup-token-for-tests"
 
 // testServer is the whole application on an empty database.
 type testServer struct {
+	routes  []string        // the patterns of the API
+	worked  map[string]bool // those of them that answered with a success
 	numbers *metrics.Metrics
 	logs    *syncBuffer
 	conn    *sql.DB
@@ -57,23 +60,25 @@ func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
 // newTestServerOn is newTestServer on a migrated database.
 func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *testServer {
 	t.Helper()
-	return newTestServerIn(t, options, filepath.Join(t.TempDir(), "data"), libraryPaths...)
+	return newTestServerIn(t, options, filepath.Join(t.TempDir(), "data"), fstest.MapFS{}, libraryPaths...)
 }
 
-// newTestServerIn is newTestServerOn with the files of another server.
-func newTestServerIn(t *testing.T, options db.Options, dataDir string, libraryPaths ...string) *testServer {
+// newTestServerIn is newTestServerOn with the files of another server, and with the web app
+// in dist. The others have none, whatever is in web/dist.
+func newTestServerIn(t *testing.T, options db.Options, dataDir string, dist fs.FS, libraryPaths ...string) *testServer {
 	t.Helper()
 	conn, dialect := dbtest.Connect(t, options)
 	cfg := config.Config{DataDir: dataDir, UploadMaxMB: 1, UploadMaxConcurrent: 2, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
+	routes := &recordingMux{ServeMux: http.NewServeMux()}
 	numbers, logs := metrics.New("test", "abc"), new(syncBuffer)
-	handler, runJobs, err := newApp(ctx, cfg, conn, dialect, accesslog.NewLogger(logs, false, slog.LevelDebug), numbers)
+	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, dist, accesslog.NewLogger(logs, false, slog.LevelDebug), numbers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var jobs sync.WaitGroup
 	jobs.Go(func() { runJobs(ctx) })
-	s := &testServer{numbers: numbers, logs: logs, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
+	s := &testServer{numbers: numbers, logs: logs, routes: routes.patterns, worked: map[string]bool{}, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
 }
@@ -116,14 +121,14 @@ func (s *testServer) finishCovers(t *testing.T) {
 	s.stop()
 }
 
-// do sends a request, checks the status and decodes the answer into dst.
+// do sends a request, checks the status and decodes the answer into dst. It also checks
+// the request and the answer against api/openapi.yaml.
 func (s *testServer) do(t *testing.T, req *http.Request, token string, wantStatus int, dst any) {
 	t.Helper()
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	rec := httptest.NewRecorder()
-	s.handler.ServeHTTP(rec, req)
+	rec := s.serve(t, req)
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d %s, want %d", req.Method, req.URL, rec.Code, rec.Body, wantStatus)
 	}

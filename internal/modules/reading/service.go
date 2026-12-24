@@ -3,15 +3,16 @@ package reading
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	libraryapi "go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/db"
 )
 
-// Service implements the rules of reading progress on top of Repository. Every
+// Service implements the rules of reading progress and bookmarks on top of Repository. Every
 // method takes the user it acts for. One Service can be shared between goroutines.
 type Service struct {
+	conn    *sql.DB
+	dialect db.Dialect
 	repo    *Repository
 	books   libraryapi.Books
 	limiter *saveLimiter
@@ -21,7 +22,25 @@ type Service struct {
 // behind conn; db.Open returns the two together. books describes the books that
 // are read.
 func NewService(conn *sql.DB, dialect db.Dialect, books libraryapi.Books) *Service {
-	return &Service{repo: NewRepository(conn, dialect), books: books, limiter: newSaveLimiter()}
+	return &Service{
+		conn: conn, dialect: dialect, repo: NewRepository(conn, dialect), books: books, limiter: newSaveLimiter(),
+	}
+}
+
+func (s *Service) inTx(ctx context.Context, fn func(*Repository) error) error {
+	return db.WithTransaction(ctx, s.conn, nil, func(tx db.Querier) error {
+		return fn(NewRepository(tx, s.dialect))
+	})
+}
+
+// checkPlace checks a locator against the format of the book, and returns the uid of
+// the book. It returns ErrBookNotFound or an *InputError.
+func (s *Service) checkPlace(ctx context.Context, bookID int64, locator string) (bookUID string, err error) {
+	format, bookUID, err := s.books.BookFormat(ctx, bookID)
+	if err != nil {
+		return "", bookError(err)
+	}
+	return bookUID, checkLocator(format, locator)
 }
 
 // Save stores where the user is in a book, in place of the last save: with several
@@ -37,14 +56,8 @@ func (s *Service) Save(ctx context.Context, userID, bookID int64, locator string
 	if err != nil {
 		return err
 	}
-	format, bookUID, err := s.books.BookFormat(ctx, bookID)
-	if errors.Is(err, libraryapi.ErrNotFound) {
-		return ErrBookNotFound
-	}
+	bookUID, err := s.checkPlace(ctx, bookID, locator)
 	if err != nil {
-		return err
-	}
-	if err := checkLocator(format, locator); err != nil {
 		return err
 	}
 	return s.repo.Save(ctx, p, bookUID)

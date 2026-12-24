@@ -52,7 +52,7 @@ func useDuringReset(t *testing.T, newPassword string, use func(context.Context, 
 	defer second()
 
 	reset, old := make(chan error, 1), make(chan error, 1)
-	go func() { reset <- svc.ResetPassword(t.Context(), u.ID, newPassword) }() // first in line
+	go func() { reset <- svc.ResetPassword(t.Context(), Actor{}, u.ID, newPassword) }() // first in line
 	time.Sleep(200 * time.Millisecond)
 	go func() { old <- use(t.Context(), svc, u) }()
 	time.Sleep(200 * time.Millisecond)

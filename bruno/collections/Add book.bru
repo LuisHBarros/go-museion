@@ -1,0 +1,20 @@
+meta {
+  name: Add book
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{baseUrl}}/collections/:id/books/:bookId
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: {{collectionId}}
+  bookId: {{bookId}}
+}
+
+assert {
+  res.status: eq 204
+}

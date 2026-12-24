@@ -29,4 +29,6 @@ script:post-response {
 
 docs {
   429 with `Retry-After` after too many failed logins.
+
+  A browser sends `"cookie": true` and the header `X-Museion-Client` to get the token in a cookie. From a page on plain HTTP, other than localhost, that answers 400.
 }

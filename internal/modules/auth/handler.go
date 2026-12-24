@@ -14,6 +14,7 @@ import (
 
 	"go-museion/internal/platform/httpjson"
 	"go-museion/internal/platform/limit"
+	"go-museion/internal/platform/router"
 )
 
 // Handler exposes the auth service over HTTP.
@@ -34,18 +35,23 @@ func NewHandler(svc *Service, log *slog.Logger, trusted ...netip.Prefix) *Handle
 //	POST /auth/register  {username, email, password, setup_token} -> 201 user; 403
 //	                     for the first user without the right setup_token, and once
 //	                     a user exists, unless registration is open
-//	POST /auth/login     {username, password}        -> 200 {token, expires_at};
-//	                     429 with Retry-After during a lockout
+//	POST /auth/login     {username, password, cookie} -> 200 {token, expires_at};
+//	                     429 with Retry-After during a lockout. With cookie, the token
+//	                     is in a cookie instead; 400 if the browser would drop it,
+//	                     because the page is not on HTTPS
 //	POST /auth/logout    Authorization: Bearer <token> -> 204
+//	DELETE /auth/sessions  Authorization: Bearer <token> -> 204; ends every session of
+//	                     the user, this one included
 //	GET  /auth/me        Authorization: Bearer <token> -> 200 user
 //
-// and those for sudo under /admin/users, which adminRoutes lists.
-func (h *Handler) Routes(mux *http.ServeMux) {
+// and those for sudo under /admin, which adminRoutes lists.
+func (h *Handler) Routes(mux router.Router) {
 	mux.HandleFunc("POST /auth/register", h.register)
 	mux.HandleFunc("POST /auth/login", h.login)
 	mux.HandleFunc("POST /auth/logout", h.logout)
 	mux.Handle("GET /auth/me", h.RequireAuth(http.HandlerFunc(h.me)))
 	mux.Handle("POST /auth/password", h.RequireAuth(http.HandlerFunc(h.changePassword)))
+	mux.Handle("DELETE /auth/sessions", h.RequireAuth(http.HandlerFunc(h.logoutEverywhere)))
 	h.adminRoutes(mux)
 }
 
@@ -96,10 +102,13 @@ func toUserResponse(u *User) userResponse {
 type loginRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// Cookie asks for the token in a cookie, for browsers, and not in the answer, where
+	// scripts could read it.
+	Cookie bool `json:"cookie"`
 }
 
 type loginResponse struct {
-	Token     string    `json:"token"`
+	Token     string    `json:"token,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -108,25 +117,47 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
+	if req.Cookie && r.Header.Get(clientHeader) == "" { // or a site could log its visitors in as someone else
+		missingClientHeader(w)
+		return
+	}
+	if req.Cookie && dropsSecureCookies(r) { // or the login works and the next request does not
+		httpjson.Error(w, http.StatusBadRequest, "logging in from a browser needs HTTPS: over plain HTTP it does not keep the session cookie")
+		return
+	}
 	token, session, err := h.svc.Login(r.Context(), req.Username, req.Password, h.clientIP(r))
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store") // the body carries a credential
+	if req.Cookie {
+		setSessionCookie(w, token, session.ExpiresAt)
+		token = ""
+	}
 	httpjson.Write(w, http.StatusOK, loginResponse{Token: token, ExpiresAt: session.ExpiresAt})
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
-	token, ok := bearerToken(r)
+	token, ok := requireSessionToken(w, r)
 	if !ok {
-		httpjson.Error(w, http.StatusUnauthorized, "missing bearer token")
 		return
 	}
 	if err := h.svc.Logout(r.Context(), token); err != nil {
 		h.fail(w, r, err)
 		return
 	}
+	clearSessionCookie(w, r)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) logoutEverywhere(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFromContext(r.Context()) // RequireAuth already checked it
+	if err := h.svc.LogoutEverywhere(r.Context(), u.ID); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	clearSessionCookie(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -176,7 +207,7 @@ func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	token, _ := bearerToken(r) // RequireAuth already checked it
+	token, _, _ := sessionToken(r) // RequireAuth already checked it
 	if err := h.svc.ChangePassword(r.Context(), token, req.CurrentPassword, req.NewPassword); err != nil {
 		h.fail(w, r, err)
 		return

@@ -11,6 +11,7 @@ import (
 	"go-museion/internal/platform/httpjson"
 	"go-museion/internal/platform/httpserver"
 	"go-museion/internal/platform/limit"
+	"go-museion/internal/platform/router"
 )
 
 const defaultPageSize = 50
@@ -67,7 +68,7 @@ type Guard = func(http.Handler) http.Handler
 //
 // canRead guards the GET routes and canWrite the others. They are parameters
 // because modules do not import each other.
-func (h *Handler) Routes(mux *http.ServeMux, canRead, canWrite Guard) {
+func (h *Handler) Routes(mux router.Router, canRead, canWrite Guard) {
 	register(mux, canRead, canWrite, resource[Author, AuthorInput, authorResponse]{
 		"authors", "author", h.svc.Authors, toAuthorResponse, h.log,
 	})
@@ -85,7 +86,7 @@ func (h *Handler) Routes(mux *http.ServeMux, canRead, canWrite Guard) {
 	})
 }
 
-func register[T, In, Out any](mux *http.ServeMux, canRead, canWrite Guard, res resource[T, In, Out]) {
+func register[T, In, Out any](mux router.Router, canRead, canWrite Guard, res resource[T, In, Out]) {
 	path := "/library/" + res.path
 	mux.Handle("GET "+path, canRead(http.HandlerFunc(res.list)))
 	mux.Handle("GET "+path+"/{id}", canRead(http.HandlerFunc(res.get)))

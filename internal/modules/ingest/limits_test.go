@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"go-museion/internal/platform/apitest"
 	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
@@ -82,9 +83,7 @@ func TestScanStopsWithoutRoom(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rec := httptest.NewRecorder()
-			mux := f.mux(dir)
-			mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/library/scan", nil))
+			rec := apitest.Serve(t, f.mux(dir), httptest.NewRequestWithContext(t.Context(), "POST", "/library/scan", nil))
 			if rec.Code != http.StatusInsufficientStorage {
 				t.Errorf("scan = %d %s, want 507", rec.Code, rec.Body)
 			}
@@ -235,6 +234,7 @@ func TestUploadsAtOnce(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/library/books/upload", read)
 			req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
 			f.mux().ServeHTTP(rec, req)
+			apitest.Check(t, req, nil, rec)
 			if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "30" || read.n != 0 {
 				t.Errorf("second upload = %d, Retry-After %q, after %d reads; want 503, 30 and none", rec.Code, rec.Header().Get("Retry-After"), read.n)
 			}

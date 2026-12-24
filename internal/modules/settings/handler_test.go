@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/apitest"
 	"go-museion/internal/platform/storage"
 )
 
@@ -30,7 +31,7 @@ func newTestAPI(t *testing.T) *testAPI {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(withSudo(r.Context())))
 		})
 	}
 	NewHandler(e.svc, discard).Routes(mux, requireSudo)
@@ -41,10 +42,9 @@ func newTestAPI(t *testing.T) *testAPI {
 // which may be nil. It returns the raw body.
 func (a *testAPI) do(t *testing.T, method, path, body string, wantStatus int, dst any) string {
 	t.Helper()
-	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), method, "/settings/"+path, strings.NewReader(body))
 	req.Header.Set("X-Sudo", "1")
-	a.mux.ServeHTTP(rec, req)
+	rec := apitest.Serve(t, a.mux, req)
 	got := rec.Body.String()
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, got, wantStatus)

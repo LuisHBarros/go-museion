@@ -14,6 +14,7 @@ import (
 
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 	"go-museion/internal/platform/storage"
 )
 
@@ -29,7 +30,7 @@ const (
 // ReaderRoutes registers downloads, pages and covers behind a resource-specific guard.
 // Their URLs only have the id of the book, which another book can get after a delete, so
 // every answer starts with cacheAsk. serveContent relaxes it where that is safe.
-func (h *Handler) ReaderRoutes(mux *http.ServeMux, guard func(string, http.Handler) http.Handler) {
+func (h *Handler) ReaderRoutes(mux router.Router, guard func(string, http.Handler) http.Handler) {
 	for path, route := range map[string]struct {
 		kind  string
 		serve http.HandlerFunc

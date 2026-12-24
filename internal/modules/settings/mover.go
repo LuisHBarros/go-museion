@@ -94,7 +94,10 @@ func (m *Mover) Running() bool {
 // ctx is only used to count the books to move. It returns ErrMoveRunning if a move
 // is running, ErrMoverStopped after Stop, and an error wrapping
 // storage.ErrUnknownBackend if target is not configured.
-func (m *Mover) Start(ctx context.Context, target string) (MoveStatus, error) {
+//
+// record runs once nothing else can stop the move from starting. If it fails, the move
+// does not start. It must not call m.
+func (m *Mover) Start(ctx context.Context, target string, record func() error) (MoveStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
@@ -110,6 +113,9 @@ func (m *Mover) Start(ctx context.Context, target string) (MoveStatus, error) {
 	if err != nil {
 		return MoveStatus{}, fmt.Errorf("count files to move: %w", err)
 	}
+	if err := record(); err != nil {
+		return MoveStatus{}, err
+	}
 	now := db.Now()
 	m.status = MoveStatus{State: MoveRunning, Target: target, Total: total, StartedAt: &now}
 	m.cancel, m.done = make(chan struct{}), make(chan struct{})
@@ -120,12 +126,19 @@ func (m *Mover) Start(ctx context.Context, target string) (MoveStatus, error) {
 }
 
 // Cancel stops the running move and returns its status once it has stopped, or
-// ErrNoMove.
-func (m *Mover) Cancel() (MoveStatus, error) {
+// ErrNoMove. record is as in Start: if it fails, the move goes on. It does not run for a
+// move that is being cancelled already.
+func (m *Mover) Cancel(record func() error) (MoveStatus, error) {
 	m.mu.Lock()
 	if m.status.State != MoveRunning {
 		defer m.mu.Unlock()
 		return m.status, ErrNoMove
+	}
+	if m.cancel != nil {
+		if err := record(); err != nil {
+			defer m.mu.Unlock()
+			return m.status, err
+		}
 	}
 	done := m.stopRunning()
 	m.mu.Unlock()

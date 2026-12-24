@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/router"
 )
 
 const defaultUsersPageSize = 50
@@ -17,9 +18,10 @@ const defaultUsersPageSize = 50
 //	PUT    /admin/users/{id}/disabled  {disabled} -> 200 user
 //	POST   /admin/users/{id}/password  {password} -> 204
 //	DELETE /admin/users/{id}                      -> 204
+//	GET    /admin/audit?limit=50&offset=0 -> 200 {items, total}, newest first
 //
 // 409 protects the last active sudo and the sudo's own account.
-func (h *Handler) adminRoutes(mux *http.ServeMux) {
+func (h *Handler) adminRoutes(mux router.Router) {
 	for pattern, serve := range map[string]http.HandlerFunc{
 		"GET /admin/users":                h.listUsers,
 		"POST /admin/users":               h.createUser,
@@ -27,6 +29,7 @@ func (h *Handler) adminRoutes(mux *http.ServeMux) {
 		"PUT /admin/users/{id}/disabled":  h.setDisabled,
 		"POST /admin/users/{id}/password": h.resetPassword,
 		"DELETE /admin/users/{id}":        h.deleteUser,
+		"GET /admin/audit":                h.listAudit,
 	} {
 		mux.Handle(pattern, h.RequireRole(RoleSudo, serve))
 	}
@@ -68,7 +71,7 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	u, err := h.svc.CreateUser(r.Context(), req.Username, req.Email, req.Password, req.Role)
+	u, err := h.svc.CreateUser(r.Context(), h.actor(r), req.Username, req.Email, req.Password, req.Role)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -88,7 +91,7 @@ func (h *Handler) setRole(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	u, err := h.svc.SetRole(r.Context(), id, req.Role)
+	u, err := h.svc.SetRole(r.Context(), h.actor(r), id, req.Role)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -113,7 +116,7 @@ func (h *Handler) setDisabled(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusBadRequest, "disabled is required")
 		return
 	}
-	u, err := h.svc.SetDisabled(r.Context(), actorID(r), id, *req.Disabled)
+	u, err := h.svc.SetDisabled(r.Context(), h.actor(r), id, *req.Disabled)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -133,7 +136,7 @@ func (h *Handler) resetPassword(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
-	if err := h.svc.ResetPassword(r.Context(), id, req.Password); err != nil {
+	if err := h.svc.ResetPassword(r.Context(), h.actor(r), id, req.Password); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -146,7 +149,7 @@ func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.DeleteUser(r.Context(), actorID(r), id); err != nil {
+	if err := h.svc.DeleteUser(r.Context(), h.actor(r), id); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -154,14 +157,14 @@ func (h *Handler) deleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// actorID returns the id of the sudo who makes the request.
-func actorID(r *http.Request) int64 {
+// actor returns the sudo who makes the request.
+func (h *Handler) actor(r *http.Request) Actor {
 	u, _ := UserFromContext(r.Context()) // RequireRole already checked it
-	return u.ID
+	return Actor{ID: u.ID, Username: u.Username, ClientIP: h.clientIP(r)}
 }
 
-// logAdmin records a change that sudo made. args must not hold a password.
+// logAdmin writes a change that sudo made to the server log too. args must not hold a password.
 func (h *Handler) logAdmin(r *http.Request, action string, targetID int64, args ...any) {
 	h.log.With(args...).InfoContext(r.Context(), "admin action",
-		"actor_id", actorID(r), "action", action, "target_id", targetID)
+		"actor_id", h.actor(r).ID, "action", action, "target_id", targetID)
 }

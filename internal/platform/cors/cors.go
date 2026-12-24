@@ -14,8 +14,9 @@ const (
 )
 
 // Middleware allows cross-origin requests from origins. An entry of "*"
-// allows any origin; that is safe enough here because authentication uses
-// bearer tokens, not cookies, so credentials are never sent automatically.
+// allows any origin; that is safe enough here. Browsers do not send the session
+// cookie from other sites, since it is SameSite=Strict, nor let them read an answer to a
+// request with cookies, since Access-Control-Allow-Credentials is never sent.
 // With no origins, it returns next unchanged.
 func Middleware(origins []string, next http.Handler) http.Handler {
 	if len(origins) == 0 {

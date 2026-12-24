@@ -1,0 +1,37 @@
+meta {
+  name: Add bookmark
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/library/books/:id/bookmarks
+  body: json
+  auth: inherit
+}
+
+params:path {
+  id: {{bookId}}
+}
+
+body:json {
+  {
+    "locator": "cfi:epubcfi(/6/2)",
+    "percent": 0,
+    "note": "The start"
+  }
+}
+
+assert {
+  res.status: eq 201
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("bookmarkId", res.body.id);
+  }
+}
+
+docs {
+  422 above 1,000 bookmarks in one book.
+}

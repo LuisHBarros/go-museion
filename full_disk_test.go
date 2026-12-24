@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/modules/ingest"
 	"go-museion/internal/modules/library/api"
 	"go-museion/internal/modules/settings"
@@ -89,8 +90,9 @@ func moveToFullDisk(t *testing.T, m *moveTest, full *limit.Disk) {
 	t.Helper()
 	m.add(storage.BackendS3, "first")
 	m.add(storage.BackendS3, "second")
+	sudo := authapi.WithPrincipal(t.Context(), authapi.Principal{UserID: 1, Username: "root", Role: authapi.RoleSudo})
 	svc := settings.NewService(m.server.conn, m.server.dialect, m.registry, m.lib, full, slog.New(slog.DiscardHandler))
-	if _, err := svc.StartMove(t.Context(), storage.BackendLocal); err != nil {
+	if _, err := svc.StartMove(sudo, storage.BackendLocal); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return svc.MoveStatus().State != settings.MoveRunning })
