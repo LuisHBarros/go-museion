@@ -125,3 +125,15 @@ func deferClose(m dsl.Matcher) {
 		At(m["f"]).
 		Report(`defer the Close of $f, or return it, right after checking $err`)
 }
+
+// logDuration wants the unit of a duration in the name of its field. slog.Duration writes
+// 230.312µs as text, but 230312 as JSON: nanoseconds, which nothing says. Tests are exempt.
+//
+// It does not see a duration passed as a plain value, as in log.Info("m", "took", d).
+func logDuration(m dsl.Matcher) {
+	m.Import("log/slog")
+
+	m.Match(`slog.Duration($name, $d)`).
+		Where(!m.File().Name.Matches(`_test\.go$`)).
+		Report(`use slog.Float64("..._ms", ...): in JSON, slog.Duration is nanoseconds without a unit`)
+}

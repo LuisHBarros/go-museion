@@ -657,7 +657,7 @@ its files, or newer, no longer matches them. Try a restore once before you need 
 ### Monitoring
 
 **Logs** go to stderr, one line per request with its method, route, status, bytes,
-duration and `request_id`. The path and the query string are never logged, as the
+`duration_ms` and `request_id`. The path and the query string are never logged, as the
 query has the signature of signed links. Every line about a request has its id, which
 the answer has too, as `X-Request-ID`. A proxy may choose the id: at most 64 letters,
 digits or dashes. Health checks only show with `LOG_LEVEL=debug`.

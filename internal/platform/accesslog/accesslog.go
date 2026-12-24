@@ -77,7 +77,8 @@ func Middleware(log *slog.Logger, observe Observer, next http.Handler) http.Hand
 				level = slog.LevelDebug
 			}
 			log.LogAttrs(r.Context(), level, "request", slog.String("method", method), slog.String("route", route),
-				slog.Int("status", status), slog.Int64("bytes", rec.bytes), slog.Duration("duration", took))
+				slog.Int("status", status), slog.Int64("bytes", rec.bytes),
+				slog.Float64("duration_ms", float64(took)/float64(time.Millisecond)))
 		}()
 		next.ServeHTTP(rec, r)
 		status = rec.code()
