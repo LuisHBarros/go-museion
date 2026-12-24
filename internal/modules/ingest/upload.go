@@ -27,12 +27,15 @@ const (
 	maxOverheadBytes  = 1 << 20 // multipart headers and fields
 )
 
+// internalError is all that a client learns of a failure that is not its own.
+const internalError = "internal error"
+
 // What an upload reports for each file that was not added.
 const (
 	resultDuplicate   = "duplicate"
 	resultTooLarge    = "too large"
 	resultUnsupported = "unsupported format"
-	resultInternal    = "internal error"
+	resultInternal    = internalError
 	resultDiskFull    = "not enough free disk space"
 	resultLibraryFull = "the library is full"
 )
@@ -243,7 +246,7 @@ func (h *Handler) retryCovers(w http.ResponseWriter, r *http.Request) {
 	n, err := h.svc.RetryCovers(r.Context())
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "could not retry the covers", "err", err)
-		httpjson.Error(w, http.StatusInternalServerError, "internal error")
+		httpjson.Error(w, http.StatusInternalServerError, internalError)
 		return
 	}
 	httpjson.Write(w, http.StatusAccepted, struct {
@@ -268,7 +271,7 @@ func (h *Handler) scan(w http.ResponseWriter, r *http.Request) {
 		httpjson.Error(w, http.StatusInsufficientStorage, "the scan stopped: there is no room for more books")
 	case err != nil:
 		h.log.ErrorContext(r.Context(), "scan failed", "err", err)
-		httpjson.Error(w, http.StatusInternalServerError, "internal error")
+		httpjson.Error(w, http.StatusInternalServerError, internalError)
 	default:
 		httpjson.Write(w, http.StatusOK, res)
 	}

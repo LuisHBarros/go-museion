@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -55,22 +56,7 @@ func TestLoadParallelUploads(t *testing.T) {
 			padding := make([]byte, loadBookMB<<20)
 			_, _ = rand.NewChaCha8([32]byte{byte(i)}).Read(padding)
 			book := zipFile(t, testFile{"1.png", covers[min(i/loadCovers, 1)]}, testFile{"padding.bin", padding})
-			for {
-				status, err := loadUpload(t, url, token, book)
-				switch {
-				case err != nil || status == http.StatusServiceUnavailable: // refused, maybe while it still sends
-					refused.Add(1)
-					time.Sleep(100 * time.Millisecond)
-				case status == http.StatusCreated:
-					return
-				default:
-					t.Errorf("client %d: upload = %d", i, status)
-					return
-				}
-				if t.Context().Err() != nil || cmd.ProcessState != nil {
-					return
-				}
-			}
+			refused.Add(uploadUntilAdded(t, cmd, url, token, book))
 		})
 	}
 	clients.Wait()
@@ -95,6 +81,26 @@ func TestLoadParallelUploads(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("server: %v, want a clean exit", err)
 	}
+}
+
+// uploadUntilAdded uploads book to the server of cmd until it is not refused any more, and
+// returns how often it was.
+func uploadUntilAdded(t *testing.T, cmd *exec.Cmd, url, token string, book []byte) (refused int64) {
+	t.Helper()
+	for t.Context().Err() == nil && cmd.ProcessState == nil {
+		status, err := loadUpload(t, url, token, book)
+		switch {
+		case err != nil || status == http.StatusServiceUnavailable: // refused, maybe while it still sends
+			refused++
+			time.Sleep(100 * time.Millisecond)
+		case status == http.StatusCreated:
+			return refused
+		default:
+			t.Errorf("upload = %d", status)
+			return refused
+		}
+	}
+	return refused
 }
 
 func waitForCover(t *testing.T, url, token string, id int) {
