@@ -99,7 +99,8 @@ type Books interface {
 
 // RequireReader returns a guard for one kind of book resource. It lets a request
 // through with a bearer token, or with a link signed for that resource of the book
-// that has the id now, as books tells.
+// that has the id now, as books tells. The handler must then read that book and no
+// other: api.LinkedBook has its uid.
 func (h *Handler) RequireReader(books Books) func(kind string, next http.Handler) http.Handler {
 	return func(kind string, next http.Handler) http.Handler {
 		bearer := h.RequireAuth(next)
@@ -109,7 +110,7 @@ func (h *Handler) RequireReader(books Books) func(kind string, next http.Handler
 				return
 			}
 			w.Header().Set("Referrer-Policy", "no-referrer")
-			user, err := h.signedUser(r, kind, books)
+			user, bookUID, err := h.checkLink(r, kind, books)
 			if errors.Is(err, ErrUserNotFound) {
 				bearer.ServeHTTP(w, withoutSignature(r))
 				return
@@ -118,7 +119,8 @@ func (h *Handler) RequireReader(books Books) func(kind string, next http.Handler
 				h.fail(w, r, err)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, user)))
+			ctx := api.WithLinkedBook(context.WithValue(r.Context(), ctxKey{}, user), bookUID)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
@@ -133,34 +135,34 @@ func withoutSignature(r *http.Request) *http.Request {
 	return r
 }
 
-// signedUser returns the user a link was signed for, or ErrUserNotFound if the link is
-// not valid, whatever the reason.
-func (h *Handler) signedUser(r *http.Request, kind string, books Books) (*User, error) {
+// checkLink returns the user a link was signed for and the uid of its book, or
+// ErrUserNotFound if the link is not valid, whatever the reason.
+func (h *Handler) checkLink(r *http.Request, kind string, books Books) (user *User, bookUID string, err error) {
 	q := r.URL.Query()
 	userID, e1 := strconv.ParseInt(q.Get("uid"), 10, 64)
 	id, e2 := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	exp, e3 := strconv.ParseInt(q.Get("exp"), 10, 64)
 	if e1 != nil || e2 != nil || e3 != nil || exp <= time.Now().Unix() {
-		return nil, ErrUserNotFound
+		return nil, "", ErrUserNotFound
 	}
 	key, err := h.svc.readerKey(r.Context())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	bookUID, err := books.BookUID(r.Context(), id)
+	bookUID, err = books.BookUID(r.Context(), id)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if bookUID == "" || !hmac.Equal([]byte(signature(key, userID, id, bookUID, kind, exp)), []byte(q.Get("sig"))) {
-		return nil, ErrUserNotFound
+		return nil, "", ErrUserNotFound
 	}
-	user, err := NewRepository(h.svc.conn, h.svc.dialect).GetUserByID(r.Context(), userID)
+	user, err = NewRepository(h.svc.conn, h.svc.dialect).GetUserByID(r.Context(), userID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// SQLite can reuse a deleted user's row ID.
 	if user.Disabled() || user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
-		return nil, ErrUserNotFound
+		return nil, "", ErrUserNotFound
 	}
-	return user, nil
+	return user, bookUID, nil
 }

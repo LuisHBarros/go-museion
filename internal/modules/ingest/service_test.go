@@ -56,8 +56,8 @@ func TestIngestCreatesBook(t *testing.T) {
 	if string(f.covers.jobs[1]) != "page one" {
 		t.Errorf("enqueued cover = %q", f.covers.jobs[1])
 	}
-	if f.covers.sum != got.SHA256 {
-		t.Errorf("cover enqueued for hash %q, want %q", f.covers.sum, got.SHA256)
+	if want := "uid of " + got.SHA256; f.covers.uid != want {
+		t.Errorf("cover enqueued for %q, want %q", f.covers.uid, want)
 	}
 	f.checkNoTemp(t)
 }

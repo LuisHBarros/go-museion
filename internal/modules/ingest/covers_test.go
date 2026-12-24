@@ -33,6 +33,8 @@ type coverFakeStore struct {
 	objects map[string][]byte
 	failPut string        // key whose Put fails
 	block   chan struct{} // if set, Put waits until it is closed
+
+	existsErr error
 }
 
 func (s *coverFakeStore) Put(ctx context.Context, key string, r io.Reader, size int64) error {
@@ -58,6 +60,13 @@ func (s *coverFakeStore) Put(ctx context.Context, key string, r io.Reader, size 
 	return nil
 }
 
+func (s *coverFakeStore) Exists(_ context.Context, key string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.objects[key]
+	return ok, s.existsErr
+}
+
 func (s *coverFakeStore) Delete(ctx context.Context, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,35 +89,24 @@ func (s *coverFakeStore) keys() []string {
 type coverFakeCatalog struct {
 	api.Catalog
 
-	mu       sync.Mutex
-	covers   map[int64]string // keys by book
-	backends map[int64]string // of the covers
-	err      error
-	gone     bool   // the books were deleted, and their ids may be of other books
-	replaced bool   // the same, but only once a job has checked its book
-	onLookup func() // runs after BookIDBySHA256 has its answer
+	mu         sync.Mutex
+	covers     map[int64]string // keys by book
+	backends   map[int64]string // of the covers
+	err        error            // of SetCover
+	filesErr   error            // of BookFiles
+	replaced   bool             // the books were deleted, and their ids are of other books
+	afterFiles func()           // runs after BookFiles has its answer
 }
 
-// coverSum stands for the hash of a book.
-func coverSum(bookID int64) string { return strconv.FormatInt(bookID, 10) }
-
-func (c *coverFakeCatalog) BookIDBySHA256(_ context.Context, sum string) (int64, bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	id, err := strconv.ParseInt(sum, 10, 64)
-	found := !c.gone
-	if c.onLookup != nil {
-		c.onLookup()
-	}
-	return id, found, err
-}
+// coverUID is the uid of the book that got this id first.
+func coverUID(bookID int64) string { return "uid" + strconv.FormatInt(bookID, 10) }
 
 // uid returns the uid of the book that has this id now.
 func (c *coverFakeCatalog) uid(bookID int64) string {
-	if c.gone || c.replaced {
+	if c.replaced {
 		return "next" + strconv.FormatInt(bookID, 10)
 	}
-	return "uid" + strconv.FormatInt(bookID, 10)
+	return coverUID(bookID)
 }
 
 func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, bookUID, key, backend string) error {
@@ -128,7 +126,11 @@ func (c *coverFakeCatalog) SetCover(ctx context.Context, bookID int64, bookUID, 
 func (c *coverFakeCatalog) BookFiles(_ context.Context, bookID int64) (api.StoredFiles, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return api.StoredFiles{BookID: bookID, BookUID: c.uid(bookID), CoverKey: c.covers[bookID], CoverBackend: c.backends[bookID]}, nil
+	files := api.StoredFiles{BookID: bookID, BookUID: c.uid(bookID), CoverKey: c.covers[bookID], CoverBackend: c.backends[bookID]}
+	if c.afterFiles != nil {
+		c.afterFiles()
+	}
+	return files, c.filesErr
 }
 
 type coverFixture struct {
@@ -155,11 +157,23 @@ func newCoverFixture(workers int) *coverFixture {
 	return f
 }
 
+// addCover gives the book 1, whose uid is uid, a cover on the local backend and returns
+// the keys of both sizes.
+func (f *coverFixture) addCover(uid string) (keys []string) {
+	for _, width := range []int{api.CoverSmallWidth, api.CoverLargeWidth} {
+		key := api.CoverKey(uid, width)
+		f.store.objects[key] = []byte("of " + uid)
+		keys = append(keys, key)
+	}
+	f.catalog.covers[1], f.catalog.backends[1] = keys[1], storage.BackendLocal
+	return keys
+}
+
 // coverRunAll processes the images as the covers of books 1, 2 and so on.
 func (f *coverFixture) coverRunAll(t *testing.T, images ...[]byte) {
 	t.Helper()
 	for i, img := range images {
-		if !f.queue.Enqueue(t.Context(), int64(i+1), coverSum(int64(i+1)), img) {
+		if !f.queue.Enqueue(t.Context(), int64(i+1), coverUID(int64(i+1)), img) {
 			t.Fatalf("image %d was not queued", i+1)
 		}
 	}
@@ -351,6 +365,8 @@ func TestCoverQueueCleansUpAfterFailure(t *testing.T) {
 		{"SetCover", func(f *coverFixture) { f.catalog.err = api.ErrNotFound }, "library: not found"},
 		{"first Put", func(f *coverFixture) { f.store.failPut = "covers/uid1/300.jpg" }, "disk full"},
 		{"second Put", func(f *coverFixture) { f.store.failPut = "covers/uid1/600.jpg" }, "disk full"},
+		{"look for the old one", func(f *coverFixture) { f.store.existsErr = errors.New("no network") }, "no network"},
+		{"BookFiles", func(f *coverFixture) { f.catalog.filesErr = errors.New("database gone") }, "database gone"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -370,6 +386,28 @@ func TestCoverQueueCleansUpAfterFailure(t *testing.T) {
 	}
 }
 
+// A failure only deletes what the job added. The cover that the book shows must stay.
+func TestCoverQueueKeepsTheOldCoverAfterFailure(t *testing.T) {
+	for name, fail := range map[string]func(*coverFixture){
+		"first Put":  func(f *coverFixture) { f.store.failPut = "covers/uid1/300.jpg" },
+		"second Put": func(f *coverFixture) { f.store.failPut = "covers/uid1/600.jpg" },
+		"SetCover":   func(f *coverFixture) { f.catalog.err = errors.New("database gone") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(1)
+			want := f.addCover("uid1")
+			fail(f)
+			f.coverRunAll(t, coverPNG(t, 10, 10, color.Black))
+			if got := f.store.keys(); !slices.Equal(got, want) {
+				t.Errorf("stored %q, want %q", got, want)
+			}
+			if f.logs.Len() == 0 {
+				t.Error("failure was not logged")
+			}
+		})
+	}
+}
+
 func TestNewCoverQueueClampsWorkers(t *testing.T) {
 	for workers, want := range map[int]int{-1: 1, 0: 1, 1: 1, 2: 2, 50: 2} {
 		if got := newCoverFixture(workers).queue.workers; got != want {
@@ -383,7 +421,7 @@ func coverFill(t *testing.T, f *coverFixture) {
 	t.Helper()
 	img := coverPNG(t, 2, 2, color.Black)
 	for i := range coverQueueSize {
-		if !f.queue.Enqueue(t.Context(), int64(i+1), coverSum(int64(i+1)), img) {
+		if !f.queue.Enqueue(t.Context(), int64(i+1), coverUID(int64(i+1)), img) {
 			t.Fatalf("image %d was not queued", i+1)
 		}
 	}
@@ -394,7 +432,7 @@ func TestCoverQueueFullTimesOut(t *testing.T) {
 		f := newCoverFixture(1)
 		coverFill(t, f)
 		start := time.Now()
-		if f.queue.Enqueue(t.Context(), 99, coverSum(99), nil) {
+		if f.queue.Enqueue(t.Context(), 99, coverUID(99), nil) {
 			t.Error("Enqueue on a full queue succeeded")
 		}
 		if d := time.Since(start); d != 10*time.Second {
@@ -413,7 +451,7 @@ func TestCoverQueueFullStopsOnCancel(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		start := time.Now()
-		if f.queue.Enqueue(ctx, 99, coverSum(99), nil) {
+		if f.queue.Enqueue(ctx, 99, coverUID(99), nil) {
 			t.Error("Enqueue on a full queue succeeded")
 		}
 		if d := time.Since(start); d != time.Second {
@@ -435,7 +473,7 @@ func TestCoverQueueWaitsForASlot(t *testing.T) {
 			defer close(done)
 			f.queue.Run(ctx)
 		})
-		if !f.queue.Enqueue(t.Context(), 99, coverSum(99), coverPNG(t, 2, 2, color.Black)) {
+		if !f.queue.Enqueue(t.Context(), 99, coverUID(99), coverPNG(t, 2, 2, color.Black)) {
 			t.Error("Enqueue did not wait for the worker")
 		}
 		cancel()
@@ -458,7 +496,7 @@ func TestCoverQueueFinishesOnCancel(t *testing.T) {
 			f.queue.Run(ctx)
 		}()
 		for id := range int64(5) {
-			if !f.queue.Enqueue(t.Context(), id, coverSum(id), coverPNG(t, 2, 2, color.Black)) {
+			if !f.queue.Enqueue(t.Context(), id, coverUID(id), coverPNG(t, 2, 2, color.Black)) {
 				t.Fatalf("image %d was not queued", id)
 			}
 		}
@@ -479,7 +517,7 @@ func TestCoverQueueFinishesOnCancel(t *testing.T) {
 			t.Errorf("unexpected log output:\n%s", f.logs)
 		}
 		// Nobody would process it any more.
-		if f.queue.Enqueue(t.Context(), 99, coverSum(99), nil) {
+		if f.queue.Enqueue(t.Context(), 99, coverUID(99), nil) {
 			t.Error("Enqueue after Run has stopped succeeded")
 		}
 	})
@@ -498,7 +536,7 @@ func TestCoverQueueConcurrentShutdown(t *testing.T) {
 	for worker := range int64(8) {
 		wg.Go(func() {
 			for i := range int64(50) {
-				if f.queue.Enqueue(t.Context(), worker*100+i, coverSum(worker*100+i), img) {
+				if f.queue.Enqueue(t.Context(), worker*100+i, coverUID(worker*100+i), img) {
 					mu.Lock()
 					accepted++
 					mu.Unlock()
@@ -516,26 +554,29 @@ func TestCoverQueueConcurrentShutdown(t *testing.T) {
 	}
 }
 
-// SQLite gives the id of a deleted book to the next one, whose cover must stay
-// whenever that happens.
+// SQLite gives the id of a deleted book to the next one, which can be the same file
+// imported again. Its cover must stay whenever that happens, also if the storage fails.
 func TestCoverQueueSkipsReplacedBook(t *testing.T) {
-	for name, replace := range map[string]func(*coverFakeCatalog){
-		"before the job": func(c *coverFakeCatalog) { c.gone = true },
-		"during the job": func(c *coverFakeCatalog) { c.onLookup = func() { c.replaced = true } },
+	for name, setUp := range map[string]func(*coverFixture){
+		"before the job": func(f *coverFixture) { f.catalog.replaced = true },
+		"during the job": func(f *coverFixture) { f.catalog.afterFiles = func() { f.catalog.replaced = true } },
+		"before the job, failing Put": func(f *coverFixture) {
+			f.catalog.replaced = true
+			f.store.failPut = "covers/next1/300.jpg"
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(1)
-			f.store.objects["covers/next1/600.jpg"] = []byte("of the next book 1")
-			f.catalog.covers[1], f.catalog.backends[1] = "covers/next1/600.jpg", storage.BackendLocal
-			replace(f.catalog)
+			next := f.addCover("next1")
+			setUp(f)
 			f.coverRunAll(t, coverPNG(t, 10, 10, color.Black))
-			if got := f.store.keys(); !slices.Equal(got, []string{"covers/next1/600.jpg"}) {
+			if got := f.store.keys(); !slices.Equal(got, next) {
 				t.Errorf("stored %q, want only the cover of the next book", got)
 			}
-			if got := string(f.store.objects["covers/next1/600.jpg"]); got != "of the next book 1" {
-				t.Errorf("the cover of the next book was replaced by %d bytes", len(got))
+			if a, b := string(f.store.objects[next[0]]), string(f.store.objects[next[1]]); a != "of next1" || b != "of next1" {
+				t.Errorf("the cover of the next book was replaced by %d and %d bytes", len(a), len(b))
 			}
-			if got := f.catalog.covers[1]; got != "covers/next1/600.jpg" {
+			if got := f.catalog.covers[1]; got != next[1] {
 				t.Errorf("cover key = %q, want the one of the next book", got)
 			}
 		})

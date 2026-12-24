@@ -25,19 +25,21 @@ const (
 	headBytes   = 512 // enough for detect
 )
 
-// Covers makes the cover of a book from an image, in the background. sha256 is the
-// hash of the book's file. Enqueue returns false if it cannot take the image.
+// Covers makes the cover of a book from an image, in the background. bookUID is the uid
+// the book got when it was imported. Enqueue returns false if it cannot take the image.
 // CoverQueue implements it.
 type Covers interface {
-	Enqueue(ctx context.Context, bookID int64, sha256 string, image []byte) bool
+	Enqueue(ctx context.Context, bookID int64, bookUID string, image []byte) bool
 }
 
 // Stores gives the storage backends: the active one, where new files go, and the
-// others by name, which hold files stored before the active one changed.
+// others by name, which hold files stored before the active one changed. LockKey keeps
+// others, such as a move between backends, away from a key until unlock is called.
 // *storage.Registry implements it.
 type Stores interface {
 	Active() (name string, store storage.Storage)
 	Get(name string) (storage.Storage, error)
+	LockKey(key string) (unlock func())
 }
 
 // Options configure a Service. TempDir holds each file while it is checked; no
@@ -151,17 +153,17 @@ func (s *Service) Ingest(ctx context.Context, src Source, genreIDs []int64) (boo
 		return 0, err
 	}
 
-	bookID, cover, err := s.add(ctx, f, genreIDs)
+	added, err := s.add(ctx, f, genreIDs)
 	if err != nil {
 		return 0, err
 	}
-	if len(cover) > 0 {
+	if len(added.image) > 0 {
 		// Without the cancellation of ctx: the book exists now, so a later scan
 		// would skip the file and never make up for a lost cover. Enqueue limits
 		// its wait, and logs a failure itself.
-		s.covers.Enqueue(context.WithoutCancel(ctx), bookID, f.sha256(), cover)
+		s.covers.Enqueue(context.WithoutCancel(ctx), added.bookID, added.bookUID, added.image)
 	}
-	return bookID, nil
+	return added.bookID, nil
 }
 
 // maxBytes is the maximum size of a file now.
@@ -210,14 +212,15 @@ func (s *Service) receive(ctx context.Context, tmp *os.File, src Source, maxByte
 	return &received{file: tmp, name: src.Name, size: size, sum: [sha256.Size]byte(hash.Sum(nil)), format: format}, nil
 }
 
-// add creates the book of f unless the library has it, and returns its cover.
-func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookID int64, cover []byte, err error) {
+// add creates the book of f unless the library has it, and returns the job for its
+// cover, without an image if the file has none.
+func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (coverJob, error) {
 	lock := &s.locks[f.sum[0]]
 	lock.Lock()
 	defer lock.Unlock()
 
 	if err := s.checkNew(ctx, f.sha256()); err != nil {
-		return 0, nil, err
+		return coverJob{}, err
 	}
 	meta := s.parse(ctx, f)
 	d := buildDraft(meta, f.name)
@@ -226,8 +229,8 @@ func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookI
 	d.SHA256 = f.sha256()
 	d.SizeBytes = f.size
 	d.GenreIDs = genreIDs
-	bookID, err = s.storeAndImport(ctx, f, d)
-	return bookID, meta.Cover, err
+	bookID, bookUID, err := s.storeAndImport(ctx, f, d)
+	return coverJob{bookID: bookID, bookUID: bookUID, image: meta.Cover}, err
 }
 
 // checkNew returns a *DuplicateError if there is a book with this hash.
@@ -267,27 +270,31 @@ func (s *Service) parse(ctx context.Context, f *received) (meta *metadata.Metada
 // the whole import, so a failed one is cleaned up where its file went even if
 // the active backend changes meanwhile. A file already on that backend under
 // the key may be another book's, so it is never deleted. Files on the other
-// backends are not touched.
-func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDraft) (int64, error) {
+// backends are not touched. It holds the lock of the key, or a move of a deleted book
+// with the same file could delete what is stored here before the new book has it.
+func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDraft) (bookID int64, bookUID string, err error) {
+	unlock := s.stores.LockKey(d.StorageKey)
+	defer unlock()
+
 	backend, store := s.stores.Active()
 	d.StorageBackend = backend
 	existed, err := store.Exists(ctx, d.StorageKey)
 	if err != nil {
-		return 0, fmt.Errorf("ingest: look up file: %w", err)
+		return 0, "", fmt.Errorf("ingest: look up file: %w", err)
 	}
 	if err := store.Put(ctx, d.StorageKey, io.NewSectionReader(f.file, 0, f.size), f.size); err != nil {
-		return 0, fmt.Errorf("ingest: store file: %w", err)
+		return 0, "", fmt.Errorf("ingest: store file: %w", err)
 	}
-	id, err := s.catalog.ImportBook(ctx, d)
+	bookID, bookUID, err = s.catalog.ImportBook(ctx, d)
 	if err == nil {
-		return id, nil
+		return bookID, bookUID, nil
 	}
 
 	// The request may be what was cancelled, so clean up without its context.
 	ctx = context.WithoutCancel(ctx)
 	newErr := s.checkNew(ctx, d.SHA256)
 	if _, duplicate := errors.AsType[*DuplicateError](newErr); duplicate && errors.Is(err, api.ErrExists) {
-		return 0, newErr // another process was faster
+		return 0, "", newErr // another process was faster
 	}
 	// Any doubt about whether a book uses the file means it stays.
 	if !existed && newErr == nil && !errors.Is(err, api.ErrExists) {
@@ -295,7 +302,7 @@ func (s *Service) storeAndImport(ctx context.Context, f *received, d api.BookDra
 			s.log.ErrorContext(ctx, "could not remove the file of a failed import", "backend", backend, "key", d.StorageKey, "err", delErr)
 		}
 	}
-	return 0, fmt.Errorf("ingest: import book: %w", err)
+	return 0, "", fmt.Errorf("ingest: import book: %w", err)
 }
 
 // sourceReader reads r until cancelled, the Err method of a context, returns an

@@ -33,7 +33,7 @@ func TestImportBookBackend(t *testing.T) {
 func TestUpdateKeepsBackends(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	if err := a.svc.MoveFile(t.Context(), b.ID, b.StorageKey, api.BackendLocal, api.BackendS3); err != nil {
+	if err := a.svc.MoveFile(t.Context(), a.files(t, b.ID), api.BackendS3); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.svc.SetCover(t.Context(), b.ID, b.UID, "c.jpg", api.BackendS3); err != nil {
@@ -96,8 +96,13 @@ func TestMoveFileAndCover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkMove(t, "storage_backend", b.ID, b.StorageKey, a.svc.MoveFile)
-	checkMove(t, "cover_backend", b.ID, coverKey, a.svc.MoveCover)
+	files := a.files(t, b.ID)
+	checkMove(t, "storage_backend", files, a.svc.MoveFile, func(f *api.StoredFiles) (key, backend *string) {
+		return &f.StorageKey, &f.StorageBackend
+	})
+	checkMove(t, "cover_backend", files, a.svc.MoveCover, func(f *api.StoredFiles) (key, backend *string) {
+		return &f.CoverKey, &f.CoverBackend
+	})
 	got, err := a.svc.Books.Get(t.Context(), b.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -109,30 +114,42 @@ func TestMoveFileAndCover(t *testing.T) {
 	}
 }
 
-type moveFunc func(ctx context.Context, id int64, key, from, to string) error
+type moveFunc func(ctx context.Context, book api.StoredFiles, to string) error
 
-// checkMove moves the key of the book from local to s3, after the moves that must be
-// refused.
-func checkMove(t *testing.T, field string, id int64, key string, move moveFunc) {
+// checkMove moves book from local to s3, after the moves that must be refused. fields
+// returns where a StoredFiles has the key and the backend that move uses.
+func checkMove(t *testing.T, field string, book api.StoredFiles, move moveFunc, fields func(*api.StoredFiles) (key, backend *string)) {
 	t.Helper()
 	const local, s3 = api.BackendLocal, api.BackendS3
+	with := func(id int64, uid, key, backend string) api.StoredFiles {
+		b := book
+		b.BookID, b.BookUID = id, uid
+		k, from := fields(&b)
+		*from = backend
+		if key != "" {
+			*k = key
+		}
+		return b
+	}
+	id, uid := book.BookID, book.BookUID
 	for _, tt := range []struct {
-		name          string
-		id            int64
-		key, from, to string
-		want          error
+		name string
+		book api.StoredFiles
+		to   string
+		want error
 	}{
-		{"another key", id, "other", local, s3, api.ErrChanged},
-		{"another backend", id, key, s3, local, api.ErrChanged},
-		{"unknown book", 99, key, local, s3, api.ErrNotFound},
-		{"as recorded", id, key, local, s3, nil},
-		{"moved already", id, key, local, s3, api.ErrChanged},
+		{"another key", with(id, uid, "other", local), s3, api.ErrChanged},
+		{"another backend", with(id, uid, "", s3), local, api.ErrChanged},
+		{"the book that had the id before", with(id, "before", "", local), s3, api.ErrChanged},
+		{"unknown book", with(99, uid, "", local), s3, api.ErrNotFound},
+		{"as recorded", with(id, uid, "", local), s3, nil},
+		{"moved already", with(id, uid, "", local), s3, api.ErrChanged},
 	} {
-		if err := move(t.Context(), tt.id, tt.key, tt.from, tt.to); !errors.Is(err, tt.want) {
+		if err := move(t.Context(), tt.book, tt.to); !errors.Is(err, tt.want) {
 			t.Errorf("%s, %s: %v, want %v", field, tt.name, err, tt.want)
 		}
 	}
-	for _, err := range []error{move(t.Context(), id, key, "", s3), move(t.Context(), id, key, s3, "")} {
+	for _, err := range []error{move(t.Context(), with(id, uid, "", ""), s3), move(t.Context(), with(id, uid, "", s3), "")} {
 		if inputErr, ok := errors.AsType[*api.InputError](err); !ok || inputErr.Error() != field+" must be local or s3" {
 			t.Errorf("empty %s: %v, want an input error", field, err)
 		}
@@ -245,7 +262,7 @@ func TestFilesDatabaseErrors(t *testing.T) {
 	_, filesErr := a.svc.BookFiles(t.Context(), 1)
 	_, listErr := a.svc.FilesToMove(t.Context(), api.BackendS3, 0, 10)
 	_, countErr := a.svc.CountFilesToMove(t.Context(), api.BackendS3)
-	fileErr := a.svc.MoveFile(t.Context(), 1, "k", api.BackendLocal, api.BackendS3)
+	fileErr := a.svc.MoveFile(t.Context(), api.StoredFiles{BookID: 1, BookUID: "uid", StorageKey: "k", StorageBackend: api.BackendLocal}, api.BackendS3)
 	coverErr := a.svc.SetCover(t.Context(), 1, "uid", "c.jpg", api.BackendS3)
 	for _, err := range []error{uidErr, filesErr, listErr, countErr, fileErr, coverErr} {
 		if err == nil || errors.Is(err, api.ErrNotFound) {

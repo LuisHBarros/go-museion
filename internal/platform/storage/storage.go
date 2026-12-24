@@ -40,14 +40,15 @@ type Storage interface {
 
 // checkCall returns an error if the key is not valid or ctx is already done.
 func checkCall(ctx context.Context, key string) error {
-	if !validKey(key) {
+	if !ValidKey(key) {
 		return fmt.Errorf("%w: %q", ErrInvalidKey, key)
 	}
 	return ctx.Err()
 }
 
-// validKey reports whether key is a slash-separated path in its simplest form.
-func validKey(key string) bool {
+// ValidKey reports whether key is a slash-separated path in its simplest form. Every
+// method of a Storage returns ErrInvalidKey for one that is not.
+func ValidKey(key string) bool {
 	// fs.ValidPath refuses empty, absolute and unclean paths, but allows ".".
 	return fs.ValidPath(key) && key != "." && !strings.ContainsAny(key, "\\\x00")
 }

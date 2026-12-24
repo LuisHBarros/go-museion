@@ -52,24 +52,24 @@ func (c *memCatalog) BookIDBySHA256(ctx context.Context, sum string) (int64, boo
 	return int64(i + 1), i >= 0, nil
 }
 
-func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (int64, error) {
+func (c *memCatalog) ImportBook(ctx context.Context, d api.BookDraft) (id int64, uid string, err error) {
 	if c.onImport != nil {
 		c.onImport()
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.imports++
 	if c.importErr != nil {
-		return 0, c.importErr
+		return 0, "", c.importErr
 	}
 	if slices.Contains(d.GenreIDs, 404) {
-		return 0, &api.InputError{Field: "genre_ids", Reason: "has an unknown genre"}
+		return 0, "", &api.InputError{Field: "genre_ids", Reason: "has an unknown genre"}
 	}
 	c.books = append(c.books, d)
-	return int64(len(c.books)), nil
+	return int64(len(c.books)), "uid of " + d.SHA256, nil
 }
 
 func (c *memCatalog) SetCover(context.Context, int64, string, string, string) error { return nil }
@@ -144,13 +144,13 @@ type memCovers struct {
 	mu   sync.Mutex
 	jobs map[int64][]byte
 	ctx  context.Context // of the last call
-	sum  string
+	uid  string
 }
 
-func (c *memCovers) Enqueue(ctx context.Context, bookID int64, sum string, image []byte) bool {
+func (c *memCovers) Enqueue(ctx context.Context, bookID int64, uid string, image []byte) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ctx, c.sum = ctx, sum
+	c.ctx, c.uid = ctx, uid
 	c.jobs[bookID] = image
 	return true
 }

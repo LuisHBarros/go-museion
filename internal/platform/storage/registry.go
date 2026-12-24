@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"sync"
 )
 
@@ -24,11 +25,30 @@ type Registry struct {
 	backends map[string]Storage
 	active   string
 	onError  ErrorObserver // may be nil
+
+	keySeed  maphash.Seed
+	keyLocks [256]sync.Mutex // see LockKey; keys share them
 }
 
 // NewRegistry returns a Registry with local as the BackendLocal backend, active.
 func NewRegistry(local Storage) *Registry {
-	return &Registry{backends: map[string]Storage{BackendLocal: local}, active: BackendLocal}
+	return &Registry{
+		backends: map[string]Storage{BackendLocal: local}, active: BackendLocal,
+		keySeed: maphash.MakeSeed(),
+	}
+}
+
+// LockKey waits until nobody else holds the lock of key, on any backend, and takes it.
+// Storing an object and recording who owns it are two steps, and so are recording that it
+// moved and deleting the old one. Whoever does either holds the lock for both steps, so
+// that one never deletes what the other has just stored. Call unlock once, and do not
+// lock a second key before: two keys can share a lock.
+//
+// It only knows this process. Servers that share a database do not see each other's.
+func (r *Registry) LockKey(key string) (unlock func()) {
+	lock := &r.keyLocks[maphash.String(r.keySeed, key)%uint64(len(r.keyLocks))]
+	lock.Lock()
+	return lock.Unlock
 }
 
 // NewObservedRegistry is NewRegistry, with onError told of the errors of every backend.

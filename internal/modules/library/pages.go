@@ -133,6 +133,5 @@ func servePage(w http.ResponseWriter, req *http.Request, src io.ReaderAt, info F
 	if tag != "" {
 		tag += "-" + strconv.Itoa(n)
 	}
-	cacheHeaders(w, req, tag, cacheFile)
-	http.ServeContent(w, req, "", info.ModTime, bytes.NewReader(data))
+	serveContent(w, req, tag, cacheFile, bytes.NewReader(data))
 }

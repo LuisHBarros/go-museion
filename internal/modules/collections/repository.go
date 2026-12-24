@@ -17,7 +17,9 @@ const reorderChunk = 500
 
 // Repository reads and writes collections. Every query on a collection also asks
 // for its owner, so the collection of another user is simply not found. The methods
-// on the books of a collection take its id alone: call Get or Owned first.
+// on the books of a collection take its id alone, except BookIDs: call Owned first, in
+// the same transaction, or SQLite can give the id to the collection of another user in
+// between.
 type Repository struct {
 	db db.Querier
 	d  db.Dialect
@@ -223,11 +225,13 @@ func (r *Repository) RemoveBook(ctx context.Context, id, bookID int64) (bool, er
 	return n > 0, nil
 }
 
-// BookIDs returns one page of the books of the collection, in order.
-func (r *Repository) BookIDs(ctx context.Context, id int64, limit, offset int) ([]int64, error) {
-	const q = `SELECT book_id FROM collection_books WHERE collection_id = ?
+// BookIDs returns one page of the books of the collection, in order. There are none if
+// it is not the user's.
+func (r *Repository) BookIDs(ctx context.Context, userID, id int64, limit, offset int) ([]int64, error) {
+	const q = `SELECT book_id FROM collection_books
+		WHERE collection_id = (SELECT id FROM collections WHERE id = ? AND user_id = ?)
 		ORDER BY position, added_at, book_id LIMIT ? OFFSET ?`
-	rows, err := r.db.QueryContext(ctx, r.d.Rebind(q), id, limit, offset)
+	rows, err := r.db.QueryContext(ctx, r.d.Rebind(q), id, userID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list collection books: %w", err)
 	}

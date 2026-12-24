@@ -41,15 +41,14 @@ func summaries(ctx context.Context, conn db.Querier, d db.Dialect, ids []int64) 
 	return out, nil
 }
 
-// BookFormat returns the format of the book, or ErrNotFound.
-func (s *Service) BookFormat(ctx context.Context, bookID int64) (string, error) {
-	var format string
-	err := s.dialect.QueryRow(ctx, s.conn, "SELECT format FROM books WHERE id = ?", bookID).Scan(&format)
+// BookFormat returns the format and the uid of the book, or ErrNotFound.
+func (s *Service) BookFormat(ctx context.Context, bookID int64) (format, uid string, err error) {
+	err = s.dialect.QueryRow(ctx, s.conn, "SELECT format, uid FROM books WHERE id = ?", bookID).Scan(&format, &uid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+		return "", "", ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("query book format: %w", err)
+		return "", "", fmt.Errorf("query book format: %w", err)
 	}
-	return format, nil
+	return format, uid, nil
 }
