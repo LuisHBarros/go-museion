@@ -103,6 +103,15 @@ func SQLiteOnly(t testing.TB, why string) {
 	}
 }
 
+// NotSQLite skips a test on SQLite. End its name in Dialect: scripts/check-dialect-tests.sh
+// then fails in CI if it does not run on the other databases.
+func NotSQLite(t testing.TB, why string) {
+	t.Helper()
+	if Dialect(t) == db.SQLite {
+		t.Skipf("not for SQLite: %s", why)
+	}
+}
+
 // Migrate runs these files of migrations/<dialect>, in order.
 func Migrate(t testing.TB, conn *sql.DB, d db.Dialect, files ...string) {
 	t.Helper()

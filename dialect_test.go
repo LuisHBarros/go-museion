@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -75,15 +74,13 @@ func TestUserData(t *testing.T) {
 	checkUserData(t, s, token)
 }
 
-// TestMigrateDialect applies the migrations twice at once on the empty database of
-// readerDatabase: both succeed, and each migration is applied once.
+// TestMigrateDialect applies the migrations twice at once on an empty database: both
+// succeed, and each migration is applied once. Then it rolls all of them back.
 func TestMigrateDialect(t *testing.T) {
-	options := readerDatabase(t)
-	conn, dialect, err := db.Open(t.Context(), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
+	dbtest.NotSQLite(t, "it has no lock for two migrations at once")
+	options := dbtest.Empty(t)
+	options.MultiStatements = true
+	conn, dialect := dbtest.Connect(t, options)
 	var out [2]strings.Builder
 	var errs [2]error
 	var both sync.WaitGroup
@@ -95,11 +92,6 @@ func TestMigrateDialect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if err := migrator.Down(context.WithoutCancel(t.Context()), math.MaxInt); err != nil {
-			t.Error(err)
-		}
-	}()
 	if err := errors.Join(errs[:]...); err != nil {
 		t.Fatalf("migrate up twice at once: %v", err)
 	}
@@ -113,9 +105,12 @@ func TestMigrateDialect(t *testing.T) {
 	if n := strings.Count(out[0].String()+out[1].String(), "applied 0"); n != len(files) {
 		t.Errorf("%d migrations applied, want %d once; output:\n%s\n%s", n, len(files), &out[0], &out[1])
 	}
+	if err := migrator.Down(t.Context(), math.MaxInt); err != nil {
+		t.Error(err)
+	}
 }
 
-// testMigrator runs migrations of its own on the empty test database.
+// testMigrator runs migrations of its own on a database of its own.
 type testMigrator struct {
 	*migrate.Migrator
 	dialect db.Dialect
@@ -125,25 +120,17 @@ type testMigrator struct {
 }
 
 // newTestMigrator returns a migrator for files, by their name without the folder of the
-// dialect. At the end it drops the tables, which must be all that the files create.
-func newTestMigrator(t *testing.T, options db.Options, files map[string]string, tables ...string) *testMigrator {
+// dialect, on an empty database.
+func newTestMigrator(t *testing.T, files map[string]string) *testMigrator {
 	t.Helper()
-	conn, dialect, err := db.Open(t.Context(), options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, table := range append(tables, "schema_migrations") {
-			if _, err := conn.ExecContext(context.WithoutCancel(t.Context()), "DROP TABLE IF EXISTS "+table); err != nil {
-				t.Error(err)
-			}
-		}
-		_ = conn.Close()
-	})
+	options := dbtest.Empty(t)
+	options.MultiStatements = true
+	conn, dialect := dbtest.Connect(t, options)
 	m := &testMigrator{dialect: dialect, conn: conn, files: fstest.MapFS{}}
 	for name, body := range files {
 		m.write(name, body)
 	}
+	var err error
 	if m.Migrator, err = migrate.New(conn, dialect, m.files, &m.out); err != nil {
 		t.Fatal(err)
 	}
@@ -182,11 +169,10 @@ func (m *testMigrator) upOrDown(ctx context.Context, command string) error {
 	return m.Down(ctx, math.MaxInt)
 }
 
-// TestMigrateUnfinishedDialect runs a file whose second statement fails. PostgreSQL rolls
-// it back, so it can run again. MySQL has committed the first one: every command must say
-// so, and not run the file again or call it applied.
+// TestMigrateUnfinishedDialect runs a file whose second statement fails. PostgreSQL
+// and SQLite roll it back, so it can run again. MySQL has committed the first one: every
+// command must say so, and not run the file again or call it applied.
 func TestMigrateUnfinishedDialect(t *testing.T) {
-	options := readerDatabase(t)
 	for _, tt := range []struct {
 		command, file, bad string
 		before, after      string // the status if the file is rolled back, and once it ran
@@ -196,7 +182,7 @@ func TestMigrateUnfinishedDialect(t *testing.T) {
 	} {
 		t.Run(tt.command, func(t *testing.T) {
 			files := map[string]string{"0001_half.up.sql": "CREATE TABLE half (id INT);", "0001_half.down.sql": "DROP TABLE half;"}
-			m := newTestMigrator(t, options, files, "half")
+			m := newTestMigrator(t, files)
 			m.ready(t, tt.command)
 			m.write(tt.file, tt.bad)
 			if err := m.upOrDown(t.Context(), tt.command); err == nil || !strings.Contains(err.Error(), "missing") {
@@ -234,11 +220,11 @@ func (m *testMigrator) refusesUnfinished(t *testing.T) {
 // PostgreSQL rolls the file back. MySQL cannot, so it finishes the file and records it.
 // Neither starts the second file.
 func TestMigrateCancelDialect(t *testing.T) {
-	options := readerDatabase(t)
+	dbtest.NotSQLite(t, "it cannot sleep")
 	sleep := "SELECT SLEEP(2);"
 	const finished = "applied 0001_one\npending 0002_two\n" // after up and after down
 	want := map[string]string{"up": finished, "down": finished}
-	if options.Driver == "postgres" {
+	if dbtest.Dialect(t) == db.Postgres {
 		sleep = "SELECT pg_sleep(2);"
 		want = map[string]string{
 			"up": "pending 0001_one\npending 0002_two\n", "down": "applied 0001_one\napplied 0002_two\n",
@@ -247,10 +233,10 @@ func TestMigrateCancelDialect(t *testing.T) {
 	for command, status := range want {
 		t.Run(command, func(t *testing.T) {
 			const create, drop = "CREATE TABLE one (id INT);", "DROP TABLE two;"
-			m := newTestMigrator(t, options, map[string]string{
+			m := newTestMigrator(t, map[string]string{
 				"0001_one.up.sql": create, "0001_one.down.sql": "DROP TABLE one;",
 				"0002_two.up.sql": "CREATE TABLE two (id INT);", "0002_two.down.sql": drop,
-			}, "one", "two")
+			})
 			m.ready(t, command)
 			m.write("0001_one.up.sql", sleep+create)
 			m.write("0002_two.down.sql", sleep+drop)
@@ -267,12 +253,13 @@ func TestMigrateCancelDialect(t *testing.T) {
 }
 
 // cancelAsleep runs command, cancels it once a file sleeps, and returns its error.
+// It only looks at its own database: other tests may use the server.
 func (m *testMigrator) cancelAsleep(t *testing.T, command string) error {
 	t.Helper()
-	asleep := `SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE 'SELECT SLEEP%'`
+	asleep := `SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE() AND info LIKE 'SELECT SLEEP%'`
 	if m.dialect == db.Postgres {
 		asleep = `SELECT COUNT(*) FROM pg_stat_activity
- WHERE state = 'active' AND query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()`
+ WHERE datname = current_database() AND state = 'active' AND query LIKE '%pg_sleep%' AND pid <> pg_backend_pid()`
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -288,24 +275,6 @@ func (m *testMigrator) cancelAsleep(t *testing.T, command string) error {
 	}
 	cancel()
 	return <-done
-}
-
-// readerDatabase returns the database that the TEST_READER_ variables name, or skips
-// the test if they are not set.
-func readerDatabase(t *testing.T) db.Options {
-	t.Helper()
-	driver := os.Getenv("TEST_READER_DRIVER")
-	if driver == "" {
-		t.Skip("set TEST_READER_DRIVER for an empty integration database")
-	}
-	if driver != "mysql" && driver != "postgres" {
-		t.Fatal("TEST_READER_DRIVER must be mysql or postgres")
-	}
-	return db.Options{
-		Driver: driver, Host: "127.0.0.1", Port: os.Getenv("TEST_READER_PORT"),
-		Name: "museion_test", User: "museion_test", Password: os.Getenv("TEST_READER_PASSWORD"),
-		MultiStatements: true,
-	}
 }
 
 // checkUserData saves the progress of user 1 in the uploaded book 1, and lists it in a
