@@ -47,7 +47,7 @@ func TestReaderFile(t *testing.T) {
 	token := s.login(t, "owner")
 	data := testEPUB(t)
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", data}), token, 201, nil)
-	s.stop()
+	s.finishCovers(t)
 	var links readerLinks
 	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
 	if links.File == "" || links.Cover == "" {
@@ -129,7 +129,7 @@ func TestLinksDoNotSurviveTheirBook(t *testing.T) {
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil) // no such book
 	}
 	current := upload("new.cbz", comic(4))
-	s.stop() // finishes the cover
+	s.finishCovers(t)
 	for _, link := range paths(old) {
 		s.do(t, jsonRequest(t, "GET", link, ""), "", 401, nil)
 	}
@@ -157,7 +157,7 @@ func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
 	token := s.login(t, "owner")
 	comic := func(width int) []byte { return zipFile(t, testFile{"1.png", pngImage(t, width, 3)}) }
 	s.do(t, uploadRequest(t, "", testFile{"old.cbz", comic(2)}), token, 201, nil)
-	s.stop() // finishes the cover
+	s.finishCovers(t)
 	var links readerLinks
 	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
 
@@ -170,10 +170,10 @@ func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	lib := library.NewService(s.conn, s.dialect, storage.NewRegistry(local))
+	lib := library.NewService(s.conn, s.dialect, storage.NewRegistry(local), slog.New(slog.DiscardHandler))
 	books := &hookBooks{Books: lib, after: func() {}}
 	mux := http.NewServeMux()
-	library.NewHandler(lib, log).ReaderRoutes(mux,
+	library.NewHandler(lib, log, nil).ReaderRoutes(mux,
 		auth.NewHandler(auth.NewService(s.conn, s.dialect, options), log).RequireReader(books))
 	s.handler = mux
 
@@ -222,9 +222,13 @@ func TestCoverFromBeforeUID(t *testing.T) {
 	s := newTestServer(t)
 	token := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 2, 3)})}), token, 201, nil)
-	s.stop() // finishes the cover
+	s.finishCovers(t)
 	covers := filepath.Join(s.dataDir, "covers")
-	if err := os.Rename(filepath.Join(covers, s.bookUID(t, 1)), filepath.Join(covers, "1")); err != nil {
+	made, err := filepath.Glob(filepath.Join(covers, s.bookUID(t, 1), "*"))
+	if err != nil || len(made) != 1 {
+		t.Fatalf("covers = %q, %v; want one folder", made, err)
+	}
+	if err := os.Rename(made[0], filepath.Join(covers, "1")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.conn.ExecContext(t.Context(), "UPDATE books SET cover_key = 'covers/1/600.jpg'"); err != nil {
@@ -242,7 +246,7 @@ func TestCacheControl(t *testing.T) {
 	token := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 2, 3)})}), token, 201, nil)
 	s.do(t, jsonRequest(t, "POST", "/library/books", `{"title":"Manual","format":"pdf","storage_key":"manual.pdf"}`), token, 201, nil)
-	s.stop()
+	s.finishCovers(t)
 	if err := os.WriteFile(filepath.Join(s.dataDir, "manual.pdf"), testPDF(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +295,7 @@ func TestReaderAnswersAreNotReused(t *testing.T) {
 	s := newTestServer(t)
 	token := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"one.cbz", zipFile(t, testFile{"1.png", pngImage(t, 2, 3)})}, testFile{"two.pdf", testPDF(t)}), token, 201, nil)
-	s.stop()
+	s.finishCovers(t)
 	var links readerLinks
 	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &links)
 	for _, tt := range []struct {

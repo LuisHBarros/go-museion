@@ -356,7 +356,7 @@ func TestMoverStop(t *testing.T) {
 	done := make(chan struct{})
 	runCtx, stopRun := context.WithCancel(t.Context())
 	go func() {
-		e.svc.Run(runCtx)
+		e.svc.Run(runCtx, fixedOptions{})
 		close(done)
 	}()
 	stopRun()

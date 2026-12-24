@@ -5,8 +5,11 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,10 +56,14 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeS3Error(w, r, http.StatusNotFound, "NoSuchBucket")
 		return
 	}
+	q := r.URL.Query()
+	if key == "" && q.Get("list-type") == "2" {
+		f.list(w, q)
+		return
+	}
 	if key == "" {
 		return // HeadBucket or CreateBucket
 	}
-	q := r.URL.Query()
 	switch {
 	case r.Method == http.MethodHead:
 		f.head(w, r, key)
@@ -127,6 +134,34 @@ func (f *fakeS3) get(w http.ResponseWriter, r *http.Request, key string) {
 		w.WriteHeader(http.StatusPartialContent)
 	}
 	_, _ = w.Write(obj.data[start:])
+}
+
+// list answers with pages of two objects.
+func (f *fakeS3) list(w http.ResponseWriter, q url.Values) {
+	type object struct {
+		Key          string
+		Size         int
+		LastModified string
+	}
+	var res struct {
+		XMLName               xml.Name `xml:"ListBucketResult"`
+		IsTruncated           bool
+		NextContinuationToken string   `xml:",omitempty"`
+		Contents              []object `xml:"Contents"`
+	}
+	for _, key := range slices.Sorted(maps.Keys(f.objects)) {
+		if !strings.HasPrefix(key, q.Get("prefix")) || key <= q.Get("continuation-token") {
+			continue
+		}
+		if len(res.Contents) == 2 {
+			res.IsTruncated, res.NextContinuationToken = true, res.Contents[1].Key
+			break
+		}
+		o := f.objects[key]
+		res.Contents = append(res.Contents, object{key, len(o.data), o.modTime.UTC().Format(time.RFC3339)})
+	}
+	w.Header().Set("Content-Type", "application/xml")
+	_ = xml.NewEncoder(w).Encode(res)
 }
 
 func (f *fakeS3) uploadPart(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"testing"
 
 	"go-museion/internal/modules/collections"
@@ -18,7 +19,7 @@ func TestSearchAndFilters(t *testing.T) {
 	s := newTestServer(t)
 	token := s.login(t, "reader")
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), token, 201, nil)
-	s.stop()
+	s.finishCovers(t)
 	var list struct {
 		Total int
 		Items []readerLinks
@@ -50,7 +51,7 @@ func TestBookUIDMigration(t *testing.T) {
 func TestMoves(t *testing.T) {
 	s := newTestServer(t)
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), s.login(t, "owner"), 201, nil)
-	s.stop() // finishes the cover
+	s.finishCovers(t)
 	checkMoves(t, s)
 }
 
@@ -68,7 +69,7 @@ func checkUserData(t *testing.T, s *testServer, token string) {
 	t.Helper()
 	dialect := s.dialect
 	ctx := t.Context()
-	_, uid, err := library.NewService(s.conn, dialect, nil).BookFormat(ctx, 1)
+	_, uid, err := library.NewService(s.conn, dialect, nil, slog.New(slog.DiscardHandler)).BookFormat(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func checkUserData(t *testing.T, s *testServer, token string) {
 func checkMoves(t *testing.T, s *testServer) {
 	t.Helper()
 	const local, s3 = storage.BackendLocal, storage.BackendS3
-	svc := library.NewService(s.conn, s.dialect, nil)
+	svc := library.NewService(s.conn, s.dialect, nil, slog.New(slog.DiscardHandler))
 	book, err := svc.BookFiles(t.Context(), 1)
 	if err != nil || book.CoverKey == "" || book.BookUID == "" {
 		t.Fatalf("book = %+v, %v; want one with a cover", book, err)
@@ -202,7 +203,7 @@ func checkBackendDefaults(t *testing.T, s *testServer) {
 	}
 
 	// Exercise the paginated move query with the dialect's native placeholders.
-	svc := library.NewService(s.conn, s.dialect, nil)
+	svc := library.NewService(s.conn, s.dialect, nil, slog.New(slog.DiscardHandler))
 	files, err := svc.FilesToMove(t.Context(), storage.BackendS3, 0, 1)
 	if err != nil || len(files) != 1 || files[0].StorageBackend != storage.BackendLocal {
 		t.Fatalf("first page of files to move: %v, %v", files, err)

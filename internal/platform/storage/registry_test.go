@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"sync"
@@ -85,7 +86,11 @@ func TestRegistryLockKey(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 100 {
-				unlock := r.LockKey("books/a.epub")
+				unlock, err := r.LockKey(t.Context(), "books/a.epub")
+				if err != nil {
+					t.Error(err)
+					return
+				}
 				n++
 				unlock()
 			}
@@ -96,6 +101,20 @@ func TestRegistryLockKey(t *testing.T) {
 		t.Errorf("n = %d, want 800", n)
 	}
 	for range 1000 { // released: no key waits for one locked before
-		r.LockKey(rand.Text())()
+		unlock, err := r.LockKey(t.Context(), rand.Text())
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	}
+	unlock, err := r.LockKey(t.Context(), "books/a.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.LockKey(ctx, "books/a.epub"); !errors.Is(err, context.Canceled) {
+		t.Errorf("LockKey of a held key = %v, want the error of its context", err)
 	}
 }

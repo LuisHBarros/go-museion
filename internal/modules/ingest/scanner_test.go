@@ -34,7 +34,7 @@ func (f *fixture) scanner(paths ...string) *Scanner {
 }
 
 func TestScan(t *testing.T) {
-	one, two := comic(t, "<Title>One</Title>"), comic(t, "<Title>Two</Title>")
+	one, two := comicFile(t, "<Title>One</Title>"), comicFile(t, "<Title>Two</Title>")
 	files := map[string][]byte{
 		"one.cbz":             one,
 		"deep/er/TWO.CBZ":     two,
@@ -42,8 +42,8 @@ func TestScan(t *testing.T) {
 		"fake.epub":           []byte("not an epub"),
 		"huge.pdf":            append([]byte("%PDF-"), make([]byte, testMaxBytes)...),
 		"notes.txt":           []byte("text"),
-		".hidden.cbz":         comic(t, "<Title>Hidden</Title>"),
-		".trash/deleted.cbz":  comic(t, "<Title>Deleted</Title>"),
+		".hidden.cbz":         comicFile(t, "<Title>Hidden</Title>"),
+		".trash/deleted.cbz":  comicFile(t, "<Title>Deleted</Title>"),
 		"folder.cbz/page.jpg": []byte("a folder named like a book"),
 	}
 	root := writeTree(t, files)
@@ -79,7 +79,7 @@ func TestScan(t *testing.T) {
 func TestScanStopsWhenCancelled(t *testing.T) {
 	f := newFixture(t)
 	root := writeTree(t, map[string][]byte{
-		"1.cbz": comic(t, "<Title>1</Title>"), "2.cbz": comic(t, "<Title>2</Title>"), "3.cbz": comic(t, "<Title>3</Title>"),
+		"1.cbz": comicFile(t, "<Title>1</Title>"), "2.cbz": comicFile(t, "<Title>2</Title>"), "3.cbz": comicFile(t, "<Title>3</Title>"),
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	f.catalog.onImport = cancel
@@ -93,7 +93,7 @@ func TestScanStopsWhenCancelled(t *testing.T) {
 
 func TestScanHTTP(t *testing.T) {
 	f := newFixture(t)
-	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+	root := writeTree(t, map[string][]byte{"1.cbz": comicFile(t, "")})
 	started, release := make(chan struct{}), make(chan struct{})
 	f.catalog.onImport = func() { close(started); <-release }
 	mux := f.mux(root)
@@ -176,7 +176,7 @@ func TestScannerRunWithNothingToScan(t *testing.T) {
 
 func TestScannerRunOff(t *testing.T) {
 	f := newFixture(t)
-	c := f.runScanner(t, writeTree(t, map[string][]byte{"1.cbz": comic(t, "")}))
+	c := f.runScanner(t, writeTree(t, map[string][]byte{"1.cbz": comicFile(t, "")}))
 	for range 5 {
 		c.tick(24 * time.Hour)
 	}
@@ -186,7 +186,7 @@ func TestScannerRunOff(t *testing.T) {
 }
 
 func TestScannerRunEveryInterval(t *testing.T) {
-	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+	root := writeTree(t, map[string][]byte{"1.cbz": comicFile(t, "")})
 	f := newFixture(t)
 	f.options.setScanInterval(15 * time.Minute)
 	c := f.runScanner(t, root)
@@ -208,7 +208,7 @@ func TestScannerRunEveryInterval(t *testing.T) {
 
 // The interval is read every minute, so a change applies without a restart.
 func TestScannerRunFollowsChangedInterval(t *testing.T) {
-	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+	root := writeTree(t, map[string][]byte{"1.cbz": comicFile(t, "")})
 	f := newFixture(t)
 	f.options.setScanInterval(time.Hour)
 	c := f.runScanner(t, root) // the first scan, at minute 0, adds the book
@@ -239,7 +239,7 @@ func TestScannerRunFollowsChangedInterval(t *testing.T) {
 }
 
 func TestScanFollowsLinkedLibraryPath(t *testing.T) {
-	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "")})
+	root := writeTree(t, map[string][]byte{"1.cbz": comicFile(t, "")})
 	link := filepath.Join(t.TempDir(), "books")
 	if err := os.Symlink(root, link); err != nil {
 		t.Skip(err)
@@ -255,7 +255,7 @@ func TestScanFollowsLinkedLibraryPath(t *testing.T) {
 // does not cancel.
 func TestScannerStop(t *testing.T) {
 	f := newFixture(t)
-	root := writeTree(t, map[string][]byte{"1.cbz": comic(t, "<Title>1</Title>"), "2.cbz": comic(t, "<Title>2</Title>")})
+	root := writeTree(t, map[string][]byte{"1.cbz": comicFile(t, "<Title>1</Title>"), "2.cbz": comicFile(t, "<Title>2</Title>")})
 	started, release := make(chan struct{}), make(chan struct{})
 	f.catalog.onImport = func() { close(started); <-release }
 	s := f.scanner(root)

@@ -61,10 +61,13 @@ jobs:
             image: postgres:18-alpine
             port: 5432
             health: pg_isready -U postgres
+            options: ""
           - driver: mysql
             image: mysql:8.4
             port: 3306
             health: mysqladmin ping -h 127.0.0.1 -ptest
+            # MySQL syncs every CREATE TABLE to the disk, and each test migrates.
+            options: --tmpfs /var/lib/mysql
     services:
       db:
         image: ${{ matrix.image }}
@@ -76,12 +79,14 @@ jobs:
         options: >-
           --health-cmd "${{ matrix.health }}"
           --health-interval 5s --health-timeout 5s --health-retries 20
+          ${{ matrix.options }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test ./... -race
+      # Below the job's limit, so a slow package fails early and is named.
+      - run: go test ./... -race -timeout 5m
         env:
           TEST_DB_DRIVER: ${{ matrix.driver }}
           TEST_DB_PORT: ${{ matrix.port }}

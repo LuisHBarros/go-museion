@@ -13,7 +13,7 @@ import (
 // method. It does not see a page under /app/ that the app itself does not know.
 func TestAppDoesNotHideTheAPI(t *testing.T) {
 	without := newTestServer(t)
-	with := newTestServerWith(t, dbtest.Migrated(t), fstest.MapFS{
+	with := newTestServerIn(t, dbtest.Migrated(t), t.TempDir(), fstest.MapFS{
 		"index.html":          {Data: []byte("<p>app")},
 		"assets/main-1a2b.js": {Data: []byte("code")},
 	})

@@ -5,24 +5,50 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/httpjson"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/router"
 )
 
 const defaultPageSize = 50
 
+// A comic page can take comic.MaxPageSize until it is sent. maxComics are read at once,
+// and the memory of those read and sent is a server option. The wait is below the
+// server's write timeout, or the client would never get the answer.
+const (
+	maxComics = 4
+	comicWait = 5 * time.Second
+)
+
+// Does not compile if the client could no longer get the answer.
+const _ = uint64(httpserver.WriteTimeout - comicWait - time.Second)
+
 // Handler exposes the library service over HTTP.
 type Handler struct {
-	indexes pageCache
-	svc     *Service
-	log     *slog.Logger
+	indexes    pageCache
+	comics     *limit.Limiter // pages and indexes being read, for the whole server
+	pageMemory *limit.Budget  // bytes of pages being read or sent, for the whole server
+	svc        *Service
+	log        *slog.Logger
 }
 
 // NewHandler returns a Handler for svc. Clients only see a generic message for
-// unexpected errors; the cause goes to log.
-func NewHandler(svc *Service, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, log: log}
+// unexpected errors; the cause goes to log. opts gives the memory for comic pages; nil
+// means its default.
+func NewHandler(svc *Service, log *slog.Logger, opts settingsapi.Options) *Handler {
+	memory := func() int64 { return settingsapi.DefaultComicMemoryMB << 20 }
+	if opts != nil {
+		memory = func() int64 { return opts.Current().ComicMemoryBytes }
+	}
+	return &Handler{
+		svc: svc, log: log,
+		comics:     limit.New(maxComics, comicWait),
+		pageMemory: limit.NewBudget(memory, comicWait),
+	}
 }
 
 // Guard wraps a handler to decide which requests reach it.
@@ -37,7 +63,8 @@ type Guard = func(http.Handler) http.Handler
 //	PUT    /library/books/{id}  {title,...} -> 200 book; omitted fields are cleared,
 //	                                           except the format and storage_key of a
 //	                                           book, which cannot change
-//	DELETE /library/books/{id}              -> 204
+//	DELETE /library/books/{id}              -> 204; the file and covers of a book go too,
+//	                                           unless it is a manual entry
 //
 // canRead guards the GET routes and canWrite the others. They are parameters
 // because modules do not import each other.
@@ -166,6 +193,9 @@ func (res resource[T, In, Out]) fail(w http.ResponseWriter, r *http.Request, err
 		return
 	}
 	switch {
+	case errors.Is(err, limit.ErrBusy):
+		w.Header().Set("Retry-After", "5")
+		httpjson.Error(w, http.StatusServiceUnavailable, "the server is busy, try again later")
 	case errors.Is(err, ErrNotFound):
 		httpjson.Error(w, http.StatusNotFound, res.name+" not found")
 	case errors.Is(err, ErrExists):

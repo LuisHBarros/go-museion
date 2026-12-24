@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
 
@@ -59,6 +61,7 @@ type Mover struct {
 	catalog  api.Catalog
 	log      *slog.Logger
 	batch    int
+	disk     *limit.Disk // of the local backend; nil has no limit
 
 	mu      sync.Mutex
 	status  MoveStatus
@@ -113,7 +116,7 @@ func (m *Mover) Start(ctx context.Context, target string, record func() error) (
 	if err := record(); err != nil {
 		return MoveStatus{}, err
 	}
-	now := time.Now().UTC()
+	now := db.Now()
 	m.status = MoveStatus{State: MoveRunning, Target: target, Total: total, StartedAt: &now}
 	m.cancel, m.done = make(chan struct{}), make(chan struct{})
 	// Not cancelled when the request that started the move ends.
@@ -155,12 +158,6 @@ func (m *Mover) Stop() {
 	}
 }
 
-// Run waits for ctx to be cancelled, then calls Stop.
-func (m *Mover) Run(ctx context.Context) {
-	<-ctx.Done()
-	m.Stop()
-}
-
 // stopRunning cancels the running move, if any, and returns the channel closed
 // when the last move returns, or nil. m.mu must be held.
 func (m *Mover) stopRunning() chan struct{} {
@@ -187,7 +184,7 @@ func (m *Mover) run(parent context.Context, target string, cancel, done chan str
 }
 
 // moveAll moves the books in batches, by id. A book that fails is left where it is
-// and counted; the move goes on with the next one.
+// and counted; the move goes on with the next one, unless the disk is full.
 func (m *Mover) moveAll(ctx context.Context, target string) error {
 	var after int64
 	for {
@@ -204,6 +201,10 @@ func (m *Mover) moveAll(ctx context.Context, target string) error {
 				return ctxErr
 			}
 			m.record(ctx, b.BookID, err)
+			// The other books would not fit either, and each would be downloaded to find out.
+			if errors.Is(err, limit.ErrDiskFull) {
+				return err
+			}
 		}
 		after = books[len(books)-1].BookID
 	}
@@ -226,7 +227,7 @@ func (m *Mover) record(ctx context.Context, bookID int64, err error) {
 func (m *Mover) finish(ctx context.Context, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now().UTC()
+	now := db.Now()
 	m.status.FinishedAt = &now
 	switch {
 	case ctx.Err() != nil:
@@ -309,7 +310,7 @@ func (m *Mover) moveObjects(ctx context.Context, source, target string, objects 
 	}
 	var copied, notShared []string
 	for _, o := range objects {
-		found, err := copyObject(ctx, src, dst, o)
+		found, err := copyObject(ctx, src, dst, o, m.room(target))
 		if err != nil {
 			return err
 		}
@@ -322,7 +323,10 @@ func (m *Mover) moveObjects(ctx context.Context, source, target string, objects 
 	}
 	// Once the move is recorded, the book can be deleted and its file imported again
 	// on source, under the same key. That import waits until the old copy is deleted.
-	unlock := m.registry.LockKey(objects[0].key)
+	unlock, err := m.registry.LockKey(ctx, objects[0].key)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	err = record()
 	switch {
@@ -336,6 +340,14 @@ func (m *Mover) moveObjects(ctx context.Context, source, target string, objects 
 		return fmt.Errorf("record the move: %w", err)
 	}
 	m.deleteAll(ctx, src, source, copied)
+	return nil
+}
+
+// room returns the disk that a copy to target takes space on, or nil if it is not ours.
+func (m *Mover) room(target string) *limit.Disk {
+	if target == storage.BackendLocal {
+		return m.disk
+	}
 	return nil
 }
 
@@ -353,7 +365,7 @@ func (m *Mover) deleteAll(ctx context.Context, s storage.Storage, backend string
 // if o.verifyHash, the same SHA-256. It reports whether o was found on src. If it
 // is not there but already on dst, it returns false and no error; if it is on
 // neither and required, an error.
-func copyObject(ctx context.Context, src, dst storage.Storage, o object) (bool, error) {
+func copyObject(ctx context.Context, src, dst storage.Storage, o object, room *limit.Disk) (bool, error) {
 	r, info, err := src.Open(ctx, o.key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, checkMissing(ctx, dst, o)
@@ -362,6 +374,11 @@ func copyObject(ctx context.Context, src, dst storage.Storage, o object) (bool, 
 		return false, fmt.Errorf("open %q: %w", o.key, err)
 	}
 	defer func() { _ = r.Close() }()
+	release, err := room.Reserve(info.Size)
+	if err != nil {
+		return false, fmt.Errorf("copy %q: %w", o.key, err)
+	}
+	defer release()
 	var sum hash.Hash
 	var body io.Reader = r
 	if o.verifyHash {

@@ -30,6 +30,9 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 //	POST   /settings/storage/migrate {target}        -> 202 move status
 //	GET    /settings/storage/migrate                 -> 200 move status
 //	DELETE /settings/storage/migrate                 -> 200 move status, once cancelled
+//	POST   /settings/storage/cleanup {dry_run, force} -> 202 cleanup status; a dry run
+//	                                                    unless dry_run is false
+//	GET    /settings/storage/cleanup                 -> 200 cleanup status
 //
 // The S3 credentials are never shown nor accepted: they come from the server's
 // environment. s3_credentials_available tells whether it has them.
@@ -39,6 +42,8 @@ func (h *Handler) Routes(mux router.Router, canChange func(http.Handler) http.Ha
 	mux.Handle("POST /settings/storage/migrate", canChange(http.HandlerFunc(h.startMove)))
 	mux.Handle("GET /settings/storage/migrate", canChange(http.HandlerFunc(h.moveStatus)))
 	mux.Handle("DELETE /settings/storage/migrate", canChange(http.HandlerFunc(h.cancelMove)))
+	mux.Handle("POST /settings/storage/cleanup", canChange(http.HandlerFunc(h.startCleanup)))
+	mux.Handle("GET /settings/storage/cleanup", canChange(http.HandlerFunc(h.cleanupStatus)))
 }
 
 type s3JSON struct {
@@ -129,6 +134,29 @@ func (h *Handler) cancelMove(w http.ResponseWriter, r *http.Request) {
 	httpjson.Write(w, http.StatusOK, status)
 }
 
+// cleanupRequest has a nil DryRun if the client left it out, which means true.
+type cleanupRequest struct {
+	DryRun *bool `json:"dry_run"`
+	Force  bool  `json:"force"`
+}
+
+func (h *Handler) startCleanup(w http.ResponseWriter, r *http.Request) {
+	var req cleanupRequest
+	if !httpjson.Decode(w, r, &req) {
+		return
+	}
+	status, err := h.svc.StartCleanup(r.Context(), CleanupOptions{DryRun: req.DryRun == nil || *req.DryRun, Force: req.Force})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	httpjson.Write(w, http.StatusAccepted, status)
+}
+
+func (h *Handler) cleanupStatus(w http.ResponseWriter, _ *http.Request) {
+	httpjson.Write(w, http.StatusOK, h.svc.CleanupStatus())
+}
+
 // fail maps service errors to HTTP status codes. Anything unexpected is logged and
 // answered with a generic 500 so internals don't leak.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
@@ -143,6 +171,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrMoveRunning):
 		httpjson.Error(w, http.StatusConflict, "files are being moved: wait for the move to end or cancel it")
+	case errors.Is(err, ErrCleanupRunning):
+		httpjson.Error(w, http.StatusConflict, "files without a book are being cleaned up: wait for it to end")
 	case errors.Is(err, ErrNoMove):
 		httpjson.Error(w, http.StatusConflict, "no move is running")
 	case errors.Is(err, ErrMoverStopped):

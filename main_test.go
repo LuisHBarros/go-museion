@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -55,16 +56,15 @@ func newTestServer(t *testing.T, libraryPaths ...string) *testServer {
 // newTestServerOn is newTestServer on a migrated database.
 func newTestServerOn(t *testing.T, options db.Options, libraryPaths ...string) *testServer {
 	t.Helper()
-	return newTestServerWith(t, options, fstest.MapFS{}, libraryPaths...)
+	return newTestServerIn(t, options, filepath.Join(t.TempDir(), "data"), fstest.MapFS{}, libraryPaths...)
 }
 
-// newTestServerWith is newTestServerOn with the web app in dist. The others have none,
-// whatever is in web/dist.
-func newTestServerWith(t *testing.T, options db.Options, dist fs.FS, libraryPaths ...string) *testServer {
+// newTestServerIn is newTestServerOn with the files of another server, and with the web app
+// in dist. The others have none, whatever is in web/dist.
+func newTestServerIn(t *testing.T, options db.Options, dataDir string, dist fs.FS, libraryPaths ...string) *testServer {
 	t.Helper()
-	dir := t.TempDir()
 	conn, dialect := dbtest.Connect(t, options)
-	cfg := config.Config{DataDir: filepath.Join(dir, "data"), UploadMaxMB: 1, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
+	cfg := config.Config{DataDir: dataDir, UploadMaxMB: 1, UploadMaxConcurrent: 2, LibraryPaths: libraryPaths, SetupToken: testSetupToken}
 	ctx, cancel := context.WithCancel(t.Context())
 	routes := &recordingMux{ServeMux: http.NewServeMux()}
 	handler, runJobs, err := newApp(ctx, routes, cfg, conn, dialect, dist, slog.New(slog.DiscardHandler))
@@ -76,6 +76,26 @@ func newTestServerWith(t *testing.T, options db.Options, dist fs.FS, libraryPath
 	s := &testServer{routes: routes.patterns, worked: map[string]bool{}, conn: conn, dialect: dialect, handler: handler, dataDir: cfg.DataDir, stop: func() { cancel(); jobs.Wait() }}
 	t.Cleanup(s.stop)
 	return s
+}
+
+// finishCovers waits until no cover has to be made, then stops the background jobs. A
+// cover that failed is not waited for.
+func (s *testServer) finishCovers(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var n int
+		err := s.conn.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM cover_jobs WHERE last_error IN ('', 'interrupted')").Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d covers are not made", n)
+		}
+	}
+	s.stop()
 }
 
 // do sends a request, checks the status and decodes the answer into dst. It also checks
@@ -317,7 +337,7 @@ func TestUploadEndToEnd(t *testing.T) {
 		t.Errorf("stored file differs: %v", err)
 	}
 
-	s.stop() // finishes the covers
+	s.finishCovers(t)
 	for id := 1; id <= 4; id++ {
 		if n := countFiles(t, filepath.Join(s.dataDir, "covers", s.bookUID(t, id))); n != 2 {
 			t.Errorf("book %d has %d cover files, want 2", id, n)
@@ -335,7 +355,7 @@ func TestIngestNeedsSudo(t *testing.T) {
 	s := newTestServer(t)
 	s.openRegistration(t, s.login(t, "owner"))
 	user := s.login(t, "reader")
-	for _, path := range []string{"/library/books/upload", "/library/scan"} {
+	for _, path := range []string{"/library/books/upload", "/library/scan", "/library/covers/retry"} {
 		s.do(t, jsonRequest(t, "POST", path, ""), "", 401, nil)
 		s.do(t, jsonRequest(t, "POST", path, ""), user, 403, nil)
 	}
@@ -360,6 +380,10 @@ func TestScanEndToEnd(t *testing.T) {
 
 func countFiles(t *testing.T, dir string) int {
 	t.Helper()
+	// A folder is only made with its first file.
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
 	n := 0
 	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -491,7 +515,7 @@ func TestUserLifeAcrossModules(t *testing.T) {
 	s := newTestServer(t)
 	sudo := s.login(t, "owner")
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), sudo, 201, nil)
-	s.stop() // finishes the cover
+	s.finishCovers(t)
 	s.do(t, jsonRequest(t, "POST", "/admin/users",
 		`{"username":"reader","email":"reader@example.com","password":"`+testPassword+`","role":"user"}`), sudo, 201, nil)
 	var session struct {

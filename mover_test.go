@@ -77,7 +77,7 @@ func newMoveTest(t *testing.T, from, to string) *moveTest {
 		t.Fatal(err)
 	}
 	return &moveTest{
-		t: t, lib: library.NewService(s.conn, s.dialect, registry), server: s,
+		t: t, lib: library.NewService(s.conn, s.dialect, registry, slog.New(slog.DiscardHandler)), server: s,
 		registry: registry, from: from, to: to, hookSource: source, hookTarget: target,
 	}
 }
@@ -254,7 +254,7 @@ func (m *moveTest) replaceDuringMove(content string) {
 
 type noCovers struct{}
 
-func (noCovers) Enqueue(context.Context, int64, string, []byte) bool { return true }
+func (noCovers) Wake() {}
 
 // importer returns a function that imports the file into the backend the move starts from,
 // as an upload does.
@@ -298,9 +298,9 @@ func (m *moveTest) importDuringDelete(data []byte) {
 	var againErr error
 	imported := make(chan struct{})
 	m.hookSource.beforeDelete = func() {
-		m.remove(first)
 		go func() {
 			defer close(imported)
+			m.remove(first) // waits, too
 			again, againErr = importFile()
 		}()
 		select {
@@ -308,8 +308,9 @@ func (m *moveTest) importDuringDelete(data []byte) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	if got := m.run("", nil); got.Moved != 1 {
-		m.t.Fatalf("status = %+v, want 1 moved", got)
+	// Where ids are not reused, the move can reach the new book too, and move it.
+	if got := m.run("", nil); got.State != settings.MoveDone || got.Failed != 0 || got.Moved < 1 || got.Moved > 2 {
+		m.t.Fatalf("status = %+v, want done with 1 or 2 moved", got)
 	}
 	<-imported
 	if againErr != nil {

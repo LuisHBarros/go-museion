@@ -1,12 +1,13 @@
 package settings
 
 // The actions of this module in the audit log. Their detail has the names of the settings
-// that changed, never their values, or the target of a move.
+// that changed, never their values, or the target of a move, or "force" for a cleanup.
 const (
 	actionSetOptions = "set_server_options"
 	actionSetStorage = "set_storage"
 	actionStartMove  = "start_move"
 	actionCancelMove = "cancel_move"
+	actionCleanup    = "start_cleanup"
 )
 
 // change is a setting, by its name in the requests, and whether it changed.
@@ -49,5 +50,7 @@ func changedOptions(old, in *SavedServerOptions) []string {
 		{"session_ttl_hours", old.SessionTTLHours != in.SessionTTLHours},
 		{"login_max_attempts", old.LoginMaxAttempts != in.LoginMaxAttempts},
 		{"login_lockout_minutes", old.LoginLockoutMinutes != in.LoginLockoutMinutes},
+		{"cleanup_interval_hours", old.CleanupIntervalHours != in.CleanupIntervalHours},
+		{"comic_memory_mb", old.ComicMemoryMB != in.ComicMemoryMB},
 	})
 }

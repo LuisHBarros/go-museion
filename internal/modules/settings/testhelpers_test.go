@@ -10,11 +10,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/modules/library/api"
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db/dbtest"
 	"go-museion/internal/platform/storage"
 )
@@ -40,6 +42,20 @@ func withSudo(ctx context.Context) context.Context {
 	return authapi.WithPrincipal(ctx, authapi.Principal{UserID: 1, Username: "root", Role: authapi.RoleSudo, ClientIP: "192.0.2.1"})
 }
 
+// fixedOptions are server options that do not change.
+type fixedOptions settingsapi.ServerOptions
+
+func (o fixedOptions) Current() settingsapi.ServerOptions { return settingsapi.ServerOptions(o) }
+
+// changingOptions are server options whose cleanup interval changes.
+type changingOptions struct{ every atomic.Int64 }
+
+func (o *changingOptions) set(d time.Duration) { o.every.Store(int64(d)) }
+
+func (o *changingOptions) Current() settingsapi.ServerOptions {
+	return settingsapi.ServerOptions{CleanupInterval: time.Duration(o.every.Load())}
+}
+
 // fakeS3 is a local folder that stands for an S3 bucket. Check returns checkErr.
 type fakeS3 struct {
 	*storage.Local
@@ -56,6 +72,7 @@ type testEnv struct {
 	registry *storage.Registry
 	catalog  *fakeCatalog
 	local    *storage.Local
+	localDir string
 	s3       *fakeS3
 
 	mu          sync.Mutex
@@ -67,15 +84,21 @@ type testEnv struct {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	conn, dialect := dbtest.Open(t)
+	localDir := t.TempDir()
+	local, err := storage.NewLocal(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &testEnv{
 		conn:        conn,
-		local:       newTestLocal(t),
+		local:       local,
+		localDir:    localDir,
 		s3:          &fakeS3{Local: newTestLocal(t)},
 		catalog:     newFakeCatalog(),
 		credentials: true,
 	}
 	e.registry = storage.NewRegistry(e.local)
-	e.svc = NewService(conn, dialect, e.registry, e.catalog, discard)
+	e.svc = NewService(conn, dialect, e.registry, e.catalog, nil, discard)
 	e.svc.newS3 = func(_ context.Context, opts storage.S3Options) (s3Storage, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -121,6 +144,8 @@ func (e *testEnv) configureS3(t *testing.T, active bool) {
 // fakeCatalog keeps where the files of some books are. beforeMove, if set, runs
 // before each MoveFile and MoveCover, once the files are copied.
 type fakeCatalog struct {
+	api.Catalog // what is not implemented here panics
+
 	mu         sync.Mutex
 	books      map[int64]api.StoredFiles
 	listErr    error
@@ -178,6 +203,24 @@ func (c *fakeCatalog) BookFiles(_ context.Context, id int64) (api.StoredFiles, e
 		return api.StoredFiles{}, api.ErrNotFound
 	}
 	return f, nil
+}
+
+func (c *fakeCatalog) KeysInUse(_ context.Context, backend string, keys []string) (map[string]bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.listErr != nil {
+		return nil, c.listErr
+	}
+	used := map[string]bool{}
+	for _, f := range c.books {
+		for _, key := range keys {
+			if f.StorageBackend == backend && f.StorageKey == key ||
+				f.CoverBackend == backend && f.CoverKey == api.CoverKeyNextTo(key, api.CoverLargeWidth) {
+				used[key] = true
+			}
+		}
+	}
+	return used, nil
 }
 
 func notOn(f api.StoredFiles, target string) bool {

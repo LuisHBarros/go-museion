@@ -98,6 +98,25 @@ func TestNoChangeWithoutAudit(t *testing.T) {
 	}
 }
 
+// Only a cleanup that sudo starts and that can delete files is a change. TestScheduledCleanup
+// has the one that nobody starts, without a database to record it in.
+func TestCleanupAudit(t *testing.T) {
+	c := newCleanupTest(t)
+	c.put(c.local, "books/orphan")
+	addBook(t, c.testEnv, 1, c.local) // or it refuses to delete all there is
+	log := []string{"set_storage:s3.bucket, s3.region"}
+	c.run(CleanupOptions{DryRun: true})
+	if _, err := c.svc.StartCleanup(t.Context(), CleanupOptions{}); err == nil || c.svc.cleaner.Running() {
+		t.Errorf("it started without an entry: %v", err)
+	}
+	c.check(c.local, true, "books/orphan")
+	checkAudit(t, c.conn, log...)
+	c.run(CleanupOptions{})
+	c.check(c.local, false, "books/orphan")
+	c.run(CleanupOptions{Force: true})
+	checkAudit(t, c.conn, append(log, "start_cleanup:", "start_cleanup:force")...)
+}
+
 func TestServerOptionsAudit(t *testing.T) {
 	conn, dialect := dbtest.Open(t)
 	opts, err := NewServerOptions(t.Context(), conn, dialect, EnvDefaults{UploadMaxMB: 500})

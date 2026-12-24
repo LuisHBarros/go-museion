@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	settingsapi "go-museion/internal/modules/settings/api"
+	"go-museion/internal/platform/comic"
 )
 
 // The registration modes. Registration is always open while no user exists, so
@@ -19,29 +20,34 @@ const (
 
 // Limits of the server options, those of the database CHECKs.
 const (
-	MaxServerNameLength    = 60 // characters
-	MinScanIntervalMinutes = 15 // or 0, for no scheduled scans
-	MaxScanIntervalMinutes = 7 * 24 * 60
-	MinSessionTTLHours     = 1
-	MaxSessionTTLHours     = 30 * 24
-	MinLoginMaxAttempts    = 3
-	MaxLoginMaxAttempts    = 50
-	MinLoginLockoutMinutes = 1
-	MaxLoginLockoutMinutes = 24 * 60
-	DefaultUploadMaxMB     = 1024 // when the environment has no UPLOAD_MAX_MB
+	MaxServerNameLength     = 60 // characters
+	MinScanIntervalMinutes  = 15 // or 0, for no scheduled scans
+	MaxScanIntervalMinutes  = 7 * 24 * 60
+	MinSessionTTLHours      = 1
+	MaxSessionTTLHours      = 30 * 24
+	MinLoginMaxAttempts     = 3
+	MaxLoginMaxAttempts     = 50
+	MinLoginLockoutMinutes  = 1
+	MaxLoginLockoutMinutes  = 24 * 60
+	MaxCleanupIntervalHours = 30 * 24                 // or 0, for no scheduled cleanups
+	MinComicMemoryMB        = comic.MaxPageSize >> 20 // room for the largest page
+	MaxComicMemoryMB        = 4096
+	DefaultUploadMaxMB      = 1024 // when the environment has no UPLOAD_MAX_MB
 )
 
 // SavedServerOptions is the row of server_options as the sudo user saved it.
 // A nil UploadMaxMB or ScanIntervalMinutes means "use the environment".
 type SavedServerOptions struct {
-	ServerName          string
-	RegistrationMode    string // open | closed
-	UploadMaxMB         *int64
-	ScanIntervalMinutes *int64 // 0 = scheduled scans off
-	SessionTTLHours     int
-	LoginMaxAttempts    int
-	LoginLockoutMinutes int
-	UpdatedAt           time.Time
+	ServerName           string
+	RegistrationMode     string // open | closed
+	UploadMaxMB          *int64
+	ScanIntervalMinutes  *int64 // 0 = scheduled scans off
+	SessionTTLHours      int
+	LoginMaxAttempts     int
+	LoginLockoutMinutes  int
+	CleanupIntervalHours int // 0 = scheduled cleanups off
+	ComicMemoryMB        int
+	UpdatedAt            time.Time
 }
 
 // EnvDefaults are the options read from the environment. They apply while the
@@ -89,6 +95,8 @@ func (s *SavedServerOptions) effective(env EnvDefaults) settingsapi.ServerOption
 		SessionTTL:       time.Duration(s.SessionTTLHours) * time.Hour,
 		LoginMaxAttempts: s.LoginMaxAttempts,
 		LoginLockout:     time.Duration(s.LoginLockoutMinutes) * time.Minute,
+		CleanupInterval:  time.Duration(s.CleanupIntervalHours) * time.Hour,
+		ComicMemoryBytes: int64(s.ComicMemoryMB) << 20,
 	}
 }
 
@@ -128,6 +136,10 @@ func (s *SavedServerOptions) validate(uploadCeilingMB int64) error {
 		return outOfRange("login_max_attempts", MinLoginMaxAttempts, MaxLoginMaxAttempts)
 	case s.LoginLockoutMinutes < MinLoginLockoutMinutes || s.LoginLockoutMinutes > MaxLoginLockoutMinutes:
 		return outOfRange("login_lockout_minutes", MinLoginLockoutMinutes, MaxLoginLockoutMinutes)
+	case s.CleanupIntervalHours < 0 || s.CleanupIntervalHours > MaxCleanupIntervalHours:
+		return outOfRange("cleanup_interval_hours", 0, MaxCleanupIntervalHours)
+	case s.ComicMemoryMB < MinComicMemoryMB || s.ComicMemoryMB > MaxComicMemoryMB:
+		return outOfRange("comic_memory_mb", MinComicMemoryMB, MaxComicMemoryMB)
 	}
 	return nil
 }

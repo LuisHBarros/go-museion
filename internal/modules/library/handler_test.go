@@ -381,7 +381,7 @@ func TestRoutesAreGuarded(t *testing.T) {
 		}
 	}
 	const read, write = http.StatusUnauthorized, http.StatusForbidden
-	NewHandler(NewService(nil, "", nil), nil).Routes(mux, stop(read), stop(write))
+	NewHandler(NewService(nil, "", nil, nil), nil, nil).Routes(mux, stop(read), stop(write))
 	for _, path := range []string{"authors", "genres", "publishers", "series", "books"} {
 		for _, r := range []struct {
 			method, path string

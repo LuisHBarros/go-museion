@@ -23,6 +23,10 @@ const (
 	defaultDataDir     = "./data"
 	defaultUploadMaxMB = 1024
 	maxUploadMaxMB     = 1 << 20 // 1 TiB
+	defaultUploads     = 2
+	maxUploads         = 1000
+	defaultMinFreeMB   = 1024
+	maxLibraryGB       = 1 << 20 // 1 PiB
 	minScanInterval    = time.Minute
 	minSetupToken      = 16 // characters
 )
@@ -51,6 +55,12 @@ type Config struct {
 	DataDir string
 	// UploadMaxMB is the maximum size of one book file, in MiB.
 	UploadMaxMB int64
+	// UploadMaxConcurrent is how many uploads can run at once.
+	UploadMaxConcurrent int
+	// MinFreeDiskMB is the free space, in MiB, to keep on the disk of DataDir.
+	MinFreeDiskMB int64
+	// LibraryMaxGB is the maximum size of all books together, in GiB; 0 is no limit.
+	LibraryMaxGB int64
 	// LibraryPaths are the folders to scan for books. They are only read.
 	LibraryPaths []string
 	// ScanInterval is the time between scans of LibraryPaths; 0 disables them.
@@ -59,10 +69,11 @@ type Config struct {
 
 // Load reads the settings from PORT, the DB_ variables, CORS_ORIGINS,
 // TRUSTED_PROXIES, SETUP_TOKEN, DATA_DIR,
-// UPLOAD_MAX_MB, LIBRARY_PATHS and SCAN_INTERVAL, after loading .env from the
+// UPLOAD_MAX_MB, UPLOAD_MAX_CONCURRENT, MIN_FREE_DISK_MB, LIBRARY_MAX_GB,
+// LIBRARY_PATHS and SCAN_INTERVAL, after loading .env from the
 // working directory, or .env.example if there is no .env. Variables already set in
 // the environment win over the file. Having neither file is fine; an unreadable or
-// malformed one is an error, and so is an UPLOAD_MAX_MB or SCAN_INTERVAL that is
+// malformed one is an error, and so is a number or SCAN_INTERVAL that is
 // not valid, or a SETUP_TOKEN that is too short.
 func Load() (Config, error) {
 	err := godotenv.Load(".env")
@@ -75,7 +86,19 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	uploadMaxMB, err := parseUploadMaxMB(os.Getenv("UPLOAD_MAX_MB"))
+	uploadMaxMB, err := parseNumber("UPLOAD_MAX_MB", defaultUploadMaxMB, 1, maxUploadMaxMB)
+	if err != nil {
+		return Config{}, err
+	}
+	uploads, err := parseNumber("UPLOAD_MAX_CONCURRENT", defaultUploads, 1, maxUploads)
+	if err != nil {
+		return Config{}, err
+	}
+	minFreeMB, err := parseNumber("MIN_FREE_DISK_MB", defaultMinFreeMB, 0, maxUploadMaxMB)
+	if err != nil {
+		return Config{}, err
+	}
+	libraryGB, err := parseNumber("LIBRARY_MAX_GB", 0, 0, maxLibraryGB)
 	if err != nil {
 		return Config{}, err
 	}
@@ -96,30 +119,36 @@ func Load() (Config, error) {
 		trusted = append(trusted, p)
 	}
 	return Config{
-		TrustedProxies: trusted,
-		Port:           os.Getenv("PORT"),
-		DBDriver:       os.Getenv("DB_DRIVER"),
-		DBPort:         os.Getenv("DB_PORT"),
-		DBHost:         os.Getenv("DB_HOST"),
-		DBName:         os.Getenv("DB_NAME"),
-		DBUser:         os.Getenv("DB_USER"),
-		DBPassword:     os.Getenv("DB_PASSWORD"),
-		CORSOrigins:    splitList(os.Getenv("CORS_ORIGINS")),
-		SetupToken:     setupToken,
-		DataDir:        cmp.Or(os.Getenv("DATA_DIR"), defaultDataDir),
-		UploadMaxMB:    uploadMaxMB,
-		LibraryPaths:   splitList(os.Getenv("LIBRARY_PATHS")),
-		ScanInterval:   scanInterval,
+		TrustedProxies:      trusted,
+		Port:                os.Getenv("PORT"),
+		DBDriver:            os.Getenv("DB_DRIVER"),
+		DBPort:              os.Getenv("DB_PORT"),
+		DBHost:              os.Getenv("DB_HOST"),
+		DBName:              os.Getenv("DB_NAME"),
+		DBUser:              os.Getenv("DB_USER"),
+		DBPassword:          os.Getenv("DB_PASSWORD"),
+		CORSOrigins:         splitList(os.Getenv("CORS_ORIGINS")),
+		SetupToken:          setupToken,
+		DataDir:             cmp.Or(os.Getenv("DATA_DIR"), defaultDataDir),
+		UploadMaxMB:         uploadMaxMB,
+		UploadMaxConcurrent: int(uploads),
+		MinFreeDiskMB:       minFreeMB,
+		LibraryMaxGB:        libraryGB,
+		LibraryPaths:        splitList(os.Getenv("LIBRARY_PATHS")),
+		ScanInterval:        scanInterval,
 	}, nil
 }
 
-func parseUploadMaxMB(v string) (int64, error) {
+// parseNumber reads the environment variable key, a number from lo to hi. If it is not
+// set, it returns fallback.
+func parseNumber(key string, fallback, lo, hi int64) (int64, error) {
+	v := os.Getenv(key)
 	if v == "" {
-		return defaultUploadMaxMB, nil
+		return fallback, nil
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n < 1 || n > maxUploadMaxMB {
-		return 0, fmt.Errorf("config: UPLOAD_MAX_MB is %q, want a number from 1 to %d", v, maxUploadMaxMB)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf("config: %s is %q, want a number from %d to %d", key, v, lo, hi)
 	}
 	return n, nil
 }

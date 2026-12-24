@@ -46,10 +46,12 @@ const (
 	CoverLargeWidth = 600
 )
 
-// CoverKey returns the storage key for a new cover, in one width, of the book with
-// this uid. Covers made before books had one keep the key their book records.
-func CoverKey(bookUID string, width int) string {
-	return CoverKeyPrefix + bookUID + "/" + strconv.Itoa(width) + ".jpg"
+// CoverKey returns the storage key of a cover, in one width, of the book with this uid. The
+// version is new each time a cover is made: a file is never overwritten, not even while it
+// is being moved. Older covers have no version, or the id of the book; they keep the key
+// their book records.
+func CoverKey(bookUID, version string, width int) string {
+	return CoverKeyPrefix + bookUID + "/" + version + "/" + strconv.Itoa(width) + ".jpg"
 }
 
 // CoverKeyNextTo returns the storage key, in another width, of the cover that a book
@@ -97,6 +99,18 @@ type BookDraft struct {
 	SeriesIndex    float64
 	PublishedAt    *time.Time
 	GenreIDs       []int64
+	// HasCover has the cover of the book made from its file, as soon as possible.
+	HasCover bool
+}
+
+// CoverJob is a book whose cover has to be made. Attempts is how often that was tried.
+type CoverJob struct {
+	BookID         int64
+	BookUID        string
+	Format         string // epub | pdf | cbz | cbr
+	StorageKey     string
+	StorageBackend string
+	Attempts       int
 }
 
 // StoredFiles says where the file and the cover of a book are. BookUID tells the book
@@ -151,9 +165,23 @@ type Catalog interface {
 	// Later work on this book, and not on the next one with its id, takes the uid.
 	ImportBook(ctx context.Context, d BookDraft) (bookID int64, bookUID string, err error)
 	// SetCover records the storage key of the book's cover and the backend
-	// that holds it. It returns ErrNotFound if there is no book with this id
-	// and uid, also if another book has the id now.
+	// that holds it, and deletes the cover job of the book, both or neither. It
+	// returns ErrNotFound if there is no book with this id and uid, also if
+	// another book has the id now.
 	SetCover(ctx context.Context, bookID int64, bookUID, coverKey, backend string) error
+
+	// NextCoverJob returns the cover job that has been due for the longest at
+	// this time, if any. ImportBook creates the jobs, and they go with their book.
+	NextCoverJob(ctx context.Context, now time.Time) (job CoverJob, found bool, err error)
+	// SaveCoverJob records the attempts of the job, when to try it next and why the
+	// last one failed. A nil next gives up. It does nothing if the job no longer
+	// has was attempts, as after a retry, or if the book is gone.
+	SaveCoverJob(ctx context.Context, job CoverJob, was int, next *time.Time, lastError string) error
+	// DeleteCoverJob drops the job of a book that has no cover.
+	DeleteCoverJob(ctx context.Context, job CoverJob) error
+	// RetryCoverJobs has the jobs that gave up tried again, and returns how many
+	// there are.
+	RetryCoverJobs(ctx context.Context) (int64, error)
 
 	// BookFiles returns where the file and cover of the book are, or
 	// ErrNotFound.
@@ -171,4 +199,10 @@ type Catalog interface {
 	// more. Neither changes the book's updated_at.
 	MoveFile(ctx context.Context, book StoredFiles, to string) error
 	MoveCover(ctx context.Context, book StoredFiles, to string) error
+
+	// KeysInUse returns which of the storage keys, a few hundred at most, are files
+	// or covers of a book on this backend.
+	KeysInUse(ctx context.Context, backend string, keys []string) (map[string]bool, error)
+	// TotalSize returns the size of the files of all books, in bytes.
+	TotalSize(ctx context.Context) (int64, error)
 }

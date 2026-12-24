@@ -84,7 +84,7 @@ func (a *serverAPI) do(t *testing.T, method, path, body string, sudo bool, wantS
 }
 
 const validServerBody = `{"server_name":"Home","registration_mode":"open","upload_max_mb":100,
-	"scan_interval_minutes":60,"session_ttl_hours":24,"login_max_attempts":5,"login_lockout_minutes":15}`
+	"scan_interval_minutes":60,"session_ttl_hours":24,"login_max_attempts":5,"login_lockout_minutes":15,"cleanup_interval_hours":48,"comic_memory_mb":300}`
 
 func TestSetup(t *testing.T) {
 	a := newServerAPI(t)
@@ -146,12 +146,13 @@ func TestServerOptionsGetAndPut(t *testing.T) {
 	if got.ServerName != "Home" || got.RegistrationMode != RegistrationOpen ||
 		got.UploadMaxMB == nil || *got.UploadMaxMB != 100 || got.UploadMaxMBEffective != 100 ||
 		got.ScanIntervalMinutes == nil || *got.ScanIntervalMinutes != 60 || got.ScanIntervalMinutesEffective != 60 ||
-		got.SessionTTLHours != 24 {
+		got.SessionTTLHours != 24 || got.CleanupIntervalHours != 48 || got.ComicMemoryMB != 300 {
 		t.Errorf("PUT = %+v", got)
 	}
 	// In effect at once.
 	if cur := a.opts.Current(); cur.UploadMaxBytes != 100<<20 || cur.ScanInterval != time.Hour ||
-		cur.SessionTTL != 24*time.Hour || !cur.RegistrationOpen || cur.ServerName != "Home" {
+		cur.SessionTTL != 24*time.Hour || !cur.RegistrationOpen || cur.CleanupInterval != 48*time.Hour || cur.ServerName != "Home" ||
+		cur.ComicMemoryBytes != 300<<20 {
 		t.Errorf("Current = %+v", cur)
 	}
 
@@ -163,7 +164,7 @@ func TestServerOptionsGetAndPut(t *testing.T) {
 	} {
 		got = serverOptionsResponse{}
 		a.do(t, "PUT", "/settings/server", body, true, http.StatusOK, &got)
-		if got.UploadMaxMB != nil || got.UploadMaxMBEffective != 500 ||
+		if got.ComicMemoryMB != 200 || got.UploadMaxMB != nil || got.UploadMaxMBEffective != 500 ||
 			got.ScanIntervalMinutes != nil || got.ScanIntervalMinutesEffective != 360 {
 			t.Errorf("PUT %s = %+v", body, got)
 		}

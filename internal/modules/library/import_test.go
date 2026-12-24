@@ -322,7 +322,8 @@ func TestImportDatabaseErrors(t *testing.T) {
 func TestIngestMigrationDownAndUp(t *testing.T) {
 	a := newTestAPI(t)
 	b := a.imports(t, draft("aa"))
-	dbtest.Migrate(t, a.conn, a.dialect, "0003_ingest.down.sql")
+	// The index of a later migration is on a column that goes.
+	dbtest.Migrate(t, a.conn, a.dialect, "0013_cleanup_interval.down.sql", "0003_ingest.down.sql")
 	for _, column := range []string{"sha256", "size_bytes", "original_name", "cover_key"} {
 		if slices.Contains(a.bookColumns(t), column) {
 			t.Errorf("column %s is left", column)
