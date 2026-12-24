@@ -620,9 +620,19 @@ docker compose pull && docker compose up -d
 ```
 
 `migrate` runs before the new server starts. If it fails, `docker compose logs migrate`
-says why, and the new version does not serve requests. To go back to an older
-version, restore the backup, or roll the new migrations back **before** changing the
-image: `docker compose run --rm migrate migrate down 1`.
+says why, and the new version does not serve requests.
+
+To go back to an older version, [restore the backup](#backup), or roll the new
+migrations back, which deletes what they added. Do that with the server stopped and
+**before** changing `MUSEION_VERSION`: only the new version knows its migrations. `N` is
+how many the release notes list, added up over the releases you go back:
+
+```sh
+docker compose stop server
+docker compose run --rm migrate migrate down N
+```
+
+Then set the older `MUSEION_VERSION` and run `docker compose up -d`.
 
 MySQL cannot undo a migration that fails halfway, or that a power cut stops: the schema
 stays half changed. The server and every later `migrate up` or `down` then refuse with
