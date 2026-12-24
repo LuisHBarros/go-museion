@@ -41,14 +41,15 @@ func (s *Service) NextCoverJob(ctx context.Context, now time.Time) (job api.Cove
 const ofBook = "book_id = ? AND EXISTS (SELECT 1 FROM books WHERE id = ? AND uid = ?)"
 
 // SaveCoverJob records how often the job was tried, why it failed and when to try it next.
-// A nil next gives up. It does nothing if the book is gone.
-func (s *Service) SaveCoverJob(ctx context.Context, job api.CoverJob, next *time.Time, lastError string) error {
+// A nil next gives up. It does nothing if the book is gone, or if the job no longer has
+// was attempts: a retry asked for meanwhile is not overwritten.
+func (s *Service) SaveCoverJob(ctx context.Context, job api.CoverJob, was int, next *time.Time, lastError string) error {
 	var at sql.NullTime
 	if next != nil {
 		at = sql.NullTime{Time: next.UTC().Truncate(time.Microsecond), Valid: true}
 	}
-	_, err := s.dialect.Exec(ctx, s.conn, "UPDATE cover_jobs SET attempts = ?, next_attempt_at = ?, last_error = ? WHERE "+ofBook,
-		job.Attempts, at, lastError, job.BookID, job.BookID, job.BookUID)
+	_, err := s.dialect.Exec(ctx, s.conn, "UPDATE cover_jobs SET attempts = ?, next_attempt_at = ?, last_error = ? WHERE attempts = ? AND "+ofBook,
+		job.Attempts, at, lastError, was, job.BookID, job.BookID, job.BookUID)
 	if err != nil {
 		return fmt.Errorf("save cover job: %w", err)
 	}

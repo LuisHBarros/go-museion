@@ -21,7 +21,7 @@ func TestComicPagesAreLimited(t *testing.T) {
 	if err := local.Put(t.Context(), d.StorageKey, bytes.NewReader(empty), int64(len(empty))); err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(a.svc, slog.New(slog.DiscardHandler))
+	h := NewHandler(a.svc, slog.New(slog.DiscardHandler), nil)
 	h.comics = limit.New(1, 0)
 	mux := http.NewServeMux()
 	h.ReaderRoutes(mux, func(_ string, next http.Handler) http.Handler { return next })

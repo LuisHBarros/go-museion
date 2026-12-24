@@ -149,10 +149,10 @@ func (c *coverCatalog) NextCoverJob(_ context.Context, now time.Time) (api.Cover
 	return due.job, true, nil
 }
 
-func (c *coverCatalog) SaveCoverJob(ctx context.Context, job api.CoverJob, next *time.Time, lastError string) error {
+func (c *coverCatalog) SaveCoverJob(ctx context.Context, job api.CoverJob, was int, next *time.Time, lastError string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r := c.rows[job.BookID]; r != nil {
+	if r := c.rows[job.BookID]; r != nil && r.job.Attempts == was {
 		r.job, r.next, r.lastError = job, next, lastError
 	}
 	return ctx.Err()

@@ -42,7 +42,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	svc := NewService(conn, dialect, stores, slog.New(slog.DiscardHandler))
 	mux := http.NewServeMux()
 	open := func(next http.Handler) http.Handler { return next }
-	NewHandler(svc, slog.New(slog.DiscardHandler)).Routes(mux, open, open)
+	NewHandler(svc, slog.New(slog.DiscardHandler), nil).Routes(mux, open, open)
 	return &testAPI{conn: conn, dialect: dialect, svc: svc, mux: mux}
 }
 

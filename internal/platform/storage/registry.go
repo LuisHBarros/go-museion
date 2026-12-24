@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"hash/maphash"
@@ -26,28 +27,37 @@ type Registry struct {
 	active   string
 
 	keySeed  maphash.Seed
-	keyLocks [256]sync.Mutex // see LockKey; keys share them
+	keyLocks [256]chan struct{} // see LockKey; keys share them
 }
 
 // NewRegistry returns a Registry with local as the BackendLocal backend, active.
 func NewRegistry(local Storage) *Registry {
-	return &Registry{
+	r := &Registry{
 		backends: map[string]Storage{BackendLocal: local}, active: BackendLocal,
 		keySeed: maphash.MakeSeed(),
 	}
+	for i := range r.keyLocks {
+		r.keyLocks[i] = make(chan struct{}, 1)
+	}
+	return r
 }
 
-// LockKey waits until nobody else holds the lock of key, on any backend, and takes it.
+// LockKey waits until nobody else holds the lock of key, on any backend, and takes it. It returns
+// the error of ctx if that ends first.
 // Storing an object and recording who owns it are two steps, and so are recording that it
 // moved and deleting the old one. Whoever does either holds the lock for both steps, so
 // that one never deletes what the other has just stored. Call unlock once, and do not
 // lock a second key before: two keys can share a lock.
 //
 // It only knows this process. Servers that share a database do not see each other's.
-func (r *Registry) LockKey(key string) (unlock func()) {
-	lock := &r.keyLocks[maphash.String(r.keySeed, key)%uint64(len(r.keyLocks))]
-	lock.Lock()
-	return lock.Unlock
+func (r *Registry) LockKey(ctx context.Context, key string) (unlock func(), err error) {
+	lock := r.keyLocks[maphash.String(r.keySeed, key)%uint64(len(r.keyLocks))]
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Get returns the backend with the name, or ErrUnknownBackend.

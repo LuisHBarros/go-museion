@@ -26,6 +26,7 @@ import (
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/cors"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/httpserver"
 	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
@@ -88,7 +89,7 @@ func run() error {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		WriteTimeout:      httpserver.WriteTimeout,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -156,7 +157,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	scanner := ingest.NewScanner(ingestService, cfg.LibraryPaths, logger)
 	// Sudo picks the active backend and moves files between backends. The saved
 	// choice is applied now; an S3 that cannot be reached is logged, not fatal.
-	settingsService := settings.NewService(conn, dialect, stores, libraryService, logger)
+	settingsService := settings.NewService(conn, dialect, stores, libraryService, disk, logger)
 	if err := settingsService.Apply(ctx); err != nil {
 		return nil, nil, fmt.Errorf("could not load the storage settings: %w", err)
 	}
@@ -181,7 +182,7 @@ func newApp(ctx context.Context, cfg config.Config, conn *sql.DB, dialect db.Dia
 	if err := authService.InitReaderKey(ctx); err != nil {
 		return nil, nil, fmt.Errorf("initialize reader links: %w", err)
 	}
-	libraryHandler := library.NewHandler(libraryService, logger)
+	libraryHandler := library.NewHandler(libraryService, logger, serverOptions)
 	libraryHandler.Routes(mux, authHandler.RequireLibrary, requireSudo)
 	libraryHandler.ReaderRoutes(mux, authHandler.RequireReader(libraryService))
 	ingest.NewHandler(ingestService, scanner, logger).Routes(mux, requireSudo)

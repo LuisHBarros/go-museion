@@ -11,6 +11,8 @@ import (
 	"go-museion/internal/modules/library/api"
 	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/db"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 	"go-museion/internal/platform/storage"
 )
 
@@ -22,6 +24,9 @@ const (
 	// from AWS, looking for an IAM role waits until it.
 	credentialsTimeout = 3 * time.Second
 )
+
+// Does not compile if the client could no longer get the answer.
+const _ = uint64(httpserver.WriteTimeout - checkTimeout - time.Second)
 
 // s3Storage is a storage that can check it reaches its bucket, as *storage.S3.
 type s3Storage interface {
@@ -55,14 +60,17 @@ type Service struct {
 
 // NewService returns a Service that keeps the settings in conn and applies them
 // to registry. catalog tells where the files of each book are. dialect must match
-// the database behind conn; db.Open returns the two together.
-func NewService(conn *sql.DB, dialect db.Dialect, registry *storage.Registry, catalog api.Catalog, log *slog.Logger) *Service {
+// the database behind conn; db.Open returns the two together. disk is that of the
+// local backend, which a move must not fill.
+func NewService(conn *sql.DB, dialect db.Dialect, registry *storage.Registry, catalog api.Catalog, disk *limit.Disk, log *slog.Logger) *Service {
+	mover := NewMover(registry, catalog, log)
+	mover.disk = disk
 	return &Service{
 		repo:                 NewRepository(conn, dialect),
 		registry:             registry,
 		catalog:              catalog,
 		log:                  log,
-		mover:                NewMover(registry, catalog, log),
+		mover:                mover,
 		cleaner:              NewCleaner(registry, catalog, log),
 		newS3:                newS3,
 		credentialsAvailable: storage.CredentialsAvailable,

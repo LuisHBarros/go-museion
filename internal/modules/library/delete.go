@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go-museion/internal/modules/library/api"
+	"go-museion/internal/platform/httpserver"
+	"go-museion/internal/platform/limit"
 )
 
 const (
@@ -16,7 +18,12 @@ const (
 	deleteAttempts = 5
 	// deleteFilesTimeout is below the server's write timeout, so the client gets its answer.
 	deleteFilesTimeout = 7 * time.Second
+	// deleteLockWait leaves time for the deleting before the server's write timeout.
+	deleteLockWait = 2 * time.Second
 )
+
+// Does not compile if the client could no longer get the answer.
+const _ = uint64(httpserver.WriteTimeout - deleteLockWait - time.Second)
 
 // deleteBook deletes the book with this id, then its file and covers. A file that cannot
 // be deleted is logged and left for the cleanup of files without a book. The file of a
@@ -28,7 +35,10 @@ func (s *Service) deleteBook(ctx context.Context, id int64) error {
 	}
 	// An import of the same file waits until the old one is gone, or it could store the
 	// file, or find it there, just before it is deleted here. A move waits too.
-	unlock := s.stores.LockKey(book.StorageKey)
+	unlock, err := s.lockForDelete(ctx, book.StorageKey)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	uid := book.BookUID
 	for range deleteAttempts {
@@ -51,6 +61,18 @@ func (s *Service) deleteBook(ctx context.Context, id int64) error {
 		}
 	}
 	return fmt.Errorf("delete book %d: its files kept moving", id)
+}
+
+// lockForDelete takes the lock of key. It returns limit.ErrBusy if that takes too long,
+// and the error of ctx if that ends first.
+func (s *Service) lockForDelete(ctx context.Context, key string) (unlock func(), err error) {
+	wait, cancel := context.WithTimeout(ctx, deleteLockWait)
+	defer cancel()
+	unlock, err = s.stores.LockKey(wait, key)
+	if err != nil && ctx.Err() == nil {
+		return nil, limit.ErrBusy
+	}
+	return unlock, err
 }
 
 // deleteFiles deletes the file and covers of a book that is gone.

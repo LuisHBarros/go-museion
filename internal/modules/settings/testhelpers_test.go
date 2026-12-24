@@ -87,7 +87,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		credentials: true,
 	}
 	e.registry = storage.NewRegistry(e.local)
-	e.svc = NewService(conn, dialect, e.registry, e.catalog, discard)
+	e.svc = NewService(conn, dialect, e.registry, e.catalog, nil, discard)
 	e.svc.newS3 = func(_ context.Context, opts storage.S3Options) (s3Storage, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()

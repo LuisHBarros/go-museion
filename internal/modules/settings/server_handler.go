@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	settingsapi "go-museion/internal/modules/settings/api"
 	"go-museion/internal/platform/httpjson"
 )
 
@@ -38,7 +39,8 @@ func NewServerHandler(opts *ServerOptions, users Users, log *slog.Logger) *Serve
 //	PUT /settings/server   -> 200 options; every field is replaced, and a null or
 //	                          omitted upload_max_mb or scan_interval_minutes
 //	                          means the value from the environment; an omitted
-//	                          cleanup_interval_hours turns scheduled cleanups off
+//	                          cleanup_interval_hours turns scheduled cleanups off,
+//	                          and an omitted or null comic_memory_mb means its default
 func (h *ServerHandler) Routes(mux *http.ServeMux, canChange func(http.Handler) http.Handler) {
 	mux.HandleFunc("GET /setup", h.setup)
 	mux.Handle("GET /settings/server", canChange(http.HandlerFunc(h.get)))
@@ -63,6 +65,7 @@ type serverOptionsRequest struct {
 	LoginMaxAttempts     int    `json:"login_max_attempts"`
 	LoginLockoutMinutes  int    `json:"login_lockout_minutes"`
 	CleanupIntervalHours int    `json:"cleanup_interval_hours"`
+	ComicMemoryMB        *int   `json:"comic_memory_mb"`
 }
 
 // serverOptionsResponse has the saved options. upload_max_mb and
@@ -80,6 +83,7 @@ type serverOptionsResponse struct {
 	LoginMaxAttempts             int       `json:"login_max_attempts"`
 	LoginLockoutMinutes          int       `json:"login_lockout_minutes"`
 	CleanupIntervalHours         int       `json:"cleanup_interval_hours"`
+	ComicMemoryMB                int       `json:"comic_memory_mb"`
 	UpdatedAt                    time.Time `json:"updated_at"`
 }
 
@@ -113,6 +117,10 @@ func (h *ServerHandler) update(w http.ResponseWriter, r *http.Request) {
 	if !httpjson.Decode(w, r, &req) {
 		return
 	}
+	comicMemoryMB := settingsapi.DefaultComicMemoryMB
+	if req.ComicMemoryMB != nil {
+		comicMemoryMB = *req.ComicMemoryMB
+	}
 	saved, err := h.opts.Update(r.Context(), SavedServerOptions{
 		ServerName:           req.ServerName,
 		RegistrationMode:     req.RegistrationMode,
@@ -122,6 +130,7 @@ func (h *ServerHandler) update(w http.ResponseWriter, r *http.Request) {
 		LoginMaxAttempts:     req.LoginMaxAttempts,
 		LoginLockoutMinutes:  req.LoginLockoutMinutes,
 		CleanupIntervalHours: req.CleanupIntervalHours,
+		ComicMemoryMB:        comicMemoryMB,
 	})
 	if err != nil {
 		h.fail(w, r, err)
@@ -145,6 +154,7 @@ func (h *ServerHandler) write(w http.ResponseWriter, s *SavedServerOptions) {
 		LoginMaxAttempts:             s.LoginMaxAttempts,
 		LoginLockoutMinutes:          s.LoginLockoutMinutes,
 		CleanupIntervalHours:         s.CleanupIntervalHours,
+		ComicMemoryMB:                s.ComicMemoryMB,
 		UpdatedAt:                    s.UpdatedAt,
 	})
 }

@@ -38,7 +38,7 @@ type Covers interface {
 type Stores interface {
 	Active() (name string, store storage.Storage)
 	Get(name string) (storage.Storage, error)
-	LockKey(key string) (unlock func())
+	LockKey(ctx context.Context, key string) (unlock func(), err error)
 }
 
 // Options configure a Service. TempDir holds each file while it is checked; no
@@ -200,7 +200,10 @@ func (s *Service) receive(ctx context.Context, tmp *os.File, src Source, maxByte
 // all along. Without it, a failed import could delete the file that a concurrent one of the
 // same book has just stored, and so could a move or a delete of an older book with it.
 func (s *Service) add(ctx context.Context, f *received, genreIDs []int64) (bookID int64, err error) {
-	unlock := s.stores.LockKey(f.key())
+	unlock, err := s.stores.LockKey(ctx, f.key())
+	if err != nil {
+		return 0, fmt.Errorf("ingest: wait for the file: %w", err)
+	}
 	defer unlock()
 
 	if err := s.checkNew(ctx, f.sha256()); err != nil {

@@ -119,10 +119,51 @@ func (r *Repository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 	return &u, nil
 }
 
-// SetLastLogin records when the user last logged in.
-func (r *Repository) SetLastLogin(ctx context.Context, userID int64, now time.Time) error {
-	if _, err := r.d.Exec(ctx, r.db, `UPDATE users SET last_login_at = ? WHERE id = ?`, now, userID); err != nil {
+// SetLastLogin records when the user last logged in, if passwordHash, the one that was
+// checked, is still theirs; else it returns ErrInvalidCredentials. It locks the row, so
+// a password reset waits for the end of the transaction.
+func (r *Repository) SetLastLogin(ctx context.Context, userID int64, passwordHash string, now time.Time) error {
+	res, err := r.d.Exec(ctx, r.db, `UPDATE users SET last_login_at = ? WHERE id = ? AND password_hash = ?`,
+		now, userID, passwordHash)
+	if err != nil {
 		return fmt.Errorf("set last login: %w", err)
+	}
+	if err := stillTheirs(res); !errors.Is(err, ErrInvalidCredentials) {
+		return err
+	}
+	// MySQL counts the rows that changed, not those that matched: this one may have had
+	// this time already.
+	var matched int
+	if err := r.d.QueryRow(ctx, r.db, `SELECT COUNT(*) FROM users WHERE id = ? AND password_hash = ?`,
+		userID, passwordHash).Scan(&matched); err != nil {
+		return fmt.Errorf("set last login: %w", err)
+	}
+	if matched == 0 {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
+// ReplacePasswordHash is UpdatePasswordHash for a user who gave the password of
+// oldHash. If that is no longer theirs, it returns ErrInvalidCredentials.
+func (r *Repository) ReplacePasswordHash(ctx context.Context, userID int64, oldHash, newHash string) error {
+	res, err := r.d.Exec(ctx, r.db, `UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?`,
+		newHash, userID, oldHash)
+	if err != nil {
+		return fmt.Errorf("replace password hash: %w", err)
+	}
+	return stillTheirs(res)
+}
+
+// stillTheirs returns ErrInvalidCredentials if the password hash in the WHERE of an
+// UPDATE matched no user.
+func stillTheirs(res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count updated users: %w", err)
+	}
+	if n == 0 {
+		return ErrInvalidCredentials
 	}
 	return nil
 }

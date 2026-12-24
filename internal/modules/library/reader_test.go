@@ -44,7 +44,7 @@ func TestReaderS3(t *testing.T) {
 	}
 	stores := storage.NewRegistry(nil)
 	var logs bytes.Buffer
-	h := NewHandler(a.svc, slog.New(slog.NewTextHandler(&logs, nil)))
+	h := NewHandler(a.svc, slog.New(slog.NewTextHandler(&logs, nil)), nil)
 	mux := http.NewServeMux()
 	a.svc.stores = stores
 	h.ReaderRoutes(mux, func(_ string, next http.Handler) http.Handler { return next })

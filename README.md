@@ -285,14 +285,19 @@ and its files are left for the cleanup.
 **Cleanup.** Crashes, failed deletes and interrupted moves leave files that no book
 uses. `POST /settings/storage/cleanup` counts them, and with `"dry_run": false`
 deletes them. It only looks under `books/` and `covers/`, and keeps every file from
-the last 24 hours. If over 50 files and over 20% of a backend would go, it stops
-without deleting anything, unless `force` is true. A cleanup and a file move never run
+the last 24 hours. If over 20% of a backend would go, and either that is over 50 files
+or no file there older than 24 hours has a book, it stops without deleting anything, unless `force` is
+true. A cleanup and a file move never run
 together.
 
 > **Warning:** the cleanup trusts the database. After restoring an old backup, every
 > newer file looks unused: turn `cleanup_interval_hours` off first. Never let two
 > servers share a bucket **and** prefix, or a `DATA_DIR`: each would delete the
 > other's files.
+
+The first scheduled cleanup comes a whole interval after the server starts, and a
+restart begins the wait again. So a server that is restarted more often than
+`cleanup_interval_hours` never cleans up by itself.
 
 ## Routes
 
@@ -543,19 +548,26 @@ Options sudo can change at runtime, without a restart:
 | `login_max_attempts`    | `5`      | 3–50                                  |
 | `login_lockout_minutes` | `15`     | 1–1440                                |
 | `cleanup_interval_hours` | `0`     | `0` (off) or 1–720; the first cleanup comes a whole interval after the server starts |
+| `comic_memory_mb`       | `200`    | 50–4096: server RAM, in MiB, for comic pages being read or sent |
 
 `PUT` replaces every field, so send the whole form; an omitted nullable field
-counts as `null`, and an omitted `cleanup_interval_hours` as `0`. `GET` and `PUT` also return `upload_max_mb_effective`,
+counts as `null`, an omitted `cleanup_interval_hours` as `0` and an omitted
+`comic_memory_mb` as `200`. `GET` and `PUT` also return `upload_max_mb_effective`,
 `scan_interval_minutes_effective`, `upload_max_mb_ceiling` and `updated_at`.
 Errors: `400` naming the invalid field. If `UPLOAD_MAX_MB` is later lowered
 below a saved `upload_max_mb`, the lower value applies.
+
+A comic page stays in the server's memory until the client has received it, and
+`comic_memory_mb` bounds what all pages take together. Reading a page needs 50 MiB
+of it free, the largest a page can be; when none is free in 5 seconds, the answer
+is `503` with `Retry-After`. At most 4 comics are read at once, whatever the value.
 
 ```sh
 curl -X PUT localhost:8000/settings/server -H "Authorization: Bearer $TOKEN" \
   -d '{"server_name":"Home library","registration_mode":"open","upload_max_mb":null,
        "scan_interval_minutes":360,"session_ttl_hours":24,
        "login_max_attempts":5,"login_lockout_minutes":15,
-       "cleanup_interval_hours":0}'
+       "cleanup_interval_hours":0,"comic_memory_mb":200}'
 ```
 
 > **Upgrading:** the `0005_server_options` migration creates the options with
@@ -582,7 +594,7 @@ Read from the environment and `.env` (or `.env.example` when there is no
 | `DATA_DIR`      | `./data` | Local backend, and temp files (always needed)          |
 | `UPLOAD_MAX_MB` | `1024`   | Maximum size of one book file; default and ceiling of `upload_max_mb` |
 | `UPLOAD_MAX_CONCURRENT` | `2` | Uploads at once; one more gets `503`                |
-| `MIN_FREE_DISK_MB` | `1024` | Free space to keep in `DATA_DIR`; a book that would use it gets `507`. On local storage a book needs twice its size while it is added |
+| `MIN_FREE_DISK_MB` | `1024` | Free space to keep in `DATA_DIR`; a book that would use it gets `507`, and a move to local storage ends as `failed`. On local storage a book needs twice its size while it is added |
 | `LIBRARY_MAX_GB` | `0`     | Maximum size of all books; over it, `507`; `0` = no limit |
 | `LIBRARY_PATHS` | empty    | Folders to import from, comma-separated (read only)    |
 | `SCAN_INTERVAL` | `0`      | Time between scans, e.g. `6h`; `0` disables; default of `scan_interval_minutes` |
@@ -600,9 +612,10 @@ they are needed before the database opens, are secret, or are host paths.
 
 ### Limits
 
-Besides the variables above, the server makes at most 2 password hashes and opens 4
-comic pages at once. A request that waits over 5 seconds for its turn gets `503` with
-`Retry-After`. The largest cover allowed takes the server to about 500 MB of memory,
+Besides the variables above, the server makes at most 2 password hashes and reads 4
+comics at once, and `comic_memory_mb` of the [server options](#server-options) bounds
+the memory of comic pages. A request that waits over 5 seconds for its turn gets `503`
+with `Retry-After`. The largest cover allowed takes the server to about 500 MB of memory,
 however many clients there are; `make loadtest` checks it.
 
 ### Reverse proxies
@@ -652,7 +665,7 @@ own there and drops it, so never use a server that holds anything of value:
 docker run -d --rm --name museion-pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test postgres:18-alpine
 TEST_DB_DRIVER=postgres TEST_DB_PORT=55432 TEST_DB_PASSWORD=test go test ./... -race
 
-docker run -d --rm --name museion-mysql -p 127.0.0.1:53306:3306 -e MYSQL_ROOT_PASSWORD=test mysql:8.4
+docker run -d --rm --name museion-mysql -p 127.0.0.1:53306:3306 --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD=test mysql:8.4
 TEST_DB_DRIVER=mysql TEST_DB_PORT=53306 TEST_DB_PASSWORD=test go test ./... -race
 ```
 

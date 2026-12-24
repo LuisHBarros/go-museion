@@ -1,11 +1,16 @@
 package library
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go-museion/internal/modules/library/api"
 )
@@ -123,5 +128,37 @@ func TestTotalSize(t *testing.T) {
 	a.imports(t, draft("bb"))
 	if n, err := a.svc.TotalSize(t.Context()); n != 10<<30 || err != nil {
 		t.Errorf("two books of 5 GB: %d, %v", n, err)
+	}
+}
+
+// A delete gives up on the lock of a file that somebody else holds, for example an import
+// that is uploading it.
+func TestDeleteStopsWaiting(t *testing.T) {
+	a := newTestAPI(t)
+	b := a.imports(t, draft("aa"))
+	unlock, err := a.svc.stores.LockKey(t.Context(), b.StorageKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.svc.Books.Delete(ctx, b.ID) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Delete = %v, want the error of its context", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Delete still waits after its context ended")
+	}
+
+	// A request that goes on waiting is told to come back.
+	path := "books/" + strconv.FormatInt(b.ID, 10)
+	w := httptest.NewRecorder()
+	a.mux.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "DELETE", "/library/"+path, nil))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Errorf("DELETE of a locked book = %d %s, want 503 with Retry-After", w.Code, w.Body)
 	}
 }

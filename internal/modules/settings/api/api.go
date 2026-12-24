@@ -4,6 +4,10 @@ package api
 
 import "time"
 
+// DefaultComicMemoryMB is the comic_memory_mb of a server whose sudo user has not
+// changed it.
+const DefaultComicMemoryMB = 200
+
 // ServerOptions are the server-wide options in effect, with the values from the
 // environment filled in where the sudo user has not saved one.
 type ServerOptions struct {
@@ -15,6 +19,7 @@ type ServerOptions struct {
 	LoginMaxAttempts int
 	LoginLockout     time.Duration
 	CleanupInterval  time.Duration // 0 = scheduled cleanups off
+	ComicMemoryBytes int64         // of comic pages being read or sent at once
 }
 
 // Options gives the server options in effect.

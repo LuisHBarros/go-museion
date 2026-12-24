@@ -116,7 +116,7 @@ func (w *CoverWorker) runJob(ctx context.Context, job api.CoverJob) error {
 	before := job
 	job.Attempts++
 	next := w.retryAt(job.Attempts)
-	if err := w.catalog.SaveCoverJob(ctx, job, next, coverInterrupted); err != nil {
+	if err := w.catalog.SaveCoverJob(ctx, job, before.Attempts, next, coverInterrupted); err != nil {
 		return err
 	}
 	err := w.makeCover(ctx, job)
@@ -127,7 +127,7 @@ func (w *CoverWorker) runJob(ctx context.Context, job api.CoverJob) error {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), coverCleanupTimeout)
 		defer cancel()
 		now := w.now()
-		return w.catalog.SaveCoverJob(ctx, before, &now, "")
+		return w.catalog.SaveCoverJob(ctx, before, job.Attempts, &now, "")
 	}
 	if errors.Is(err, errBadCover) {
 		next = nil
@@ -139,7 +139,7 @@ func (w *CoverWorker) runJob(ctx context.Context, job api.CoverJob) error {
 	} else {
 		w.log.WarnContext(ctx, "cover failed", "book_id", job.BookID, "attempts", job.Attempts, "retry_at", *next, "err", err)
 	}
-	return w.catalog.SaveCoverJob(ctx, job, next, err.Error())
+	return w.catalog.SaveCoverJob(ctx, job, job.Attempts, next, err.Error())
 }
 
 // retryAt returns when to try a job again that has just failed for this many times, or nil

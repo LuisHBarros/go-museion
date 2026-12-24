@@ -158,6 +158,7 @@ type orphans struct {
 	backend string
 	store   storage.Storage
 	keys    []string
+	used    bool // a book has at least one of the files looked up
 }
 
 // run looks for the orphans of every backend first, and deletes only if none of them has
@@ -176,7 +177,8 @@ func (c *Cleaner) run(ctx context.Context, opts CleanupOptions) error {
 		if err != nil {
 			return fmt.Errorf("look for files without a book on %s: %w", backend, err)
 		}
-		if n := int64(len(o.keys)); !opts.DryRun && !opts.Force && n > maxOrphans && n*100 > scanned*maxOrphanPercent {
+		if !opts.DryRun && !opts.Force && suspicious(o, scanned) {
+			n := len(o.keys)
 			return fmt.Errorf("%d of the %d files on %s have no book, which is suspiciously many: "+
 				"check that this is the right database, and use force if it is", n, scanned, backend)
 		}
@@ -191,6 +193,14 @@ func (c *Cleaner) run(ctx context.Context, opts CleanupOptions) error {
 		}
 	}
 	return nil
+}
+
+// suspicious reports whether so many of the scanned files have no book that the database
+// may be the wrong one: a large part of them, and either many or no file with a book.
+// The second catches a small library on an empty database.
+func suspicious(o orphans, scanned int64) bool {
+	n := int64(len(o.keys))
+	return n*100 > scanned*maxOrphanPercent && (n > maxOrphans || !o.used)
 }
 
 // find returns the orphans of a backend and how many files it looked at.
@@ -224,7 +234,9 @@ func (c *Cleaner) addUnused(ctx context.Context, found *orphans, sizes map[strin
 		return err
 	}
 	for key, size := range sizes {
-		if !used[key] {
+		if used[key] {
+			found.used = true
+		} else {
 			found.keys = append(found.keys, key)
 			c.update(func(s *CleanupStatus) { s.Orphans++; s.OrphanBytes += size })
 		}
@@ -261,7 +273,10 @@ func (c *Cleaner) deleteAll(ctx context.Context, o orphans) error {
 // deleteOrphan deletes the file at key if it still is an orphan. The lock keeps an import
 // of the same file from storing it, or creating its book, between the check and the delete.
 func (c *Cleaner) deleteOrphan(ctx context.Context, o orphans, key string) (deleted bool, err error) {
-	unlock := c.registry.LockKey(key)
+	unlock, err := c.registry.LockKey(ctx, key)
+	if err != nil {
+		return false, err
+	}
 	defer unlock()
 	f, info, err := o.store.Open(ctx, key)
 	if errors.Is(err, storage.ErrNotFound) {

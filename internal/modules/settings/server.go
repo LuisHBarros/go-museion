@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	settingsapi "go-museion/internal/modules/settings/api"
+	"go-museion/internal/platform/comic"
 )
 
 // The registration modes. Registration is always open while no user exists, so
@@ -28,8 +29,10 @@ const (
 	MaxLoginMaxAttempts     = 50
 	MinLoginLockoutMinutes  = 1
 	MaxLoginLockoutMinutes  = 24 * 60
-	MaxCleanupIntervalHours = 30 * 24 // or 0, for no scheduled cleanups
-	DefaultUploadMaxMB      = 1024    // when the environment has no UPLOAD_MAX_MB
+	MaxCleanupIntervalHours = 30 * 24                 // or 0, for no scheduled cleanups
+	MinComicMemoryMB        = comic.MaxPageSize >> 20 // room for the largest page
+	MaxComicMemoryMB        = 4096
+	DefaultUploadMaxMB      = 1024 // when the environment has no UPLOAD_MAX_MB
 )
 
 // SavedServerOptions is the row of server_options as the sudo user saved it.
@@ -43,6 +46,7 @@ type SavedServerOptions struct {
 	LoginMaxAttempts     int
 	LoginLockoutMinutes  int
 	CleanupIntervalHours int // 0 = scheduled cleanups off
+	ComicMemoryMB        int
 	UpdatedAt            time.Time
 }
 
@@ -92,6 +96,7 @@ func (s *SavedServerOptions) effective(env EnvDefaults) settingsapi.ServerOption
 		LoginMaxAttempts: s.LoginMaxAttempts,
 		LoginLockout:     time.Duration(s.LoginLockoutMinutes) * time.Minute,
 		CleanupInterval:  time.Duration(s.CleanupIntervalHours) * time.Hour,
+		ComicMemoryBytes: int64(s.ComicMemoryMB) << 20,
 	}
 }
 
@@ -133,6 +138,8 @@ func (s *SavedServerOptions) validate(uploadCeilingMB int64) error {
 		return outOfRange("login_lockout_minutes", MinLoginLockoutMinutes, MaxLoginLockoutMinutes)
 	case s.CleanupIntervalHours < 0 || s.CleanupIntervalHours > MaxCleanupIntervalHours:
 		return outOfRange("cleanup_interval_hours", 0, MaxCleanupIntervalHours)
+	case s.ComicMemoryMB < MinComicMemoryMB || s.ComicMemoryMB > MaxComicMemoryMB:
+		return outOfRange("comic_memory_mb", MinComicMemoryMB, MaxComicMemoryMB)
 	}
 	return nil
 }

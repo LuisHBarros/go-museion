@@ -174,8 +174,9 @@ type Catalog interface {
 	// this time, if any. ImportBook creates the jobs, and they go with their book.
 	NextCoverJob(ctx context.Context, now time.Time) (job CoverJob, found bool, err error)
 	// SaveCoverJob records the attempts of the job, when to try it next and why the
-	// last attempt failed. A nil next gives up.
-	SaveCoverJob(ctx context.Context, job CoverJob, next *time.Time, lastError string) error
+	// last one failed. A nil next gives up. It does nothing if the job no longer
+	// has was attempts, as after a retry, or if the book is gone.
+	SaveCoverJob(ctx context.Context, job CoverJob, was int, next *time.Time, lastError string) error
 	// DeleteCoverJob drops the job of a book that has no cover.
 	DeleteCoverJob(ctx context.Context, job CoverJob) error
 	// RetryCoverJobs has the jobs that gave up tried again, and returns how many

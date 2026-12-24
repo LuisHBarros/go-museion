@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -95,15 +96,26 @@ func TestCleanup(t *testing.T) {
 	c.check(c.s3, true, keepS3...)
 }
 
+// keep stores an old file that a book has, so that the database does not look like the
+// wrong one.
+func (c *cleanupTest) keep(key string) {
+	c.t.Helper()
+	c.put(c.local, key)
+	c.catalog.add(api.StoredFiles{BookID: 1000, StorageKey: key, StorageBackend: storage.BackendLocal})
+}
+
 func TestCleanupKeepsNewFiles(t *testing.T) {
 	c := newCleanupTest(t)
 	c.svc.cleaner.now = time.Now
 	c.put(c.local, "books/new.epub", "books/old.epub")
+	c.keep("books/used.epub")
 	old := time.Now().Add(-orphanAge - time.Hour)
-	if err := os.Chtimes(filepath.Join(c.localDir, "books/old.epub"), old, old); err != nil {
-		t.Fatal(err)
+	for _, key := range []string{"books/old.epub", "books/used.epub"} {
+		if err := os.Chtimes(filepath.Join(c.localDir, key), old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := c.run(CleanupOptions{}); got.Scanned != 2 || got.Orphans != 1 || got.Deleted != 1 {
+	if got := c.run(CleanupOptions{}); got.Scanned != 3 || got.Orphans != 1 || got.Deleted != 1 {
 		t.Errorf("status = %+v", got)
 	}
 	c.check(c.local, true, "books/new.epub")
@@ -111,22 +123,41 @@ func TestCleanupKeepsNewFiles(t *testing.T) {
 }
 
 // With the wrong database every file looks unused.
+// With an empty catalog, as on the wrong database, not even a small library is deleted.
 func TestCleanupStopsAtManyOrphans(t *testing.T) {
+	for _, files := range []int{1, 50, 100} {
+		t.Run(strconv.Itoa(files)+" files", func(t *testing.T) { cleanupOfAnEmptyCatalog(t, files) })
+	}
+}
+
+func cleanupOfAnEmptyCatalog(t *testing.T, files int) {
+	t.Helper()
 	c := newCleanupTest(t)
-	c.put(c.s3, "books/x") // must stay too, although it is fine there
-	for i := range 100 {
+	for i := range files {
 		c.put(c.local, fmt.Sprintf("books/%d", i))
 	}
 	got := c.run(CleanupOptions{})
-	if got.State != MoveFailed || got.Deleted != 0 || got.Orphans < 100 || !strings.Contains(got.LastError, "suspiciously many") {
+	if got.State != MoveFailed || got.Deleted != 0 || !strings.Contains(got.LastError, "suspiciously many") {
 		t.Errorf("status = %+v, want it stopped", got)
 	}
-	c.check(c.s3, true, "books/x")
-	if got := c.run(CleanupOptions{DryRun: true}); got.State != MoveDone || got.Orphans != 101 {
+	if got := c.run(CleanupOptions{DryRun: true}); got.State != MoveDone || got.Orphans != int64(files) {
 		t.Errorf("dry run = %+v, want it to count them", got)
 	}
-	if got := c.run(CleanupOptions{Force: true}); got.State != MoveDone || got.Deleted != 101 {
+	if got := c.run(CleanupOptions{Force: true}); got.State != MoveDone || got.Deleted != int64(files) {
 		t.Errorf("forced = %+v, want all deleted", got)
+	}
+}
+
+// Up to 50 orphans are deleted if some file has a book, whatever part of them they are.
+func TestCleanupOfASmallLibrary(t *testing.T) {
+	c := newCleanupTest(t)
+	c.put(c.local, "books/used")
+	c.catalog.add(api.StoredFiles{BookID: 1, StorageKey: "books/used", StorageBackend: storage.BackendLocal})
+	for i := range 50 {
+		c.put(c.local, fmt.Sprintf("books/%d", i))
+	}
+	if got := c.run(CleanupOptions{}); got.State != MoveDone || got.Deleted != 50 {
+		t.Errorf("status = %+v, want 50 deleted", got)
 	}
 }
 
@@ -186,6 +217,7 @@ func (h *lookupHook) KeysInUse(ctx context.Context, backend string, keys []strin
 func TestCleanupChecksAgainBeforeEachDelete(t *testing.T) {
 	c := newCleanupTest(t)
 	c.put(c.local, "books/used", "books/gone", "books/orphan")
+	c.keep("books/kept")
 	lookup := &lookupHook{Catalog: c.catalog, after: func() {
 		c.catalog.add(api.StoredFiles{BookID: 1, StorageKey: "books/used", StorageBackend: storage.BackendLocal})
 		if err := c.local.Delete(t.Context(), "books/gone"); err != nil {
@@ -269,6 +301,10 @@ func TestScheduledCleanup(t *testing.T) {
 	if err := e.local.Put(t.Context(), "books/orphan", strings.NewReader("x"), 1); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.local.Put(t.Context(), "books/used", strings.NewReader("x"), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.catalog.add(api.StoredFiles{BookID: 1, StorageKey: "books/used", StorageBackend: storage.BackendLocal})
 	synctest.Test(t, func(t *testing.T) {
 		cleaner := NewCleaner(e.registry, e.catalog, discard)
 		cleaner.now = func() time.Time { return time.Now().AddDate(100, 0, 0) } // synctest starts in 2000

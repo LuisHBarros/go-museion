@@ -53,7 +53,7 @@ func TestCoverJobLife(t *testing.T) {
 	// fractions of a second must not matter to SQLite, which compares text.
 	later := now.Add(time.Minute).Truncate(time.Second)
 	job.Attempts = 1
-	if err := a.svc.SaveCoverJob(t.Context(), job, &later, "disk full"); err != nil {
+	if err := a.svc.SaveCoverJob(t.Context(), job, 0, &later, "disk full"); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.nextJob(t, now); got.BookID != second.ID {
@@ -70,7 +70,7 @@ func TestCoverJobLife(t *testing.T) {
 
 	// Given up, then asked for again.
 	job.Attempts = 6
-	if err := a.svc.SaveCoverJob(t.Context(), job, nil, "disk full"); err != nil {
+	if err := a.svc.SaveCoverJob(t.Context(), job, 1, nil, "disk full"); err != nil {
 		t.Fatal(err)
 	}
 	a.noJob(t, now.AddDate(10, 0, 0))
@@ -93,7 +93,7 @@ func TestCoverJobOfAnotherBook(t *testing.T) {
 	b := a.importWithJob(t, "aa")
 	old := a.nextJob(t, db.Now())
 	old.BookUID = "of the book that had the id before"
-	if err := errors.Join(a.svc.SaveCoverJob(t.Context(), old, nil, "x"), a.svc.DeleteCoverJob(t.Context(), old)); err != nil {
+	if err := errors.Join(a.svc.SaveCoverJob(t.Context(), old, 0, nil, "x"), a.svc.DeleteCoverJob(t.Context(), old)); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.svc.SetCover(t.Context(), b.ID, old.BookUID, "covers/x/1/600.jpg", api.BackendLocal); !errors.Is(err, api.ErrNotFound) {
@@ -150,11 +150,29 @@ func TestCoverJobDatabaseErrors(t *testing.T) {
 	_, keysErr := a.svc.KeysInUse(t.Context(), api.BackendLocal, []string{"a"})
 	for i, err := range []error{
 		nextErr, retryErr, sizeErr, keysErr,
-		a.svc.SaveCoverJob(t.Context(), api.CoverJob{}, nil, ""), a.svc.DeleteCoverJob(t.Context(), api.CoverJob{}),
+		a.svc.SaveCoverJob(t.Context(), api.CoverJob{}, 0, nil, ""), a.svc.DeleteCoverJob(t.Context(), api.CoverJob{}),
 		a.svc.Books.Delete(t.Context(), 1),
 	} {
 		if err == nil || errors.Is(err, api.ErrNotFound) {
 			t.Errorf("error %d = %v, want the cause", i, err)
 		}
 	}
+}
+
+// A retry asked for while the last attempt runs must survive the failure of that attempt.
+func TestCoverRetryDuringTheLastAttempt(t *testing.T) {
+	a := newTestAPI(t)
+	a.importWithJob(t, "aa")
+	job := a.nextJob(t, db.Now())
+	job.Attempts = 6
+	if err := a.svc.SaveCoverJob(t.Context(), job, 0, nil, "interrupted"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := a.svc.RetryCoverJobs(t.Context()); n != 1 || err != nil {
+		t.Fatalf("RetryCoverJobs = %d, %v; want 1", n, err)
+	}
+	if err := a.svc.SaveCoverJob(t.Context(), job, 6, nil, "disk full"); err != nil {
+		t.Fatal(err)
+	}
+	a.nextJob(t, db.Now())
 }

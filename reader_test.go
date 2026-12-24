@@ -175,7 +175,7 @@ func TestLinkOfABookReplacedMeanwhile(t *testing.T) {
 	lib := library.NewService(s.conn, s.dialect, storage.NewRegistry(local), slog.New(slog.DiscardHandler))
 	books := &hookBooks{Books: lib, after: func() {}}
 	mux := http.NewServeMux()
-	library.NewHandler(lib, log).ReaderRoutes(mux,
+	library.NewHandler(lib, log, nil).ReaderRoutes(mux,
 		auth.NewHandler(auth.NewService(s.conn, s.dialect, options), log).RequireReader(books))
 	s.handler = mux
 

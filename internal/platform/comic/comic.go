@@ -17,9 +17,11 @@ import (
 // ErrLimit identifies an archive or page exceeding the reader limits.
 var ErrLimit = errors.New("comic exceeds reader limits")
 
+// MaxPageSize is the most bytes that one page can have.
+const MaxPageSize = 50 << 20
+
 const (
 	maxPages     = 5000
-	maxPage      = 50 << 20
 	maxDirectory = 2 << 20
 )
 
@@ -122,7 +124,7 @@ func indexZip(ctx context.Context, r io.ReaderAt, size int64) ([]Page, error) {
 		if !IsImage(f.Name) || f.FileInfo().IsDir() {
 			continue
 		}
-		if len(pages) >= maxPages || f.UncompressedSize64 > maxPage {
+		if len(pages) >= maxPages || f.UncompressedSize64 > MaxPageSize {
 			return nil, ErrLimit
 		}
 		pages = append(pages, Page{Name: CleanName(f.Name), position: pos, directory: blocks})
@@ -153,8 +155,8 @@ func Open(ctx context.Context, r io.ReaderAt, size int64, format string, page Pa
 // Never rely on uncompressed sizes from archive headers.
 func ReadPage(r io.Reader) ([]byte, error) {
 	var buf bytes.Buffer
-	n, err := io.CopyN(&buf, r, maxPage+1)
-	if n > maxPage {
+	n, err := io.CopyN(&buf, r, MaxPageSize+1)
+	if n > MaxPageSize {
 		return nil, ErrLimit
 	}
 	if !errors.Is(err, io.EOF) {
@@ -207,7 +209,7 @@ func indexRAR(ctx context.Context, r io.ReaderAt, size int64) (pages []Page, err
 			continue
 		}
 		remaining -= len(f.Name)
-		if len(pages) >= maxPages || remaining < 0 || f.UnPackedSize > maxPage {
+		if len(pages) >= maxPages || remaining < 0 || f.UnPackedSize > MaxPageSize {
 			return nil, ErrLimit
 		}
 		pages = append(pages, Page{Name: CleanName(f.Name), position: pos})
