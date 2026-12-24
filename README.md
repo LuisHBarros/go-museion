@@ -621,8 +621,9 @@ Settings go in a `.env` file next to it:
 | `MUSEION_PORT`    | `8000`      | Port to listen on                                |
 | `DB_PASSWORD`     | —           | Password of the database server; not for SQLite  |
 
-`SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`,
-`LIBRARY_PATHS`, `SCAN_INTERVAL`, `LOG_FORMAT`, `LOG_LEVEL`, `METRICS_ADDR` and the AWS credentials work as in
+`SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`, `UPLOAD_MAX_CONCURRENT`,
+`MIN_FREE_DISK_MB`, `LIBRARY_MAX_GB`, `LIBRARY_PATHS`, `SCAN_INTERVAL`, `LOG_FORMAT`,
+`LOG_LEVEL`, `METRICS_ADDR` and the AWS credentials work as in
 [Configuration](#configuration). The compose files set the rest.
 
 To import a folder, mount it read-only in a `compose.override.yaml`, which survives
