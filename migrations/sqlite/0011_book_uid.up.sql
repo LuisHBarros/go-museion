@@ -4,5 +4,5 @@
 -- SQLite cannot add a UNIQUE column, so it gets an index once the rows are filled.
 
 ALTER TABLE books ADD COLUMN uid TEXT NOT NULL DEFAULT '';
-UPDATE books SET uid = lower(hex(randomblob(16)));
+UPDATE books SET uid = lower(hex(randomblob(16))) WHERE uid = '';
 CREATE UNIQUE INDEX books_uid_key ON books (uid);

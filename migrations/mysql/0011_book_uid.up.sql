@@ -5,5 +5,5 @@
 -- The binary collation compares it exactly, as on the other databases.
 
 ALTER TABLE books ADD COLUMN uid VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '';
-UPDATE books SET uid = MD5(CONCAT(UUID(), id));
+UPDATE books SET uid = MD5(CONCAT(UUID(), id)) WHERE uid = '';
 CREATE UNIQUE INDEX books_uid_key ON books (uid);
