@@ -622,7 +622,7 @@ docker compose pull && docker compose up -d
 `migrate` runs before the new server starts. If it fails, `docker compose logs migrate`
 says why, and the new version does not serve requests.
 
-To go back to an older version, [restore the backup](#backup), or roll the new
+To go back to an older version, [restore](#restore) the backup, or roll the new
 migrations back, which deletes what they added. Do that with the server stopped and
 **before** changing `MUSEION_VERSION`: only the new version knows its migrations. `N` is
 how many the release notes list, added up over the releases you go back:
@@ -643,26 +643,91 @@ whole migration, so there is nothing to restore.
 
 ### Backup
 
-1. Stop the server: `docker compose stop server`. A copy of a SQLite file in use can
-   be broken.
-2. Copy the `data` volume. With PostgreSQL or MySQL, dump the database as well. With
-   S3, back up the bucket or turn on its versioning.
-3. Start it again: `docker compose start server`.
+With PostgreSQL or MySQL, first make every command below use both compose files:
+`export COMPOSE_FILE=compose.yaml:compose.postgres.yaml`, or `compose.mysql.yaml`. Add
+your `compose.override.yaml` to the list if you have one.
+
+Stop the server, as a copy of a SQLite file in use can be broken, and copy the `data`
+volume:
 
 ```sh
+docker compose stop server
 docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backup" \
   alpine tar czf /backup/museion-data.tar.gz -C /data .
-
-# PostgreSQL and MySQL
-docker compose -f compose.yaml -f compose.postgres.yaml exec -T db \
-  pg_dump -U museion museion > museion.sql
-docker compose -f compose.yaml -f compose.mysql.yaml exec -T db \
-  sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysqldump --no-tablespaces -u museion museion' > museion.sql
 ```
 
-To restore, stop the server, empty the volume and unpack the archive into it. Always
-restore the database **and** the files of the same day: a database that is older than
-its files, or newer, no longer matches them. Try a restore once before you need it.
+SQLite is in that volume. The other databases need a dump as well:
+
+```sh
+# PostgreSQL
+docker compose exec -T db pg_dump -U museion museion > museion.sql
+grep -i 'dump complete' museion.sql   # prints nothing if the dump was cut short
+```
+
+```sh
+# MySQL
+docker compose exec -T db \
+  sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysqldump --no-tablespaces -u museion museion' > museion.sql
+grep -i 'dump complete' museion.sql   # prints nothing if the dump was cut short
+```
+
+Start it again:
+
+```sh
+docker compose start server
+```
+
+With S3, the books are not in the volume: back up the bucket too, or turn on its
+versioning. Keep a copy of `.env` and the compose files with the backup.
+
+### Restore
+
+This replaces the whole library with the one of the backup. Always restore the database
+**and** the files of the same day: a database that is older than its files, or newer, no
+longer matches them. Try it once on another machine before you need it.
+
+Go to the folder with the backup, the compose files and `.env`, and set `COMPOSE_FILE` as
+for the backup. To go back to an older version, set its `MUSEION_VERSION` now. Then
+replace the files, which with SQLite include the database:
+
+```sh
+docker compose stop server
+docker compose create server   # makes the volume on a new machine
+docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backup" alpine sh -c '
+  tar tzf /backup/museion-data.tar.gz > /dev/null &&
+  find /data -mindepth 1 -delete &&
+  tar xzf /backup/museion-data.tar.gz -C /data'
+```
+
+Load the dump into a new database. The tables of the old one would be in its way:
+
+```sh
+# PostgreSQL
+docker compose up -d --wait db
+docker compose exec -T db sh -c '
+  dropdb -U museion --if-exists --force museion &&
+  createdb -U museion museion &&
+  psql -U museion -q -o /dev/null -v ON_ERROR_STOP=1 museion' < museion.sql
+```
+
+```sh
+# MySQL
+docker compose up -d --wait db
+docker compose exec -T db sh -c '
+  export MYSQL_PWD=$MYSQL_PASSWORD
+  mysql -u museion -e "DROP DATABASE IF EXISTS museion; CREATE DATABASE museion" &&
+  mysql -u museion museion' < museion.sql
+```
+
+If a command failed, do not go on: fix it and run it again. Then start the server, which
+first applies the migrations that are newer than the backup:
+
+```sh
+docker compose up -d
+```
+
+With S3, also bring back the objects that were deleted since, from the backup of the
+bucket or from its versions. The rest is the same.
 
 ### Monitoring
 

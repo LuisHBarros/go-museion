@@ -11,6 +11,7 @@ set -euo pipefail
 image=${1:?usage: scripts/smoke.sh <image> [sqlite|postgres|mysql]}
 database=${2:-sqlite}
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+root=$PWD
 
 work=$(mktemp -d)
 password="Smoke-$RANDOM$RANDOM-pass!"
@@ -22,10 +23,10 @@ services:
   migrate: {image: "$image", pull_policy: missing}
   server: {image: "$image", pull_policy: missing}
 YAML
-files=(-f compose.yaml)
-if [[ $database != sqlite ]]; then files+=(-f "compose.$database.yaml"); fi
+files=(-f "$root/compose.yaml")
+if [[ $database != sqlite ]]; then files+=(-f "$root/compose.$database.yaml"); fi
 # Without the .env of the developer.
-compose=(docker compose --env-file /dev/null --project-directory . -p "museion-smoke-$database-$$"
+compose=(docker compose --env-file /dev/null --project-directory "$root" -p "museion-smoke-$database-$$"
   "${files[@]}" -f "$work/image.yaml")
 
 # shellcheck disable=SC2329 # called by the trap
@@ -56,6 +57,24 @@ request() {
   got=$(curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' "$@") || fail "curl $*"
   [[ $got == "$want" ]] || fail "status $got, want $want: $(head -c 500 "$work/body")"
 }
+# guide <section>: runs the commands of the README, except those for another database, in
+# $work, and with the compose project of this run.
+guide() (
+  commands=$(awk -v section="### $1" -v database="$database" '
+    /^```/ {code = !code; skip = 0; next}
+    !code && /^#/ {found = $0 == section}
+    code && /^# (PostgreSQL|MySQL)$/ {skip = index(tolower($2), database) != 1}
+    code && found && !skip' "$root/README.md")
+  [[ -n $commands ]] || fail "no commands under $1 in the README"
+  # shellcheck disable=SC2329 # called by the commands
+  docker() {
+    if [[ $1 == compose ]]; then shift; set -- "${compose[@]:1}" "$@"; fi
+    command docker "$@"
+  }
+  export COMPOSE_PROGRESS=quiet
+  cd "$work"
+  eval "$commands"
+)
 field() { jq -er "$1" "$work/body" || fail "no $1 in $(head -c 500 "$work/body")"; }
 
 step "start on an empty volume"
@@ -117,6 +136,26 @@ request 200 "$base/library/books/$book" -H "$auth"
 file_url=$(field .file_url)
 check_file
 check_logs
+
+step "the backup guide brings back a deleted book"
+guide Backup
+up
+request 204 -X DELETE "$base/library/books/$book" -H "$auth"
+request 404 "$base/library/books/$book" -H "$auth"
+check_restore() {
+  guide Restore
+  up
+  id=$("${compose[@]}" ps -q server)
+  [[ -z $(docker run --rm --volumes-from "$id" alpine find /data ! -user 65532) ]] || fail "the server does not own its files"
+  request 200 "$base/library/books/$book" -H "$auth"
+  file_url=$(field .file_url)
+  check_file
+}
+check_restore
+
+step "and on a new machine"
+"${compose[@]}" down -v >/dev/null 2>&1
+check_restore
 
 step "stop"
 id=$("${compose[@]}" ps -q server)
