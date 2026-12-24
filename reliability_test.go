@@ -20,10 +20,35 @@ func TestCoverIsMadeAfterARestart(t *testing.T) {
 	s.stop() // no worker from here on
 	s.do(t, uploadRequest(t, "", testFile{"hobbit.epub", testEPUB(t)}), token, 201, nil)
 	s.do(t, jsonRequest(t, "GET", "/library/books/1/cover", ""), token, 404, nil)
+	for _, link := range coverLinks(t, s, token) {
+		if link != "" {
+			t.Errorf("cover_url = %s before there is a cover, want none", link)
+		}
+	}
 
 	next := newTestServerIn(t, options, s.dataDir)
 	next.finishCovers(t)
 	next.do(t, jsonRequest(t, "GET", "/library/books/1/cover", ""), token, 200, nil)
+	for _, link := range coverLinks(t, next, token) {
+		if link == "" {
+			t.Error("no cover_url, but there is a cover")
+			continue
+		}
+		next.do(t, jsonRequest(t, "GET", link, ""), "", 200, nil)
+	}
+}
+
+// coverLinks returns the cover_url of book 1 in its details and in the list of books.
+func coverLinks(t *testing.T, s *testServer, token string) []string {
+	t.Helper()
+	var book readerLinks
+	s.do(t, jsonRequest(t, "GET", "/library/books/1", ""), token, 200, &book)
+	var list struct{ Items []readerLinks }
+	s.do(t, jsonRequest(t, "GET", "/library/books", ""), token, 200, &list)
+	if len(list.Items) != 1 || book.File == "" {
+		t.Fatalf("book = %+v, list = %+v; want one book with a link to its file", book, list)
+	}
+	return []string{book.Cover, list.Items[0].Cover}
 }
 
 func TestDeleteBookFreesItsFiles(t *testing.T) {

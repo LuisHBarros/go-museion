@@ -102,13 +102,14 @@ step "upload a book and open its signed links"
 sample=bruno/samples/sample.cbz
 request 201 "$base/library/books/upload" -H "$auth" -F "file=@$sample"
 book=$(field '.results[0].book_id')
-request 200 "$base/library/books/$book" -H "$auth"
-file_url=$(field .file_url) cover_url=$(field .cover_url)
-# The cover is made after the upload, and its link answers 404 until then.
-for ((i = 0; i < 30; i++)); do
-  [[ $(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$base$cover_url") == 404 ]] || break
+# The cover is made after the upload, and the book has no link to it until then.
+for ((i = 0; ; i++)); do
+  request 200 "$base/library/books/$book" -H "$auth"
+  if jq -e .cover_url "$work/body" >/dev/null; then break; fi
+  ((i < 30)) || fail "no cover after 30 seconds"
   sleep 1
 done
+file_url=$(field .file_url) cover_url=$(field .cover_url)
 request 200 "$base$cover_url"
 [[ $(head -c 2 "$work/body" | od -An -tx1 | tr -d ' ') == ffd8 ]] || fail "the cover is not a JPEG"
 check_file() {

@@ -389,6 +389,8 @@ Errors: `400` invalid input, `404` not found, `409` duplicate or still in use.
 
 Book list and detail
 responses include relative `file_url` and `cover_url` links valid for one hour.
+`cover_url` is left out while the book has no cover: it is made shortly after the import,
+and some files have none.
 Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
 Anyone with a link can read that resource until expiry. Keep query strings out
 of access logs. Deleting the row in `server_secrets` rotates the signing key on
