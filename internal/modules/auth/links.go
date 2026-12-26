@@ -50,9 +50,9 @@ func (s *Service) readerKey(ctx context.Context) ([]byte, error) {
 	return key, err
 }
 
-func signature(key []byte, userID, bookID int64, bookUID, kind string, exp int64) string {
+func signature(key []byte, user *User, bookID int64, bookUID, kind string, exp int64) string {
 	mac := hmac.New(sha256.New, key)
-	_, _ = fmt.Fprintf(mac, "%d|%d|%s|%s|%d", userID, bookID, bookUID, kind, exp)
+	_, _ = fmt.Fprintf(mac, "%d|%d|%d|%s|%s|%d", user.ID, user.CreatedAt.UnixMicro(), bookID, bookUID, kind, exp)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
@@ -60,6 +60,7 @@ func signature(key []byte, userID, bookID int64, bookUID, kind string, exp int64
 var linkRoutes = map[string]bool{
 	"GET /library/books":      true,
 	"GET /library/books/{id}": true,
+	"GET /collections":        true,
 	"GET /collections/{id}":   true,
 	"GET /me/reading":         true,
 	"GET /me/favorites":       true,
@@ -79,13 +80,13 @@ func (h *Handler) RequireLibrary(next http.Handler) http.Handler {
 			return
 		}
 		user, _ := UserFromContext(r.Context())
-		exp := time.Now().Add(readerLifetime).Unix()
+		exp := time.Now().Truncate(readerLifetime).Add(2 * readerLifetime).Unix()
 		ctx := api.WithReaderSigner(r.Context(), func(id int64, bookUID, kind string) string {
 			path := kind
 			if kind == "page" {
 				path = "pages"
 			}
-			return fmt.Sprintf("/library/books/%d/%s?uid=%d&exp=%d&sig=%s", id, path, user.ID, exp, signature(key, user.ID, id, bookUID, kind, exp))
+			return fmt.Sprintf("/library/books/%d/%s?uid=%d&exp=%d&sig=%s", id, path, user.ID, exp, signature(key, user, id, bookUID, kind, exp))
 		})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}))
@@ -153,7 +154,7 @@ func (h *Handler) checkLink(r *http.Request, kind string, books Books) (user *Us
 	if err != nil {
 		return nil, "", err
 	}
-	if bookUID == "" || !hmac.Equal([]byte(signature(key, userID, id, bookUID, kind, exp)), []byte(q.Get("sig"))) {
+	if bookUID == "" {
 		return nil, "", ErrUserNotFound
 	}
 	user, err = NewRepository(h.svc.conn, h.svc.dialect).GetUserByID(r.Context(), userID)
@@ -161,7 +162,7 @@ func (h *Handler) checkLink(r *http.Request, kind string, books Books) (user *Us
 		return nil, "", err
 	}
 	// SQLite can reuse a deleted user's row ID.
-	if user.Disabled() || user.CreatedAt.Unix() > exp-int64(readerLifetime/time.Second) {
+	if user.Disabled() || !hmac.Equal([]byte(signature(key, user, id, bookUID, kind, exp)), []byte(q.Get("sig"))) {
 		return nil, "", ErrUserNotFound
 	}
 	return user, bookUID, nil

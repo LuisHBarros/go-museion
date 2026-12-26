@@ -14,6 +14,7 @@ type bookmarkResponse struct {
 	BookID    int64     `json:"book_id"`
 	Locator   string    `json:"locator"`
 	Percent   float64   `json:"percent"`
+	Quote     string    `json:"quote"`
 	Note      string    `json:"note"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -21,11 +22,11 @@ type bookmarkResponse struct {
 
 func toBookmarkResponse(b *Bookmark) bookmarkResponse {
 	return bookmarkResponse{
-		ID:        b.ID,
-		BookID:    b.BookID,
-		Locator:   b.Locator,
-		Percent:   b.Percent,
-		Note:      b.Note,
+		ID:      b.ID,
+		BookID:  b.BookID,
+		Locator: b.Locator,
+		Percent: b.Percent,
+		Note:    b.Note, Quote: b.Quote,
 		CreatedAt: b.CreatedAt,
 		UpdatedAt: b.UpdatedAt,
 	}
@@ -60,6 +61,7 @@ func (h *Handler) addBookmark(w http.ResponseWriter, r *http.Request, userID int
 	var req struct {
 		Locator string   `json:"locator"`
 		Percent *float64 `json:"percent"` // a pointer for the same reason as in saveRequest
+		Quote   string   `json:"quote"`
 		Note    string   `json:"note"`
 	}
 	if !httpjson.Decode(w, r, &req) {
@@ -69,7 +71,7 @@ func (h *Handler) addBookmark(w http.ResponseWriter, r *http.Request, userID int
 		httpjson.Error(w, http.StatusBadRequest, "percent is required")
 		return
 	}
-	b, err := h.svc.AddBookmark(r.Context(), userID, bookID, req.Locator, *req.Percent, req.Note)
+	b, err := h.svc.AddBookmark(r.Context(), userID, bookID, req.Locator, *req.Percent, req.Note, req.Quote)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -83,7 +85,8 @@ func (h *Handler) setNote(w http.ResponseWriter, r *http.Request, userID int64) 
 		return
 	}
 	var req struct {
-		Note *string `json:"note"` // a pointer, so that {} does not erase the note
+		Quote *string `json:"quote"`
+		Note  *string `json:"note"` // a pointer, so that {} does not erase the note
 	}
 	if !httpjson.Decode(w, r, &req) {
 		return
@@ -92,7 +95,7 @@ func (h *Handler) setNote(w http.ResponseWriter, r *http.Request, userID int64) 
 		httpjson.Error(w, http.StatusBadRequest, "note is required")
 		return
 	}
-	b, err := h.svc.SetNote(r.Context(), userID, bookID, id, *req.Note)
+	b, err := h.svc.SetNote(r.Context(), userID, bookID, id, *req.Note, req.Quote)
 	if err != nil {
 		h.fail(w, r, err)
 		return

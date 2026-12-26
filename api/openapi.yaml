@@ -830,7 +830,7 @@ paths:
       description: |-
         Answers byte ranges.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
-        `Authorization`, works for one hour and only while the book exists.
+        `Authorization`, works for one to two hours and only while the book exists.
       security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -874,7 +874,7 @@ paths:
       description: |-
         It is made in the background after the book was added.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
-        `Authorization`, works for one hour and only while the book exists.
+        `Authorization`, works for one to two hours and only while the book exists.
       security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -912,7 +912,7 @@ paths:
       description: |-
         For `cbz` and `cbr` only; others answer `400`.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
-        `Authorization`, works for one hour and only while the book exists.
+        `Authorization`, works for one to two hours and only while the book exists.
       security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -947,7 +947,7 @@ paths:
       description: |-
         With a signed link, put `/{n}` after the path of `pages_url` and keep its query.
         Use the signed link of the book as it is, or a bearer token. A signed link needs no
-        `Authorization`, works for one hour and only while the book exists.
+        `Authorization`, works for one to two hours and only while the book exists.
       security: [{bearer: []}, {cookie: []}, {signedLink: []}]
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -1101,7 +1101,7 @@ paths:
     put:
       operationId: updateBookmark
       tags: [reading]
-      summary: Replace the note of a bookmark
+      summary: Replace the note of a bookmark, preserving the quote if omitted
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/BookmarkId"
@@ -1860,6 +1860,7 @@ components:
         series_index: {type: number}
         publisher_id: {type: integer, format: int64, nullable: true}
         author_ids: {type: array, items: {type: integer, format: int64}, description: "Main author first"}
+        authors: {type: array, items: {type: string}, description: "Names in author_ids order, on GET"}
         genre_ids: {type: array, items: {type: integer, format: int64}}
         published_at: {type: string, format: date, nullable: true}
         created_at: {type: string, format: date-time}
@@ -1969,13 +1970,14 @@ components:
         total: {type: integer, format: int64}
     Bookmark:
       type: object
-      required: [id, book_id, locator, percent, note, created_at, updated_at]
+      required: [id, book_id, locator, percent, note, quote, created_at, updated_at]
       properties:
         id: {type: integer, format: int64}
         book_id: {type: integer, format: int64}
         locator: {$ref: "#/components/schemas/Locator"}
         percent: {type: number, minimum: 0, maximum: 1}
         note: {type: string}
+        quote: {type: string, maxLength: 1000}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     AddBookmarkRequest:
@@ -1985,11 +1987,13 @@ components:
         locator: {$ref: "#/components/schemas/Locator"}
         percent: {type: number, minimum: 0, maximum: 1, description: "Gives the order"}
         note: {type: string, maxLength: 1000}
+        quote: {type: string, maxLength: 1000}
     UpdateBookmarkRequest:
       type: object
       required: [note]
       properties:
         note: {type: string, maxLength: 1000}
+        quote: {type: string, maxLength: 1000}
     BookmarkList:
       type: object
       required: [items, total]
@@ -2011,6 +2015,7 @@ components:
         book_count: {type: integer, format: int64}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        cover_urls: {type: array, items: {type: string}, maxItems: 4, description: "Signed cover links in collection order, on list responses"}
         contains: {type: boolean, description: "Only in a list with contains"}
     CollectionInput:
       type: object

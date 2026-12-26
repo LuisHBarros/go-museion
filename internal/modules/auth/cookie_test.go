@@ -2,11 +2,16 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	settingsapi "go-museion/internal/modules/settings/api"
 )
 
 const cookieLogin = `{"username":"alice","password":"` + testPassword + `","cookie":true}`
@@ -154,4 +159,45 @@ func TestBearerTokenGoesBeforeTheCookie(t *testing.T) {
 		}
 	}
 	c.check(t, "GET", "/auth/me", "", "", 200) // the session of the cookie
+}
+
+func TestCookieRenewal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newCookieTest(t)
+		time.Sleep(testSessionTTL / 2)
+		if rec := c.check(t, "GET", "/auth/me", "", "", 200); rec.Header().Get("Set-Cookie") != "" {
+			t.Fatal("premature renewal")
+		}
+		time.Sleep(time.Minute)
+		rec := c.check(t, "GET", "/auth/me", "", "", 200)
+		cookie := rec.Result().Cookies() //nolint:bodyclose // a recorder
+		if len(cookie) != 1 || cookie[0].Value != c.cookie.Value || !cookie[0].Expires.Equal(time.Now().Add(testSessionTTL)) {
+			t.Fatalf("unexpected renewal: %v", cookie)
+		}
+		time.Sleep(2 * time.Hour)
+		c.check(t, "GET", "/auth/me", "", "", 200)
+		time.Sleep(testSessionTTL)
+		c.check(t, "GET", "/auth/me", "", "", 401)
+	})
+}
+
+func TestSessionDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := newTestService(t)
+		testOptions(svc).set(func(o *settingsapi.ServerOptions) { o.SessionTTL = 20 * 24 * time.Hour })
+		registerTestUser(t, svc, "reader")
+		token, _, err := svc.Login(t.Context(), "reader", testPassword, testIP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * 24 * time.Hour)
+		_, next, err := svc.authenticate(t.Context(), token)
+		if err != nil || !next.Equal(time.Now().Add(15*24*time.Hour)) {
+			t.Fatalf("deadline %v, %v", next, err)
+		}
+		time.Sleep(15 * 24 * time.Hour)
+		if _, err := svc.Authenticate(t.Context(), token); !errors.Is(err, ErrSessionNotFound) {
+			t.Fatalf("at deadline: %v", err)
+		}
+	})
 }

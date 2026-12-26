@@ -9,10 +9,10 @@ import (
 	"go-museion/internal/platform/db"
 )
 
-const selectBookmark = `SELECT id, user_id, book_id, locator, percent, note, created_at, updated_at FROM bookmarks`
+const selectBookmark = `SELECT id, user_id, book_id, locator, percent, note, quote, created_at, updated_at FROM bookmarks`
 
 func (b *Bookmark) dests() []any {
-	return []any{&b.ID, &b.UserID, &b.BookID, &b.Locator, &b.Percent, &b.Note, &b.CreatedAt, &b.UpdatedAt}
+	return []any{&b.ID, &b.UserID, &b.BookID, &b.Locator, &b.Percent, &b.Note, &b.Quote, &b.CreatedAt, &b.UpdatedAt}
 }
 
 // inUTC undoes the zone of the server's machine, which Postgres returns.
@@ -38,8 +38,8 @@ func (r *Repository) checkBook(ctx context.Context, bookID int64, bookUID string
 // such book.
 func (r *Repository) CreateBookmark(ctx context.Context, b *Bookmark) error {
 	id, err := r.d.InsertID(ctx, r.db,
-		`INSERT INTO bookmarks (user_id, book_id, locator, percent, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		b.UserID, b.BookID, b.Locator, b.Percent, b.Note, b.CreatedAt, b.UpdatedAt)
+		`INSERT INTO bookmarks (user_id, book_id, locator, percent, note, quote, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.UserID, b.BookID, b.Locator, b.Percent, b.Note, b.Quote, b.CreatedAt, b.UpdatedAt)
 	if db.IsForeignKeyViolation(err) {
 		return ErrBookNotFound
 	}
@@ -53,8 +53,13 @@ func (r *Repository) CreateBookmark(ctx context.Context, b *Bookmark) error {
 // GetBookmark returns the user's bookmark in the book, or ErrBookmarkNotFound.
 func (r *Repository) GetBookmark(ctx context.Context, userID, bookID, id int64) (*Bookmark, error) {
 	b := new(Bookmark)
-	err := r.d.QueryRow(ctx, r.db, selectBookmark+` WHERE id = ? AND book_id = ? AND user_id = ?`, id, bookID, userID).
-		Scan(b.dests()...)
+	const q = selectBookmark + ` WHERE id = ? AND book_id = ? AND user_id = ?`
+	var err error
+	if r.d == db.SQLite {
+		err = r.d.QueryRow(ctx, r.db, q, id, bookID, userID).Scan(b.dests()...)
+	} else {
+		err = r.d.QueryRow(ctx, r.db, q+" FOR UPDATE", id, bookID, userID).Scan(b.dests()...)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrBookmarkNotFound
 	}
@@ -67,8 +72,8 @@ func (r *Repository) GetBookmark(ctx context.Context, userID, bookID, id int64) 
 
 // UpdateNote stores the note and updated_at of b.
 func (r *Repository) UpdateNote(ctx context.Context, b *Bookmark) error {
-	if _, err := r.d.Exec(ctx, r.db, `UPDATE bookmarks SET note = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
-		b.Note, b.UpdatedAt, b.ID, b.UserID); err != nil {
+	if _, err := r.d.Exec(ctx, r.db, `UPDATE bookmarks SET note = ?, quote = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+		b.Note, b.Quote, b.UpdatedAt, b.ID, b.UserID); err != nil {
 		return fmt.Errorf("update bookmark: %w", err)
 	}
 	return nil

@@ -151,6 +151,7 @@ func TestBookCRUD(t *testing.T) {
 		t.Errorf("book = %+v, want its series and publisher", created)
 	}
 	a.do(t, "GET", "books/1", "", http.StatusOK, &got)
+	created.Authors = []string{"Neil Gaiman", "Terry Pratchett"}
 	if !reflect.DeepEqual(got, created) {
 		t.Errorf("get = %+v, want what create returned: %+v", got, created)
 	}
@@ -341,6 +342,7 @@ func TestList(t *testing.T) {
 			for _, b := range list.Items {
 				titles = append(titles, b.Title)
 				authors = append(authors, b.AuthorIDs...)
+				checkAuthors(t, b)
 			}
 			if !slices.Equal(titles, tt.titles) || !slices.Equal(authors, tt.authors) || list.Total != 3 {
 				t.Errorf("list = %v by %v, total %d; want %v by %v, total 3", titles, authors, list.Total, tt.titles, tt.authors)
@@ -398,6 +400,15 @@ func TestRoutesAreGuarded(t *testing.T) {
 			if rec.Code != r.want {
 				t.Errorf("%s %s = %d, want %d", r.method, r.path, rec.Code, r.want)
 			}
+		}
+	}
+}
+
+func checkAuthors(t *testing.T, b bookResponse) {
+	t.Helper()
+	for i, id := range b.AuthorIDs {
+		if len(b.Authors) <= i || b.Authors[i] != map[int64]string{1: "Terry Pratchett", 2: "Neil Gaiman"}[id] {
+			t.Errorf("authors %v do not match %v", b.Authors, b.AuthorIDs)
 		}
 	}
 }

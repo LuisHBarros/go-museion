@@ -11,9 +11,11 @@ import (
 // client holds; the token itself is never stored. The session stops being valid
 // at ExpiresAt.
 type Session struct {
-	TokenHash string
-	UserID    int64
-	ExpiresAt time.Time
+	TokenHash    string
+	UserID       int64
+	ExpiresAt    time.Time
+	DeadlineUnix int64
+	TTLSeconds   int64
 }
 
 // Errors returned by NewSession: ErrEmptyUserIDOnSession when the user id is zero
@@ -39,8 +41,9 @@ func NewSession(userID int64, tokenHash string, ttl time.Duration) (*Session, er
 	}
 	now := db.Now()
 	return &Session{
-		TokenHash: tokenHash,
-		UserID:    userID,
-		ExpiresAt: now.Add(ttl),
+		TokenHash:    tokenHash,
+		UserID:       userID,
+		ExpiresAt:    now.Add(ttl),
+		DeadlineUnix: now.Add(30 * 24 * time.Hour).Unix(), TTLSeconds: int64(ttl / time.Second),
 	}, nil
 }

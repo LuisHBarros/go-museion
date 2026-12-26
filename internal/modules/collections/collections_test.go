@@ -441,3 +441,17 @@ func TestGetNeverMixesOwners(t *testing.T) {
 		t.Errorf("alice sees %+v, %v; want none of bob's books", books, err)
 	}
 }
+
+func TestCollectionCovers(t *testing.T) {
+	a := newTestAPI(t)
+	a.do(t, alice, `POST /collections {"name":"Stories"}`, 201)
+	a.exec(t, "UPDATE books SET cover_key='test'")
+	for _, id := range []string{"5", "1", "4", "3", "2"} {
+		a.do(t, alice, "PUT /collections/1/books/"+id, 204)
+	}
+	ctx := authapi.WithReaderSigner(t.Context(), func(id int64, uid, kind string) string { return fmt.Sprintf("%d/%s/%s", id, uid, kind) })
+	got, _, err := a.svc.List(ctx, alice, 0, 50, 0)
+	if err != nil || len(got) != 1 || !slices.Equal(got[0].CoverURLs, []string{"5/uid5/cover", "1/uid1/cover", "4/uid4/cover", "3/uid3/cover"}) {
+		t.Fatalf("covers %v, %v", got, err)
+	}
+}

@@ -214,13 +214,20 @@ func (r *Repository[T]) loadLinks(ctx context.Context, items []*T) error {
 
 func (r *Repository[T]) loadLink(ctx context.Context, l link[T], items []*T) error {
 	ids := make([]any, len(items))
-	byID := make(map[int64]*[]int64, len(items))
+	byID := make(map[int64]*T, len(items))
 	for i, item := range items {
 		id := *r.t.id(item)
 		ids[i] = id
-		byID[id] = l.ids(item)
+		byID[id] = item
+		if l.authorNames != nil {
+			*l.authorNames(item) = []string{}
+		}
 	}
-	q := r.d.Rebind("SELECT book_id, " + l.column + " FROM " + l.table +
+	query := "SELECT book_id, " + l.column + " FROM " + l.table
+	if l.authorNames != nil {
+		query = "SELECT book_id, author_id, a.name FROM book_authors JOIN authors a ON a.id = author_id"
+	}
+	q := r.d.Rebind(query +
 		" WHERE book_id IN (" + placeholders(len(ids)) + ") ORDER BY book_id, position")
 	rows, err := r.db.QueryContext(ctx, q, ids...)
 	if err != nil {
@@ -229,10 +236,20 @@ func (r *Repository[T]) loadLink(ctx context.Context, l link[T], items []*T) err
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var owner, target int64
-		if err := rows.Scan(&owner, &target); err != nil {
+		var name string
+		dests := []any{&owner, &target}
+		if l.authorNames != nil {
+			dests = append(dests, &name)
+		}
+		if err := rows.Scan(dests...); err != nil {
 			return err
 		}
-		*byID[owner] = append(*byID[owner], target)
+		targets := l.ids(byID[owner])
+		*targets = append(*targets, target)
+		if l.authorNames != nil {
+			names := l.authorNames(byID[owner])
+			*names = append(*names, name)
+		}
 	}
 	return rows.Err()
 }

@@ -41,7 +41,7 @@ func (a *testAPI) checkBookmarks(t *testing.T, user int64, book int, query, want
 
 func TestBookmarkLife(t *testing.T) {
 	a := newTestAPI(t)
-	b := a.bookmark(t, alice, pdf, `{"locator":"page:5","percent":0.5,"note":" middle "}`)
+	b := a.bookmark(t, alice, pdf, `{"locator":"page:5","percent":0.5,"note":" middle ","quote":"quoted"}`)
 	if b.ID == 0 || b.BookID != pdf || b.Locator != "page:5" || b.Percent != 0.5 || b.Note != "middle" || b.CreatedAt.IsZero() {
 		t.Errorf("created = %+v", b)
 	}
@@ -58,8 +58,13 @@ func TestBookmarkLife(t *testing.T) {
 	if err := json.Unmarshal([]byte(a.do(t, alice, "PUT", path, `{"note":"half"}`, 200)), &changed); err != nil {
 		t.Fatal(err)
 	}
-	if changed.Note != "half" || changed.Locator != b.Locator || !changed.CreatedAt.Equal(b.CreatedAt) || changed.UpdatedAt.Before(b.UpdatedAt) {
+	if changed.Quote != "quoted" || changed.Note != "half" || changed.Locator != b.Locator || !changed.CreatedAt.Equal(b.CreatedAt) || changed.UpdatedAt.Before(b.UpdatedAt) {
 		t.Errorf("changed = %+v, was %+v", changed, b)
+	}
+	a.do(t, alice, "PUT", path, `{"note":"half","quote":"`+strings.Repeat("é", 1001)+`"}`, 400)
+	a.do(t, alice, "PUT", path, `{"note":"half","quote":"replacement"}`, 200)
+	if !strings.Contains(a.do(t, alice, "GET", bookmarksPath(pdf), "", 200), `"quote":"replacement"`) {
+		t.Error("missing updated quote")
 	}
 	a.checkBookmarks(t, alice, pdf, "", "start half again end of 4")
 	a.do(t, alice, "DELETE", path, "", 204)

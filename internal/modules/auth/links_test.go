@@ -59,7 +59,7 @@ func newLinkTest(t *testing.T) *linkTest {
 func (l *linkTest) link(id, signedID int64, signedUID, kind string) string {
 	exp := time.Now().Add(readerLifetime).Unix()
 	return fmt.Sprintf("/library/books/%d/cover?uid=%d&exp=%d&sig=%s", id, l.user.ID, exp,
-		signature(l.key, l.user.ID, signedID, signedUID, kind, exp))
+		signature(l.key, l.user, signedID, signedUID, kind, exp))
 }
 
 func (l *linkTest) check(t *testing.T, link string, want int) {
@@ -95,4 +95,48 @@ func TestSignedLinkIsForOneBook(t *testing.T) {
 	l.check(t, l.link(2, 2, "next-book", "cover"), 200)
 	delete(l.books, 2)
 	l.check(t, link, 401)
+}
+
+func TestLibraryLinkWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := newTestService(t)
+		u := registerTestUser(t, svc, "reader")
+		token, _, err := svc.Login(t.Context(), "reader", testPassword, testIP)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := NewHandler(svc, slog.New(slog.DiscardHandler))
+		mux := http.NewServeMux()
+		mux.Handle("GET /library/books", h.RequireLibrary(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = fmt.Fprint(w, api.ReaderSigner(r.Context())(2, "book-two", "cover"))
+		})))
+		mux.Handle("GET /library/books/{id}/cover", h.RequireReader(fakeBooks{2: "book-two"})("cover", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
+		list := func() string {
+			req := httptest.NewRequestWithContext(t.Context(), "GET", "/library/books", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatal(rec.Body)
+			}
+			return rec.Body.String()
+		}
+		time.Sleep(time.Minute)
+		link := list()
+		l := linkTest{mux: mux}
+		l.check(t, link, 200)
+		time.Sleep(50 * time.Minute)
+		if list() != link {
+			t.Error("links changed within one hour")
+		}
+		time.Sleep(10 * time.Minute)
+		if list() == link {
+			t.Error("links did not rotate")
+		}
+		l.check(t, link, 200)
+		if _, err := svc.dialect.Exec(t.Context(), svc.conn, "UPDATE users SET created_at=? WHERE id=?", time.Now().UTC(), u.ID); err != nil {
+			t.Fatal(err)
+		}
+		l.check(t, link, 401)
+	})
 }

@@ -73,6 +73,7 @@ type bookResponse struct {
 	SeriesID       *int64    `json:"series_id"`
 	SeriesIndex    float64   `json:"series_index"`
 	PublisherID    *int64    `json:"publisher_id"`
+	Authors        []string  `json:"authors,omitzero"`
 	AuthorIDs      []int64   `json:"author_ids"`
 	GenreIDs       []int64   `json:"genre_ids"`
 	PublishedAt    *string   `json:"published_at"` // YYYY-MM-DD
@@ -111,6 +112,7 @@ func toBookResponse(ctx context.Context, b *Book) bookResponse {
 		SeriesID:       b.SeriesID,
 		SeriesIndex:    b.SeriesIndex,
 		PublisherID:    b.PublisherID,
+		Authors:        b.Authors,
 		AuthorIDs:      append([]int64{}, b.AuthorIDs...), // [] rather than null
 		GenreIDs:       append([]int64{}, b.GenreIDs...),
 		PublishedAt:    published,
