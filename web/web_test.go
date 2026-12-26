@@ -96,3 +96,34 @@ func TestWithoutTheApp(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestVariants(t *testing.T) {
+	mux := http.NewServeMux()
+	const html = "<script>abc</script>"
+	if err := Routes(mux, fstest.MapFS{
+		index: {Data: []byte(html)}, index + ".br": {Data: []byte("brotli")}, index + ".gz": {Data: []byte("gzip")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tags := map[string]string{}
+	for _, tt := range []struct{ accept, encoding, body string }{
+		{"", "", html}, {"gzip, br", "br", "brotli"}, {"gzip", "gzip", "gzip"}, {"br;q=0, *;q=0.5", "gzip", "gzip"}, {"br;q=0, gzip;q=0", "", html},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/app/", nil)
+		r.Header.Set("Accept-Encoding", tt.accept)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		h := w.Header()
+		if h.Get("Vary") != "Accept-Encoding" || h.Get("Content-Encoding") != tt.encoding || w.Body.String() != tt.body {
+			t.Errorf("%s: %v %s", tt.accept, h, w.Body)
+		}
+		policy := h.Get("Content-Security-Policy")
+		if !strings.Contains(policy, "'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='") || strings.Contains(policy, "unsafe-eval") {
+			t.Error(policy)
+		}
+		tags[h.Get("ETag")] = tt.encoding
+	}
+	if len(tags) != 3 || get(t, mux, "/index.html.br", "").Code != 404 {
+		t.Error(tags)
+	}
+}
