@@ -1,0 +1,11 @@
+language js(typescript, jsx)
+
+or {
+  `String($data.get($key))`,
+  `String($data.get($key) ?? $fallback)`
+} as $conversion where {
+  register_diagnostic(
+    span = $conversion,
+    message = "Narrow the result of get() before converting it to text. Use formText() for FormData."
+  )
+}

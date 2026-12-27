@@ -36,7 +36,7 @@ export function numbered(count: number, first: number) {
     layout() {},
     locate: (n: number) => `page:${n + first}`,
     find: (locator: string) =>
-      Math.min(count - 1, Math.max(0, Number(locator.match(/^page:(\d+)$/)?.[1] || 0) - first)),
+      Math.min(count - 1, Math.max(0, Number(/^page:(\d+)$/.exec(locator)?.[1] || 0) - first)),
     percent: (n: number) => (n + 1) / count,
   };
 }

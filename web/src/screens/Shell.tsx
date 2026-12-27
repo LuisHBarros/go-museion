@@ -112,9 +112,7 @@ export default function Shell() {
       )}
       <Outlet />
       {search && <Search close={() => setSearch(false)} />}
-      <div id="toast" role="status">
-        {message}
-      </div>
+      <output id="toast">{message}</output>
     </div>
   );
 }

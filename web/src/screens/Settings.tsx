@@ -150,10 +150,10 @@ export default function Settings() {
       </section>
       <section className="part-of">
         <h2>{tr("Moving books")}</h2>
-        <p role="status">
+        <output>
           {move.error?.message || serverMessage(move.data?.state ?? "")} · {move.data?.moved} {tr("of")}{" "}
           {move.data?.total} {tr("moved.")} {move.data?.last_error}
-        </p>
+        </output>
         {move.data?.state === "running" ? (
           <button
             type="button"
@@ -182,10 +182,10 @@ export default function Settings() {
       </section>
       <section className="part-of">
         <h2>{tr("Unused files")}</h2>
-        <p role="status">
+        <output>
           {cleanup.error?.message || serverMessage(cleanup.data?.state ?? "")} · {cleanup.data?.orphans}{" "}
           {tr("unused,")} {cleanup.data?.deleted} {tr("deleted.")} {cleanup.data?.last_error}
-        </p>
+        </output>
         <div className="actions">
           <button
             type="button"

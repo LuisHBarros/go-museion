@@ -15,17 +15,18 @@ export function numberTree(root: Element, path: string) {
   }
 }
 function endpoint(node: Node, offset: number) {
-  const span = node.parentElement?.closest("[data-cfi]");
-  if (!span) return;
+  const span = node.parentElement?.closest<HTMLElement>("[data-cfi]");
+  if (!span?.dataset.cfi) return;
   const r = new Range();
   r.selectNodeContents(span);
   r.setEnd(node, offset);
-  return `${span.getAttribute("data-cfi")}:${r.toString().length}`;
+  return `${span.dataset.cfi}:${r.toString().length}`;
 }
 export function toCfi(range: Range) {
   const a = endpoint(range.startContainer, range.startOffset);
   const b = endpoint(range.endContainer, range.endOffset);
-  if (!a || !b || a.split("!")[0] !== b.split("!")[0]) return;
+  if (!a || a.split("!")[0] !== b?.split("!")[0]) return;
+  if (!b) return;
   if (a === b) return `cfi:epubcfi(${a})`;
   const start = a.split("/"),
     end = b.split("/");
@@ -41,15 +42,15 @@ export function toCfi(range: Range) {
     ")"
   );
 }
+function point(step: string) {
+  const m = /^(\/\d+\/\d+!(?:\/\d+)+)(?::(\d+))?$/.exec(step);
+  if (m) return { path: m[1], offset: Number(m[2] || 0) };
+}
 export function parse(cfi: string) {
-  const content = cfi.replace(/\[[^\]]*\]/g, "").match(/^(?:cfi:)?epubcfi\(([^)]+)\)$/)?.[1];
+  const content = /^(?:cfi:)?epubcfi\(([^)]+)\)$/.exec(cfi.replace(/\[[^\]]*\]/g, ""))?.[1];
   if (!content) return;
   const [base, start, end, extra] = content.split(",");
   if (extra !== undefined || !!start !== !!end) return;
-  function point(step: string) {
-    const m = step.match(/^(\/\d+\/\d+!(?:\/\d+)+)(?::(\d+))?$/);
-    if (m) return { path: m[1], offset: Number(m[2] || 0) };
-  }
   const a = point(base + (start || "")),
     b = point(base + (end || ""));
   if (a && b) return [a, b] as const;

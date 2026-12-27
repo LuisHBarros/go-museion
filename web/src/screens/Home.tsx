@@ -5,7 +5,7 @@ import { locale, tr } from "../i18n";
 import { useData, useOwner } from "../ui/data";
 import { Arrow, by, Cover, Progress, Shelf, State } from "../ui/parts";
 
-function Rail({ items }: { items: Schema["ReadingItem"][] }) {
+function Rail({ items }: Readonly<{ items: Schema["ReadingItem"][] }>) {
   const books: typeof items = [];
   items.forEach((item, i) => {
     if (i % 2) books.push(item);
@@ -93,6 +93,10 @@ export default function Home() {
   const fresh = useData<Schema["BookList"]>("/library/books?sort=newest&limit=12");
   if (!fresh.data || !reading.data) return <State query={!fresh.data ? fresh : reading} />;
   const { items, total } = fresh.data;
+  const emptyHeading = owner ? tr("Your shelves are empty") : tr("Nothing here yet");
+  const emptyDetails = owner
+    ? tr("Add your first comics and books. EPUB, PDF, CBZ and CBR files all work.")
+    : tr("The person who runs this library has not added any books. Come back soon.");
   return (
     <main id="screen-home">
       {reading.data.items.length ? (
@@ -102,19 +106,11 @@ export default function Home() {
           <svg width="140" height="110" viewBox="0 0 140 110" aria-hidden="true">
             <path d="M10 22Q44 17 70 36Q97 17 130 22V86Q94 81 70 97Q44 81 10 86ZM70 36V97M18 21V13Q51 12 70 36Q89 12 122 13V21M18 31Q43 28 60 40M18 42Q42 39 58 51M18 53Q37 50 49 57M80 40Q98 28 122 31M80 51Q98 39 122 42M80 62Q98 50 122 53" />
           </svg>
-          <h1>
-            {total
-              ? tr("What will you read first?")
-              : owner
-                ? tr("Your shelves are empty")
-                : tr("Nothing here yet")}
-          </h1>
+          <h1>{total ? tr("What will you read first?") : emptyHeading}</h1>
           <p id="now-by">
             {total
               ? tr("Open any book and it will wait for you here, on the page where you stopped.")
-              : owner
-                ? tr("Add your first comics and books. EPUB, PDF, CBZ and CBR files all work.")
-                : tr("The person who runs this library has not added any books. Come back soon.")}
+              : emptyDetails}
           </p>
           {(total > 0 || owner) && (
             <Link id="now-go" className="pill" to={total ? "/app/library" : "/app/admin"}>

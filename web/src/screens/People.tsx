@@ -6,31 +6,26 @@ import { refresh, report, send, toast, useDelayed, usePages } from "../ui/data";
 import { Dialog, More, State } from "../ui/parts";
 import { Rooms } from "../ui/Rooms";
 
+function activity(user: Schema["AdminUser"]) {
+  if (user.disabled) return tr("Disabled");
+  if (!user.last_login_at) return tr("Never signed in");
+  return tr("Last seen ") + new Date(user.last_login_at).toLocaleDateString(locale);
+}
 export default function People() {
   const me = useQuery(meQuery);
   const [q, set] = useState("");
   const [dialog, open] = useState<Schema["AdminUser"] | "new">();
-  const [error, fail] = useState("");
+  const [error, setError] = useState("");
   const list = usePages<Schema["AdminUser"]>("/admin/users?limit=60&q=" + encodeURIComponent(useDelayed(q)));
   const close = () => {
     open(undefined);
-    fail("");
+    setError("");
   };
   async function update(user: Schema["AdminUser"], field: string, value?: boolean | string) {
-    if (
-      !confirm(
-        (field === "role"
-          ? tr("Change the role of ")
-          : field === "disabled"
-            ? value
-              ? tr("Disable ")
-              : tr("Enable ")
-            : tr("Delete ")) +
-          user.username +
-          "?",
-      )
-    )
-      return;
+    let prompt = tr("Delete ");
+    if (field === "role") prompt = tr("Change the role of ");
+    if (field === "disabled") prompt = value ? tr("Disable ") : tr("Enable ");
+    if (!confirm(`${prompt}${user.username}?`)) return;
     try {
       await send(
         "/admin/users/" + user.id + (field ? "/" + field : ""),
@@ -77,12 +72,7 @@ export default function People() {
                   >
                     {user.role === "sudo" ? tr("Owner") : tr("Reader")}
                   </button>{" "}
-                  ·{" "}
-                  {user.disabled
-                    ? tr("Disabled")
-                    : user.last_login_at
-                      ? tr("Last seen ") + new Date(user.last_login_at).toLocaleDateString(locale)
-                      : tr("Never signed in")}
+                  · {activity(user)}
                 </p>
                 {me.data?.id === user.id ? (
                   <span>{tr("You")}</span>
@@ -124,7 +114,7 @@ export default function People() {
                 toast(tr("Saved."));
                 void refresh("/admin/");
               } catch (e) {
-                fail((e as Error).message);
+                setError((e as Error).message);
               }
             }}
           >

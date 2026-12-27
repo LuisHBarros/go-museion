@@ -4,11 +4,11 @@ import { refresh, report } from "./data";
 // Replay edits over the last acknowledged value. Undoing one failed request must
 // preserve later clicks, even when the next request has already been queued.
 export class Edits<T> {
-  pending: ((data: T) => T)[] = [];
+  readonly pending: ((data: T) => T)[] = [];
   tail = Promise.resolve();
   constructor(
     public base: T,
-    private publish: (data: T) => void,
+    private readonly publish: (data: T) => void,
   ) {}
   render() {
     this.publish(this.pending.reduce((data, apply) => apply(data), this.base));

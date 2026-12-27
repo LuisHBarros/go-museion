@@ -101,7 +101,6 @@
   width: 17px;
   height: 17px;
   color: var(--soft);
-  transition: transform 0.3s;
 }
 .name-in:hover svg {
   color: var(--ink);
@@ -347,4 +346,10 @@
 }
 .calendar-actions button:last-child {
   margin-left: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .name-in svg {
+    transition: transform 0.3s;
+  }
 }

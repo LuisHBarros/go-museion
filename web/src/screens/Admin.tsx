@@ -32,7 +32,7 @@ export default function Admin() {
     try {
       const { results } = await send<Schema["UploadResponse"]>("/library/books/upload", "POST", form);
       const result = results[0];
-      if (!result?.book_id) throw Error(result?.error || tr("Could not upload this file."));
+      if (!result?.book_id) throw new Error(result?.error || tr("Could not upload this file."));
       const book = await api<Schema["Book"]>("/library/books/" + result.book_id);
       update(job, { book, status: result.error ? tr("Already in the library") : tr("Added") });
       void refresh(
@@ -153,9 +153,7 @@ export default function Admin() {
       <section className="part-of two">
         <div>
           <h2>{tr("Folders on the server")}</h2>
-          <p role="status" className="plainly">
-            {scan || tr("Look for new books in the library folders.")}
-          </p>
+          <output className="plainly">{scan || tr("Look for new books in the library folders.")}</output>
           <button
             type="button"
             disabled={scan === tr("Looking…")}

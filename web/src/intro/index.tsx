@@ -16,6 +16,7 @@ export default function Intro() {
   const [mode, set] = useState(next ? "login" : "");
   useEffect(animateIntro, []);
   const setup = data?.needs_setup;
+  const entryLabel = setup ? tr("Set up this library") : tr("Sign in");
   function button(float = false) {
     return (
       <button
@@ -26,29 +27,26 @@ export default function Intro() {
         data-open
         onClick={() => (error ? refetch() : set(setup ? "register" : "login"))}
       >
-        <span>{error ? tr("Try again") : setup ? tr("Set up this library") : tr("Sign in")}</span>
+        <span>{error ? tr("Try again") : entryLabel}</span>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m9 5.500 6.500 6.500L9 18.500" />
         </svg>
       </button>
     );
   }
-  const foot = (
-    <p className="foot">
-      {error?.message ??
-        (setup ? (
-          tr("This library is new and has no accounts yet.")
-        ) : data?.registration_open ? (
-          <button type="button" className="under" data-open onClick={() => set("register")}>
-            {tr("New here? Create an account")}
-          </button>
-        ) : data ? (
-          tr("No account? Ask the person who runs this library.")
-        ) : (
-          ""
-        ))}
-    </p>
-  );
+  function accountHint() {
+    if (error) return error.message;
+    if (setup) return tr("This library is new and has no accounts yet.");
+    if (data?.registration_open) {
+      return (
+        <button type="button" className="under" data-open onClick={() => set("register")}>
+          {tr("New here? Create an account")}
+        </button>
+      );
+    }
+    return data ? tr("No account? Ask the person who runs this library.") : "";
+  }
+  const foot = <p className="foot">{accountHint()}</p>;
   return (
     <div id="intro">
       <header>

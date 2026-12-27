@@ -6,6 +6,7 @@ import { bookCount, tr } from "../i18n";
 import { type as typeText } from "../motion";
 import { refresh, send, useData } from "../ui/data";
 import { Fan } from "../ui/Fan";
+import { formText } from "../ui/forms";
 import { State } from "../ui/parts";
 export default function Collections() {
   const list = useQuery(allPages<Schema["CollectionList"]>("/collections?limit=200"));
@@ -22,7 +23,7 @@ export default function Collections() {
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget,
-              name = String(new FormData(form).get("name")).trim();
+              name = formText(new FormData(form), "name").trim();
             if (!name) return;
             const id = -Date.now();
             setError("");

@@ -87,10 +87,18 @@ export async function readPackage(path: string, signal: AbortSignal) {
     sheet.replaceSync(source.replace(/@import[^;]*;/gi, ""));
     let result = "";
     const aliases = new Map<string, string>();
+    loadFonts(sheet, name, aliases);
+    for (const rule of sheet.cssRules) {
+      if (rule instanceof CSSStyleRule) result += chapterRule(rule, aliases);
+    }
+    return result;
+  }
+
+  function loadFonts(sheet: CSSStyleSheet, name: string, aliases: Map<string, string>) {
     for (const rule of sheet.cssRules)
       if (rule instanceof CSSFontFaceRule) {
         const family = rule.style.fontFamily.replace(/["']/g, "");
-        const file = rule.style.getPropertyValue("src").match(/url\(["']?([^"')]+)/)?.[1];
+        const file = /url\(["']?([^"')]+)/.exec(rule.style.getPropertyValue("src"))?.[1];
         const data = file && files[relative(name, file)];
         if (!data || !family) continue;
         const alias = aliases.get(family) || `book-${crypto.randomUUID()}`;
@@ -102,63 +110,67 @@ export async function readPackage(path: string, signal: AbortSignal) {
         document.fonts.add(font);
         aliases.set(family, alias);
       }
-    for (const rule of sheet.cssRules)
-      if (rule instanceof CSSStyleRule) {
-        const selector = rule.selectorText
-          .replace(/\b(html|body)\b|:root/g, ".book-body")
-          .replace(/#([\w-]+)/g, '[data-anchor="$1"]');
-        if (!/^[\w.\s*,>+~="[\]-]+$/.test(selector)) continue;
-        const properties = [];
-        for (const key of [
-          "color",
-          "background-color",
-          "font-size",
-          "line-height",
-          "vertical-align",
-          "text-decoration-line",
-          "margin-top",
-          "margin-bottom",
-          "margin-left",
-          "margin-right",
-          "padding-top",
-          "padding-bottom",
-          "padding-left",
-          "padding-right",
-          "border-color",
-          "border-width",
-          "border-style",
-          "border-collapse",
-          "list-style-type",
-          "break-inside",
-          "hyphens",
-          "text-align",
-          "text-indent",
-          "font-style",
-          "font-weight",
-          "text-transform",
-          "letter-spacing",
-          "white-space",
-          "break-before",
-          "break-after",
-        ]) {
-          const value = rule.style.getPropertyValue(key);
-          if (!value || !/^[a-z0-9.% #,()/-]+$/i.test(value) || /(?:url|var|attr)\(/i.test(value)) continue;
-          if (key === "font-size" && /^(inherit|100%|1em)$/.test(value)) continue;
-          const scaled = value
-            .replace(/([\d.]+)rem\b/g, "$1em")
-            .replace(/([\d.]+)px\b/g, (v, n) => (key === "font-size" ? Number(n) / 16 + "em" : v));
-          properties.push(`${key}:${scaled}`);
-        }
-        const alias = aliases.get(rule.style.fontFamily.replace(/["']/g, ""));
-        const family = rule.style.fontFamily
-          .split(",")
-          .map((x) => x.trim())
-          .find((x) => /^(serif|sans-serif|monospace|system-ui|cursive|fantasy)$/i.test(x));
-        if (!alias && family) properties.push(`font-family:${family}`);
-        if (alias) properties.push(`font-family:${alias}`);
-        if (properties.length) result += `${selector}{${properties.join(";")}}`;
-      }
-    return result;
+  }
+
+  function chapterRule(rule: CSSStyleRule, aliases: Map<string, string>) {
+    const selector = rule.selectorText
+      .replace(/\b(html|body)\b|:root/g, ".book-body")
+      .replace(/#([\w-]+)/g, '[data-anchor="$1"]');
+    if (!/^[\w.\s*,>+~="[\]-]+$/.test(selector)) return "";
+    const properties = allowedDeclarations(rule.style);
+    const alias = aliases.get(rule.style.fontFamily.replace(/["']/g, ""));
+    const family = rule.style.fontFamily
+      .split(",")
+      .map((x) => x.trim())
+      .find((x) => /^(serif|sans-serif|monospace|system-ui|cursive|fantasy)$/i.test(x));
+    if (!alias && family) properties.push(`font-family:${family}`);
+    if (alias) properties.push(`font-family:${alias}`);
+    return properties.length ? `${selector}{${properties.join(";")}}` : "";
+  }
+
+  function allowedDeclarations(declaration: CSSStyleDeclaration) {
+    const properties: string[] = [];
+    for (const key of [
+      "color",
+      "background-color",
+      "font-size",
+      "line-height",
+      "vertical-align",
+      "text-decoration-line",
+      "margin-top",
+      "margin-bottom",
+      "margin-left",
+      "margin-right",
+      "padding-top",
+      "padding-bottom",
+      "padding-left",
+      "padding-right",
+      "border-color",
+      "border-width",
+      "border-style",
+      "border-collapse",
+      "list-style-type",
+      "break-inside",
+      "hyphens",
+      "text-align",
+      "text-indent",
+      "font-style",
+      "font-weight",
+      "text-transform",
+      "letter-spacing",
+      "white-space",
+      "break-before",
+      "break-after",
+    ]) {
+      const value = declaration.getPropertyValue(key);
+      if (!value || !/^[a-z0-9.% #,()/-]+$/i.test(value) || /(?:url|var|attr)\(/i.test(value)) continue;
+      if (key === "font-size" && /^(inherit|100%|1em)$/.test(value)) continue;
+      const scaled = value
+        .replace(/([\d.]+)rem\b/g, "$1em")
+        .replace(/([\d.]+)px\b/g, (v, n) => (key === "font-size" ? Number(n) / 16 + "em" : v));
+      properties.push(`${key}:${scaled}`);
+    }
+    return properties;
   }
   const css = new Map<string, string>();
   const chapters = Array.from(spine.children).map((ref, i) => {

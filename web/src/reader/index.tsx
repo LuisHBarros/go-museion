@@ -86,7 +86,7 @@ export default function Reader() {
         </div>
       </form>
       <div className="rd-bar rd-foot">
-        <span id="read-where" role="status"></span>
+        <output id="read-where"></output>
         <div className="rd-slide">
           <button type="button" className="icon" id="read-left" aria-label={tr("Turn to the left")}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -149,7 +149,7 @@ export default function Reader() {
         <h2 id="toc-title">{tr("Book map")}</h2>
         <ol id="toc-list"></ol>
       </dialog>
-      <p role="status" id="read-status" />{" "}
+      <output id="read-status" />{" "}
     </main>
   );
 }

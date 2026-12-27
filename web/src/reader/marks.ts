@@ -99,7 +99,8 @@ export function notes(
     queue = queue.then(async () => {
       try {
         if (old && !old.id) throw new Error(tr("Bookmark was not created"));
-        const method = old ? (next ? "PUT" : "DELETE") : "POST";
+        const existingMethod = next ? "PUT" : "DELETE";
+        const method = old ? existingMethod : "POST";
         const body = next ? JSON.stringify(old ? { note: next.note, quote: next.quote } : next) : undefined;
         const result = await api<Schema["Bookmark"]>(old ? `${url}/${old.id}` : url, { method, body });
         if (next) Object.assign(next, result);

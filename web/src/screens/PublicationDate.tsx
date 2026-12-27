@@ -13,7 +13,7 @@ function monthStart(year: number, month: number) {
   return date;
 }
 
-export function PublicationDate({ initial }: { initial: string }) {
+export function PublicationDate({ initial }: Readonly<{ initial: string }>) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState(initial);
   const [month, setMonth] = useState(0);

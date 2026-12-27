@@ -37,7 +37,6 @@ type Grab = {
 const between = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
-const faces = ["Literata", "System", "Atkinson", "Publisher"];
 const papers = ["white", "cream", "black", "publisher"];
 
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
@@ -175,7 +174,10 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     return [place];
   }
   // The stage's middle is the spine. A page that lies alone is moved to the middle of the window.
-  const shift = (s: Spread) => (s.left && s.right ? 0 : s.left ? size(s.left).w / 2 : -size(s.right).w / 2);
+  function shift(s: Spread) {
+    if (s.left && s.right) return 0;
+    return s.left ? size(s.left).w / 2 : -size(s.right).w / 2;
+  }
   function pile(s: Spread) {
     // the edges of the pages read, and of those to come
     if (view() !== "two" || count < 4) return [];
@@ -412,23 +414,24 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   let distance = 0,
     lastWheel = -Infinity,
     lastTurn = -Infinity;
+  function wheelPage(e: WheelEvent) {
+    if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - lastWheel > 160) distance = 0;
+    lastWheel = now;
+    if (now - lastTurn < 350) return;
+    const pixelsPerUnit = e.deltaMode === 2 ? desk.clientHeight : 1;
+    distance += e.deltaY * (e.deltaMode === 1 ? 20 : pixelsPerUnit);
+    if (Math.abs(distance) >= 40) {
+      lastTurn = now;
+      step(Math.sign(distance));
+      distance = 0;
+    }
+  }
   onDesk("wheel", (e) => {
     if (!count || (text && e.ctrlKey)) return;
-    if (!e.ctrlKey && lens.z === 1) {
-      if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      e.preventDefault();
-      const now = performance.now();
-      if (now - lastWheel > 160) distance = 0;
-      lastWheel = now;
-      if (now - lastTurn < 350) return;
-      distance += e.deltaY * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? desk.clientHeight : 1);
-      if (Math.abs(distance) >= 40) {
-        lastTurn = now;
-        step(Math.sign(distance));
-        distance = 0;
-      }
-      return;
-    }
+    if (!e.ctrlKey && lens.z === 1) return wheelPage(e);
     e.preventDefault();
     if (e.ctrlKey) return zoom(lens.z * Math.exp(-e.deltaY / 180), e.clientX, e.clientY, false);
     lens.x -= e.deltaX;
@@ -445,11 +448,13 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   const zone = (x: number, mouse: boolean) => {
     if (wordy && mouse && lens.z === 1) {
       const r = desk.getBoundingClientRect();
-      return x < r.left + r.width * 0.1 ? -1 : x > r.right - r.width * 0.1 ? 1 : 0;
+      if (x < r.left + r.width * 0.1) return -1;
+      return x > r.right - r.width * 0.1 ? 1 : 0;
     }
     const r = desk.getBoundingClientRect(),
       f = (x - r.left) / r.width;
-    return f < 0.33 ? -1 : f > 0.67 ? 1 : 0;
+    if (f < 0.33) return -1;
+    return f > 0.67 ? 1 : 0;
   };
   const reach = () => Math.min(desk.clientWidth * 0.8, size(spreads[at].right || spreads[at].left).w * 1.7);
   onDesk("pointerdown", (e) => {
@@ -550,25 +555,32 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     const g = grab;
     if (down.size) return;
     grab = null;
-    if (g?.wider) return resize(g.wider > 1.2 ? 1 : g.wider < 0.83 ? -1 : 0); // in a text, two fingers change the letters
-    if (!g || g.pinch) {
-      if (lens.z < 1.08) zoom(1);
-      return;
-    }
-    const dx = e.clientX - g.x,
-      quick = performance.now() - g.at < 280;
-    if (g.turn) {
-      if (turning !== g.turn) return;
-      const far = Math.abs(g.turn.t - g.turn.home);
-      return e.type !== "pointercancel" && (far > 0.4 || (quick && far > 0.04))
-        ? arrive(g.turn)
-        : letGo(g.turn);
-    }
-    if (g.none) {
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.clientY - g.y) && e.type !== "pointercancel")
-        go(g.none.to);
-      return;
-    }
+    // In a text, two fingers change the letters.
+    if (g?.wider) return resize(pinchDirection(g.wider));
+    if (!g || g.pinch) return releaseZoom();
+    if (g.turn) return finishDrag(e, g, g.turn);
+    if (g.none) return finishSwipe(e, g, g.none.to);
+    tap(e, g);
+  }
+  function pinchDirection(scale: number) {
+    if (scale > 1.2) return 1;
+    return scale < 0.83 ? -1 : 0;
+  }
+  function releaseZoom() {
+    if (lens.z < 1.08) zoom(1);
+  }
+  function finishSwipe(e: PointerEvent, g: Grab, target: number) {
+    const dx = Math.abs(e.clientX - g.x);
+    if (dx > 50 && dx > Math.abs(e.clientY - g.y) && e.type !== "pointercancel") go(target);
+  }
+  function finishDrag(e: PointerEvent, g: Grab, turn: Turn) {
+    if (turning !== turn) return;
+    const far = Math.abs(turn.t - turn.home);
+    const quick = performance.now() - g.at < 280;
+    if (e.type !== "pointercancel" && (far > 0.4 || (quick && far > 0.04))) arrive(turn);
+    else letGo(turn);
+  }
+  function tap(e: PointerEvent, g: Grab) {
     if (g.moving || e.type === "pointercancel" || !getSelection()?.isCollapsed) return;
     const side = lens.z > 1 ? 0 : zone(e.clientX, e.pointerType === "mouse");
     if (side) return step(side * toRight());
@@ -590,7 +602,9 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
           ? 0
           : zone(x, true),
       to = at + side * toRight();
-    desk.style.cursor = lens.z > 1 ? "grab" : side ? "pointer" : wordy ? "" : "zoom-in";
+    const restingCursor = wordy ? "" : "zoom-in";
+    const pageCursor = side ? "pointer" : restingCursor;
+    desk.style.cursor = lens.z > 1 ? "grab" : pageCursor;
     if (turning && !turning.idle) return;
     if (!side || to < 0 || to >= spreads.length) {
       if (turning) letGo(turning);
@@ -806,8 +820,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       ),
       h,
     };
-    const face =
-      look.face === 3 ? "Georgia,serif" : look.face === 1 ? "system-ui" : `${faces[look.face]},Georgia,serif`;
+    const families = ["Literata,Georgia,serif", "system-ui", "Atkinson,Georgia,serif", "Georgia,serif"];
+    const face = families[look.face];
     pages.layout(paper, `${[16, 19, 23, 28][look.size]}px/1.5 ${face}`, anchor, {
       family: look.face === 3,
       paper: papers[look.paper],
@@ -906,7 +920,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       let end = i + 1;
       if (chapter) while (end < entries.length && entries[end].depth) end++;
       const here = i <= current && current < end;
-      const state = here ? "Here" : i < current ? "Passed" : "Ahead";
+      const relativeState = i < current ? "Passed" : "Ahead";
+      const state = here ? "Here" : relativeState;
       const button = el(
         "button",
         chapter ? "chapter" : "section",
@@ -928,14 +943,14 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         meter.max = length;
         meter.value = Math.min(length, Math.max(0, first() - entry.page + 1));
         meter.setAttribute("aria-label", tr("Chapter progress"));
+        const sectionLabel = tr(sections === 1 ? "section" : "sections");
+        const progressLabel = here ? "" : " · " + tr(state);
         button.append(
           meter,
           el(
             "small",
             "",
-            sections
-              ? `${sections} ${sections === 1 ? tr("section") : tr("sections")}${here ? "" : " · " + tr(state)}`
-              : `${tr("Page")} ${entry.page + 1}`,
+            sections ? `${sections} ${sectionLabel}${progressLabel}` : `${tr("Page")} ${entry.page + 1}`,
           ),
         );
       } else button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
@@ -976,7 +991,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         "=": () => adjust(1),
         "-": () => adjust(-1),
         "0": () => zoom(1),
-        Escape: () => (lens.z > 1 ? zoom(1) : ended ? leaveEnd() : back),
+        Escape: () => {
+          if (lens.z > 1) zoom(1);
+          else if (ended) leaveEnd();
+          else back();
+        },
       };
       if (view() !== "strip") {
         commands.ArrowUp = commands.PageUp = () => step(-1);
@@ -1014,12 +1033,10 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       marks.splice(0, marks.length, ...list.items);
       anchor = goal || place?.locator || "";
       const file = `${path}/file`;
-      pages =
-        book.format === "epub"
-          ? await (await import("./epub")).epub(file, signal, anchor, reflow, goPage)
-          : book.format === "pdf"
-            ? await (await import("./pdf")).pdf(file, signal, reflow, goPage)
-            : await comic(`${path}/pages`, signal, reflow);
+      if (book.format === "epub")
+        pages = await (await import("./epub")).epub(file, signal, anchor, reflow, goPage);
+      else if (book.format === "pdf") pages = await (await import("./pdf")).pdf(file, signal, reflow, goPage);
+      else pages = await comic(`${path}/pages`, signal, reflow);
       if (signal.aborted) {
         pages.close();
         return;

@@ -51,7 +51,11 @@ export function Cover({
   );
   return fly ? <ViewTransition name={"cover-" + book.id}>{content}</ViewTransition> : content;
 }
-export function Card({ book, index = 0, fly = true }: { book: Volume; index?: number; fly?: boolean }) {
+export function Card({
+  book,
+  index = 0,
+  fly = true,
+}: Readonly<{ book: Volume; index?: number; fly?: boolean }>) {
   const path = "/library/books/" + book.id;
   const prefetch = () => {
     void import("../screens/Book");
@@ -121,12 +125,12 @@ export function Dialog({
   title,
   children,
   close,
-}: {
+}: Readonly<{
   id?: string;
   title: string;
   children: ReactNode;
   close: () => void;
-}) {
+}>) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
@@ -151,7 +155,10 @@ export function Dialog({
     </dialog>
   );
 }
-export function Search({ close, select }: { close: () => void; select?: (b: Schema["Book"]) => void }) {
+export function Search({
+  close,
+  select,
+}: Readonly<{ close: () => void; select?: (b: Schema["Book"]) => void }>) {
   const [text, set] = useState("");
   const q = useDelayed(text);
   const valid = [...q].length >= 2;
@@ -169,12 +176,12 @@ export function Search({ close, select }: { close: () => void; select?: (b: Sche
           onChange={(e) => set(e.target.value)}
         />
       </div>
-      <p id="find-note" role="status">
+      <output id="find-note">
         {!valid
           ? tr("Type at least two letters.")
           : (results.error?.message ??
             (results.data ? results.data.total + tr(" results") : tr("Searching…")))}
-      </p>
+      </output>
       <ul id="found">
         {results.data?.items.map((b) => {
           const row = (
@@ -209,16 +216,18 @@ export function Search({ close, select }: { close: () => void; select?: (b: Sche
 }
 export function State({ query }: { query: { error: Error | null; refetch: () => unknown } }) {
   return (
-    <section className="none" role="status">
+    <section className="none">
       {query.error ? (
         <>
-          <h2>{query.error.message}</h2>
+          <h2>
+            <output>{query.error.message}</output>
+          </h2>
           <button type="button" className="under" onClick={() => query.refetch()}>
             {tr("Try again")}
           </button>
         </>
       ) : (
-        tr("Loading…")
+        <output>{tr("Loading…")}</output>
       )}
     </section>
   );

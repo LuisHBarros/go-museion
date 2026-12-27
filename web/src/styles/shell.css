@@ -1,5 +1,6 @@
 #inside {
   min-height: 100svh;
+  overflow-wrap: anywhere;
 }
 ul {
   list-style: none;
@@ -29,7 +30,7 @@ nav button:hover {
 }
 nav [aria-current] {
   color: var(--ink);
-  text-decoration: underline;
+  text-decoration: none;
   text-decoration-thickness: 1px;
   text-underline-offset: 7px;
 }
@@ -308,8 +309,6 @@ nav [aria-current] {
   left: 24px;
   bottom: 16px;
   z-index: 2;
-}
-.home-preview {
   padding-left: 14px;
   border-radius: 99px;
   background: var(--bg);
@@ -350,6 +349,7 @@ nav [aria-current] {
   opacity: 1;
 }
 #find-note {
+  display: block;
   margin-top: 16px;
   font-size: 15px;
   color: var(--soft);
@@ -787,6 +787,7 @@ a.under {
   max-width: 100%;
 }
 .plainly {
+  display: block;
   max-width: 32em;
   color: var(--soft);
   text-wrap: pretty;
@@ -995,9 +996,6 @@ span.cover::before {
 nav a {
   position: relative;
 }
-nav [aria-current] {
-  text-decoration: none;
-}
 nav [aria-current]::after {
   content: "";
   position: absolute;
@@ -1076,9 +1074,6 @@ nav [aria-current]::after {
   50% {
     opacity: 0;
   }
-}
-#inside {
-  overflow-wrap: anywhere;
 }
 #inside a:not(.pill, .under, .to) {
   color: inherit;

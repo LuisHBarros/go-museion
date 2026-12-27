@@ -37,24 +37,6 @@ export function Language() {
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
       }}
-      onKeyDown={(e) => {
-        if (open && e.key === "Escape") {
-          e.stopPropagation();
-          close();
-          return;
-        }
-        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
-        e.preventDefault();
-        if (!open) {
-          setOpen(true);
-          return;
-        }
-        const items = Array.from(list.current?.querySelectorAll("button") ?? []);
-        const i = items.indexOf(document.activeElement as HTMLButtonElement);
-        const next =
-          e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : i + (e.key === "ArrowUp" ? -1 : 1);
-        items[(next + items.length) % items.length]?.focus();
-      }}
     >
       <button
         type="button"
@@ -64,6 +46,11 @@ export function Language() {
         aria-haspopup="menu"
         aria-controls={id}
         aria-expanded={open}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          setOpen(true);
+        }}
         onClick={() => setOpen(!open)}
       >
         <Flag code={language} />
@@ -95,6 +82,21 @@ export function Language() {
             aria-checked={code === language}
             tabIndex={-1}
             lang={code === "pt" ? "pt-BR" : code}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                close();
+                return;
+              }
+              if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const items = Array.from(list.current?.querySelectorAll("button") ?? []);
+              const index = items.indexOf(event.currentTarget);
+              let next = index + (event.key === "ArrowUp" ? -1 : 1);
+              if (event.key === "Home") next = 0;
+              if (event.key === "End") next = items.length - 1;
+              items[(next + items.length) % items.length]?.focus();
+            }}
             onClick={() => (code === language ? close() : switchLanguage(code))}
           >
             <Flag code={code} />

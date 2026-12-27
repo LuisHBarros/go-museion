@@ -12,9 +12,14 @@ export function clean(doc: Document, spine: string, image: (path: string) => str
   if (!body) throw new Error(tr("Chapter has no body."));
   const index = Array.from(body.parentElement?.children || []).indexOf(body);
   for (const node of body.querySelectorAll("*")) {
-    node.removeAttribute("data-cfi");
-    node.removeAttribute("data-ref");
-    node.removeAttribute("data-anchor");
+    if (node instanceof HTMLElement || node instanceof SVGElement) {
+      delete node.dataset.cfi;
+      delete node.dataset.ref;
+      delete node.dataset.anchor;
+    } else {
+      // Generic XML elements do not expose dataset.
+      for (const attribute of ["data-cfi", "data-ref", "data-anchor"]) node.removeAttribute(attribute);
+    }
     const anchor = node.getAttribute("id") || node.getAttribute("name");
     if (anchor) node.setAttribute("data-anchor", anchor);
     const href = node.localName === "a" && node.getAttribute("href")?.trim();

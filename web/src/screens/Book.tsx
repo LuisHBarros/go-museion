@@ -9,7 +9,7 @@ import { refresh, send, useData, useOwner } from "../ui/data";
 import { Arrow, by, Cover, Dialog, Progress, Shelf, State } from "../ui/parts";
 import "../styles/book.css";
 
-function Keep({ id, close }: { id: number; close: () => void }) {
+function Keep({ id, close }: Readonly<{ id: number; close: () => void }>) {
   const path = "/collections?limit=200&contains=" + id;
   const list = useQuery(allPages<Schema["CollectionList"]>(path));
   const [error, setError] = useState("");
@@ -167,7 +167,9 @@ export default function Book() {
   if (details.error instanceof ApiError && details.error.status === 404) throw details.error;
   if (!book) return <State query={details} />;
   const liked = favorites.data?.book_ids.includes(book.id) ?? false;
-  const start = book.format === "pdf" ? "page:1" : book.format === "epub" ? "cfi:epubcfi(/6/2)" : "page:0";
+  const firstPage = book.format === "pdf" ? "page:1" : "page:0";
+  const start = book.format === "epub" ? "cfi:epubcfi(/6/2)" : firstPage;
+  const resume = p?.finished ? tr("Read again") : tr("Continue reading");
   function finish(reset = false) {
     setMenu(false);
     const next = reset ? null : { locator: p?.locator ?? start, percent: 1, finished: true };
@@ -215,7 +217,7 @@ export default function Book() {
           </p>
           <div className="read">
             <Link className="pill" to={read + (p?.finished ? "?at=" + encodeURIComponent(start) : "")}>
-              {p ? (p.finished ? tr("Read again") : tr("Continue reading")) : tr("Start reading")}
+              {p ? resume : tr("Start reading")}
               <Arrow />
             </Link>
             {p && <Progress percent={p.percent} />}

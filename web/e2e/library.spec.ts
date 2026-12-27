@@ -16,7 +16,7 @@ test("upload, edit, search, favorite and organize a book", async ({ page, baseUR
     canvas.width = 240;
     canvas.height = 360;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw Error("Canvas unavailable");
+    if (!ctx) throw new Error("Canvas unavailable");
     ctx.fillStyle = "#efeeeb";
     ctx.fillRect(0, 0, 240, 360);
     ctx.fillStyle = "black";

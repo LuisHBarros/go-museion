@@ -25,8 +25,8 @@ export default function Collection() {
   const path = "/collections/" + id;
   const query = useQuery({ queryKey: [path], queryFn: () => load(path) });
   const navigate = useNavigate();
-  const [editing, edit] = useState(false),
-    [adding, add] = useState(false);
+  const [editing, setEditing] = useState(false),
+    [adding, setAdding] = useState(false);
   if (!query.data) return <State query={query} />;
   const { collection, books } = query.data;
   const save = (key: "name" | "description", value: string) => {
@@ -53,6 +53,17 @@ export default function Collection() {
       "/collections?",
     );
   };
+  function remove(id: number) {
+    void change<Detail>(
+      path,
+      (data) => ({
+        ...data,
+        books: { ...data.books, items: data.books.items.filter((book) => book.id !== id) },
+      }),
+      () => send(`${path}/books/${id}`, "DELETE"),
+      "/collections?",
+    );
+  }
   return (
     <main id="screen-collection">
       <div className="ask one">
@@ -81,10 +92,10 @@ export default function Collection() {
         />
         <div className="actions">
           <span>{bookCount(books.items.length)}</span>
-          <button type="button" className="under" onClick={() => add(true)}>
+          <button type="button" className="under" onClick={() => setAdding(true)}>
             {tr("Add books")}
           </button>
-          <button type="button" className="under" aria-pressed={editing} onClick={() => edit(!editing)}>
+          <button type="button" className="under" aria-pressed={editing} onClick={() => setEditing(!editing)}>
             {editing ? tr("Done") : tr("Edit")}
           </button>
           <button
@@ -143,23 +154,10 @@ export default function Collection() {
                 <button
                   type="button"
                   className="under"
-                  onClick={(e) =>
-                    erase(
-                      e.currentTarget.closest("li")!,
-                      () => {
-                        void change<Detail>(
-                          path,
-                          (data) => ({
-                            ...data,
-                            books: { ...data.books, items: data.books.items.filter((b) => b.id !== book.id) },
-                          }),
-                          () => send(path + "/books/" + book.id, "DELETE"),
-                          "/collections?",
-                        );
-                      },
-                      "var(--bg)",
-                    )
-                  }
+                  onClick={(e) => {
+                    const row = e.currentTarget.closest("li");
+                    if (row) erase(row, () => remove(book.id), "var(--bg)");
+                  }}
                 >
                   {tr("Remove")}
                 </button>
@@ -170,9 +168,9 @@ export default function Collection() {
       </ul>
       {adding && (
         <Search
-          close={() => add(false)}
+          close={() => setAdding(false)}
           select={(book) => {
-            add(false);
+            setAdding(false);
             if (books.items.some((b) => b.id === book.id)) return toast(tr("Already in this collection."));
             void change<Detail>(
               path,

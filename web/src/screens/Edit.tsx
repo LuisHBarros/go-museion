@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api, type Schema } from "../api/client";
 import { tr } from "../i18n";
 import { refresh, report, send, useData } from "../ui/data";
+import { formText } from "../ui/forms";
 import { Cover, State } from "../ui/parts";
 import { PublicationDate } from "./PublicationDate";
 import "../styles/edit.css";
@@ -113,7 +114,7 @@ export default function Edit() {
   const navigate = useNavigate();
   const path = "/library/books/" + id;
   const query = useData<Schema["Book"]>(path);
-  const [error, fail] = useState("");
+  const [error, setError] = useState("");
   const book = query.data;
   if (!book) return <State query={query} />;
   return (
@@ -125,11 +126,11 @@ export default function Edit() {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
           const payload: Schema["BookUpdate"] = {
-            title: String(data.get("title")).trim(),
-            description: String(data.get("description")),
-            isbn: String(data.get("isbn")),
-            language: String(data.get("language")),
-            published_at: String(data.get("published_at")),
+            title: formText(data, "title").trim(),
+            description: formText(data, "description"),
+            isbn: formText(data, "isbn"),
+            language: formText(data, "language"),
+            published_at: formText(data, "published_at"),
             author_ids: data.getAll("authors").map(Number),
             genre_ids: data.getAll("genres").map(Number),
             series_id: Number(data.get("series")) || null,
@@ -141,7 +142,7 @@ export default function Edit() {
             await refresh("/library/books", "/me/", "/collections");
             void navigate("/app/books/" + id);
           } catch (e) {
-            fail((e as Error).message);
+            setError((e as Error).message);
           }
         }}
       >

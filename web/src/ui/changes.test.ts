@@ -8,7 +8,7 @@ it("replays later edits when the first save fails", async () => {
   const first = edits.push(
     (v) => [...v, "one"],
     async () => {
-      throw Error("offline");
+      throw new Error("offline");
     },
     failed,
   );

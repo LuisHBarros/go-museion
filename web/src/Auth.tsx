@@ -1,6 +1,44 @@
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
 import { ApiError, login, meQuery, queryClient, register, type Schema } from "./api/client";
 import { tr } from "./i18n";
+import { formText } from "./ui/forms";
+
+async function signIn(
+  credentials: Schema["LoginRequest"],
+  user: Schema["User"] | undefined,
+  done: () => void,
+) {
+  await login(credentials);
+  const account = await queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
+  if (user && user.id !== account.id) location.replace("/app/");
+  else done();
+}
+
+function PasswordField({ fresh }: Readonly<{ fresh: boolean }>) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="f">
+      <label htmlFor="password">{tr("Password")}</label>
+      <div className="box has-show">
+        <input
+          type={show ? "text" : "password"}
+          id="password"
+          name="password"
+          autoComplete={fresh ? "new-password" : "current-password"}
+          required
+          minLength={fresh ? 6 : 1}
+          maxLength={256}
+        />
+        <button type="button" className="show" aria-pressed={show} onClick={() => setShow(!show)}>
+          {show ? tr("Hide") : tr("Show")}
+        </button>
+      </div>
+      {fresh && (
+        <p className="hint">{tr("Use at least six characters, including a letter, digit and symbol.")}</p>
+      )}
+    </div>
+  );
+}
 
 export function Auth({
   setup,
@@ -17,7 +55,6 @@ export function Auth({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [fresh, setFresh] = useState(creating);
-  const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const first = setup?.needs_setup && fresh;
@@ -27,7 +64,7 @@ export function Auth({
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
-    const value = (key: string) => String(data.get(key) ?? "");
+    const value = (key: string) => formText(data, key);
     const username = value("username").trim();
     const password = value("password");
     setBusy(true);
@@ -42,19 +79,18 @@ export function Auth({
         });
         setFresh(false);
       }
-      await login({ username, password });
-      const account = await queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
-      if (user && user.id !== account.id) {
-        location.replace("/app/");
-        return;
-      }
-      done();
+      await signIn({ username, password }, user, done);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : tr("Unable to sign in. Try again."));
     } finally {
       setBusy(false);
     }
   }
+  const accountLabel = fresh ? tr("Create account") : tr("Sign in");
+  const setupLabel = first ? tr("Create first account") : accountLabel;
+  const submitLabel = busy ? tr("Please wait…") : setupLabel;
+  const accountHeading = fresh ? tr("Create your account") : tr("Welcome back");
+  const heading = first ? tr("Set up this library") : accountHeading;
   return (
     <dialog
       ref={dialog}
@@ -70,9 +106,7 @@ export function Auth({
           <path d="m6 6 12 12M18 6 6 18" />
         </svg>
       </button>
-      <h2 id="dlg-title">
-        {first ? tr("Set up this library") : fresh ? tr("Create your account") : tr("Welcome back")}
-      </h2>
+      <h2 id="dlg-title">{heading}</h2>
       {first && (
         <p id="dlg-intro">
           {tr("This first account manages the books, the settings and the other accounts.")}
@@ -121,34 +155,9 @@ export function Auth({
             />
           </div>
         )}
-        <div className="f">
-          <label htmlFor="password">{tr("Password")}</label>
-          <div className="box has-show">
-            <input
-              type={show ? "text" : "password"}
-              id="password"
-              name="password"
-              autoComplete={fresh ? "new-password" : "current-password"}
-              required
-              minLength={fresh ? 6 : 1}
-              maxLength={256}
-            />
-            <button type="button" className="show" aria-pressed={show} onClick={() => setShow(!show)}>
-              {show ? tr("Hide") : tr("Show")}
-            </button>
-          </div>
-          {fresh && (
-            <p className="hint">{tr("Use at least six characters, including a letter, digit and symbol.")}</p>
-          )}
-        </div>
+        <PasswordField fresh={fresh} />
         <button type="submit" className="pill" disabled={busy}>
-          {busy
-            ? tr("Please wait…")
-            : first
-              ? tr("Create first account")
-              : fresh
-                ? tr("Create account")
-                : tr("Sign in")}
+          {submitLabel}
         </button>
       </form>
       {!first && setup?.registration_open && (

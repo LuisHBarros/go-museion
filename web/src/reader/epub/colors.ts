@@ -5,7 +5,8 @@ function luminance([r, g, b]: number[]) {
 
 export function readableColor(rgb: number[], paper: string) {
   const dark = paper === "black";
-  const background = luminance(dark ? [17, 18, 18] : paper === "cream" ? [250, 244, 230] : [255, 255, 255]);
+  const lightPaper = paper === "cream" ? [250, 244, 230] : [255, 255, 255];
+  const background = luminance(dark ? [17, 18, 18] : lightPaper);
   // Blend only as far toward white or black as needed for normal text.
   for (let step = 0; step <= 100; step++) {
     const mix = rgb.map((channel) => Math.round(channel + (((dark ? 255 : 0) - channel) * step) / 100));
@@ -35,11 +36,9 @@ export function bookColors() {
     ctx.fillStyle = value;
     ctx.fillRect(0, 0, 1, 1);
     const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-    const result = !a
-      ? value
-      : Math.max(r, g, b) - Math.min(r, g, b) < 8
-        ? "var(--type)"
-        : readableColor([r, g, b], paper);
+    if (!a) return value;
+    const neutral = Math.max(r, g, b) - Math.min(r, g, b) < 8;
+    const result = neutral ? "var(--type)" : readableColor([r, g, b], paper);
     cache.set(key, result);
     return result;
   };

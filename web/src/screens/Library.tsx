@@ -38,14 +38,11 @@ function Filter({ field, update }: { field: Field; update: (name: string, value:
   const path = simple ? "" : "/library/" + filters[field];
   const current = useData<Schema["Series"]>(path + "/" + value, !simple && /^[1-9]\d*$/.test(value), 300000);
   const options = usePages<Schema["Series"]>(path + "?limit=200", open && !simple);
-  const choices =
-    field === "format"
-      ? formats
-      : field === "sort"
-        ? sorts
-        : Object.fromEntries(
-            (options.data?.pages.flatMap((p) => p.items) ?? []).map((x) => [String(x.id), x.name]),
-          );
+  const namedChoices = Object.fromEntries(
+    (options.data?.pages.flatMap((p) => p.items) ?? []).map((item) => [String(item.id), item.name]),
+  );
+  const filterChoices = field === "sort" ? sorts : namedChoices;
+  const choices = field === "format" ? formats : filterChoices;
   const label = Object.hasOwn(choices, value) ? choices[value] : (current.data?.name ?? defaults[field]);
   const close = () => {
     set(false);
@@ -113,7 +110,7 @@ function Filter({ field, update }: { field: Field; update: (name: string, value:
 export default function Library() {
   const [params, set] = useSearchParams();
   const owner = useOwner();
-  const [more, show] = useState(false);
+  const [more, setMore] = useState(false);
   const wide = more || params.has("publisher") || params.has("series");
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -127,6 +124,7 @@ export default function Library() {
   const short = [...q.trim()].length === 1;
   const books = usePages<Schema["Book"]>(libraryURL(params), !short);
   const total = books.data?.pages[0].total;
+  const countLabel = total === undefined ? "" : bookCount(total);
   return (
     <main id="screen-library">
       <div className="ask">
@@ -154,11 +152,9 @@ export default function Library() {
               onChange={(e) => update("q", e.target.value)}
             />
           </label>
-          <p role="status">
-            {short ? tr("Type at least two letters.") : total !== undefined ? bookCount(total) : ""}
-          </p>
+          <output>{short ? tr("Type at least two letters.") : countLabel}</output>
           {!wide && (
-            <button type="button" className="under" onClick={() => show(true)}>
+            <button type="button" className="under" onClick={() => setMore(true)}>
               {tr("More filters")}
             </button>
           )}
@@ -167,7 +163,7 @@ export default function Library() {
               type="button"
               className="under"
               onClick={() => {
-                show(false);
+                setMore(false);
                 set({});
               }}
             >

@@ -102,7 +102,10 @@ export async function epub(
     measure.replaceChildren(css(c), c.flow);
     c.count = fixed ? 1 : Math.max(1, Math.round(c.flow.scrollWidth / width));
     c.places = [];
-    const walker = document.createTreeWalker(c.flow, NodeFilter.SHOW_TEXT);
+    measureAnchors(c);
+    measureText(c);
+  }
+  function measureAnchors(c: Chapter) {
     const range = new Range();
     for (const entry of entries) {
       if (entry.chapter !== c || !entry.fragment) continue;
@@ -112,6 +115,22 @@ export async function epub(
         entry.column = Math.min(c.count - 1, column(range));
       }
     }
+  }
+  function firstOffset(range: Range, text: Text, page: number) {
+    let lo = 0;
+    let hi = text.length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      range.setStart(text, mid);
+      range.setEnd(text, mid + 1);
+      if (column(range) < page) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function measureText(c: Chapter) {
+    const walker = document.createTreeWalker(c.flow, NodeFilter.SHOW_TEXT);
+    const range = new Range();
     for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
       if (!t.data.trim()) continue;
       const path = t.parentElement?.dataset.cfi;
@@ -120,17 +139,8 @@ export async function epub(
       range.setEnd(t, t.length);
       const end = column(range);
       while (c.places.length <= end && c.places.length < c.count) {
-        const n = c.places.length;
-        let lo = 0,
-          hi = t.length - 1;
-        while (lo < hi) {
-          const mid = Math.floor((lo + hi) / 2);
-          range.setStart(t, mid);
-          range.setEnd(t, mid + 1);
-          if (column(range) < n) lo = mid + 1;
-          else hi = mid;
-        }
-        c.places.push(`cfi:epubcfi(${path}:${lo})`);
+        const offset = firstOffset(range, t, c.places.length);
+        c.places.push(`cfi:epubcfi(${path}:${offset})`);
       }
     }
   }

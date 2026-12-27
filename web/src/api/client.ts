@@ -20,13 +20,11 @@ export class ApiError extends Error {
 
 let renewal: Promise<void> | undefined;
 export function renew() {
-  if (!renewal) {
-    renewal = new Promise<void>((resolve, reject) => {
-      window.dispatchEvent(new CustomEvent("signin", { detail: { resolve, reject } }));
-    }).finally(() => {
-      renewal = undefined;
-    });
-  }
+  renewal ??= new Promise<void>((resolve, reject) => {
+    window.dispatchEvent(new CustomEvent("signin", { detail: { resolve, reject } }));
+  }).finally(() => {
+    renewal = undefined;
+  });
   return renewal;
 }
 
@@ -65,15 +63,9 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
       await new Promise((resolve) => setTimeout(resolve, 1000 * delay));
       continue;
     }
-    throw new ApiError(
-      status,
-      status === 403 && !path.startsWith("/auth/")
-        ? tr("Only the owner can do this")
-        : said
-          ? serverMessage(said)
-          : tr("The request failed. Try again."),
-      delay,
-    );
+    const message = said ? serverMessage(said) : tr("The request failed. Try again.");
+    const ownerOnly = status === 403 && !path.startsWith("/auth/");
+    throw new ApiError(status, ownerOnly ? tr("Only the owner can do this") : message, delay);
   }
 }
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
