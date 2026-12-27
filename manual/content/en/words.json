@@ -1,0 +1,41 @@
+{
+  "code": "en",
+  "name": "English",
+  "manual": "The Museion manual",
+  "language": "Language: English",
+  "skip": "Skip to the text",
+  "sections": "Sections",
+  "chapters": "Chapters",
+  "chapter": "Chapter",
+  "contents": "On this page",
+  "theme": "Light or dark",
+  "steps": "Previous and next",
+  "previous": "Previous",
+  "next": "Next",
+  "anchor": "Link to this section",
+  "table": "Table",
+  "source": "See this page on GitHub",
+  "only": "This page is only in English.",
+  "script": {
+    "search": "Search the manual",
+    "failed": "The search did not load. Close it and try again.",
+    "nothing": "Nothing in the manual has these words.",
+    "copy": "Copy",
+    "copied": "Copied"
+  },
+  "titles": {
+    "Manual": "Manual",
+    "Workshop": "Workshop",
+    "API": "API",
+    "Reference": "Reference",
+    "Start": "Start",
+    "Read": "Read",
+    "Run it": "Run it",
+    "How it works": "How it works",
+    "Change it": "Change it",
+    "Use it": "Use it",
+    "Run a server": "Run a server",
+    "How it behaves": "How it behaves",
+    "Work on the code": "Work on the code"
+  }
+}

@@ -39,6 +39,11 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
 const papers = ["white", "cream", "black", "publisher"];
 
+function chapterState(index: number, current: number, end: number) {
+  if (index <= current && current < end) return "Here";
+  return index < current ? "Passed" : "Ahead";
+}
+
 function pinchDirection(scale: number) {
   if (scale > 1.2) return 1;
   return scale < 0.83 ? -1 : 0;
@@ -843,10 +848,21 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     redraw();
     preview();
   }
+  // Drawing the pages again between the press and the release would lose a click on a link.
+  let pressed = false;
+  for (const event of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const)
+    window.addEventListener(
+      event,
+      (e) => {
+        pressed = e.buttons === 1;
+      },
+      { signal, capture: true },
+    );
   function reflow() {
     if (signal.aborted) return;
     clearTimeout(layoutTimer);
-    layoutTimer = window.setTimeout(() => (turning && !turning.idle ? reflow() : rebuild()), 100);
+    const busy = () => pressed || (turning && !turning.idle);
+    layoutTimer = window.setTimeout(() => (busy() ? reflow() : rebuild()), 100);
   }
   function theEnd() {
     if (ended || !count) return;
@@ -957,10 +973,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     let end = start + 1;
     while (entries[end]?.depth) end++;
     return end;
-  }
-  function chapterState(index: number, current: number, end: number) {
-    if (index <= current && current < end) return "Here";
-    return index < current ? "Passed" : "Ahead";
   }
   $("read-toc").onclick = () => {
     const entries = pages.contents || [];

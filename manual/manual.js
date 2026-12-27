@@ -1,5 +1,6 @@
 const root = document.documentElement;
-const up = document.body.dataset.up;
+const { home } = document.body.dataset;
+const words = JSON.parse(document.body.dataset.words);
 
 // The menu of chapters is open beside the text, and closed above it on a phone.
 const chapters = document.querySelector(".chapters");
@@ -42,16 +43,25 @@ document.getElementById("theme").onclick = async () => {
   document.startViewTransition(changeTheme);
 };
 
+// The chosen language, for the next visit to the front page. The section stays the same.
+document.getElementById("languages").onclick = ({ target }) => {
+  if (!target.dataset.language) return;
+  target.hash = location.hash;
+  try {
+    localStorage.setItem("museion-language", target.dataset.language);
+  } catch {}
+};
+
 if (navigator.clipboard)
   for (const pre of document.querySelectorAll(".code pre")) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "copy";
-    button.textContent = "Copy";
+    button.textContent = words.copy;
     button.onclick = async () => {
       await navigator.clipboard.writeText(pre.textContent);
-      button.textContent = "Copied";
-      setTimeout(() => (button.textContent = "Copy"), 1500);
+      button.textContent = words.copied;
+      setTimeout(() => (button.textContent = words.copy), 1500);
     };
     pre.after(button);
   }
@@ -60,28 +70,29 @@ if (navigator.clipboard)
 let index;
 const dialog = document.createElement("dialog");
 dialog.id = "search";
-dialog.setAttribute("aria-label", "Search the manual");
-dialog.innerHTML =
-  '<input type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off"><ul></ul><p role="status"></p>';
+dialog.setAttribute("aria-label", words.search);
+dialog.innerHTML = '<input type="search" autocomplete="off"><ul></ul><p role="status"></p>';
 document.body.append(dialog);
 const [input, results, message] = dialog.children;
+input.placeholder = words.search;
+input.setAttribute("aria-label", words.search);
 
 function openSearch() {
   if (dialog.open) return;
   dialog.showModal();
   input.select();
   load().catch(() => {
-    message.textContent = "The search did not load. Close it and try again.";
+    message.textContent = words.failed;
   });
 }
 async function load() {
-  index ??= await (await fetch(`${up}search.json`)).json();
+  index ??= await (await fetch(`${home}search.json`)).json();
   find();
 }
 // Every word has to be in the page. A title counts more than a heading, and that more than the text.
-function score(page, words) {
+function score(page, sought) {
   let total = 0;
-  for (const word of words) {
+  for (const word of sought) {
     if (page.title.toLowerCase().includes(word)) total += 10;
     else if (page.headings.some(([, name]) => name.toLowerCase().includes(word))) total += 4;
     else if (page.text.toLowerCase().includes(word)) total += 1;
@@ -89,14 +100,14 @@ function score(page, words) {
   }
   return total;
 }
-function result(page, words) {
-  const heading = page.headings.find(([, name]) => words.some((word) => name.toLowerCase().includes(word)));
-  const at = page.text.toLowerCase().indexOf(words[0]);
+function result(page, sought) {
+  const heading = page.headings.find(([, name]) => sought.some((word) => name.toLowerCase().includes(word)));
+  const at = page.text.toLowerCase().indexOf(sought[0]);
   const item = document.createElement("li");
   const link = document.createElement("a");
   const title = document.createElement("span");
   const about = document.createElement("small");
-  link.href = up + page.url + (heading ? `#${heading[0]}` : "");
+  link.href = home + page.url + (heading ? `#${heading[0]}` : "");
   title.textContent = page.title + (heading ? ` › ${heading[1]}` : "");
   const from = at < 30 ? 0 : page.text.indexOf(" ", at - 30) + 1;
   about.textContent = `${page.section} · ${at < 0 ? "" : page.text.slice(from, at + 70)}`;
@@ -106,16 +117,16 @@ function result(page, words) {
   return item;
 }
 function find() {
-  const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = words.length
+  const sought = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = sought.length
     ? index
-        .map((page) => [score(page, words), page])
+        .map((page) => [score(page, sought), page])
         .filter(([points]) => points)
         .sort((a, b) => b[0] - a[0])
         .slice(0, 8)
     : [];
-  results.replaceChildren(...found.map(([, page]) => result(page, words)));
-  message.textContent = words.length && !found.length ? "Nothing in the manual has these words." : "";
+  results.replaceChildren(...found.map(([, page]) => result(page, sought)));
+  message.textContent = sought.length && !found.length ? words.nothing : "";
 }
 input.oninput = () => index && find();
 dialog.onkeydown = (e) => {

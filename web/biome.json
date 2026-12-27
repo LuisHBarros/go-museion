@@ -26,7 +26,8 @@
         "noUnusedImports": "error"
       },
       "suspicious": {
-        "noDuplicateSelectors": "error"
+        "noDuplicateSelectors": "error",
+        "noPlaywrightWaitForTimeout": "error"
       },
       "style": {
         "noNestedTernary": "error",
