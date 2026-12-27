@@ -8,7 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-const readme = "https://github.com/LuisHBarros/go-museion"
+const readme = "https://github.com/LuisHBarros/go-museion/tree/master/docs/reference"
 
 // spines are three books on a shelf.
 const spines = "▊▌▊"

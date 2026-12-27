@@ -3,8 +3,9 @@
 #   docker compose up -d
 #   docker compose logs server    # has the setup token for the first account
 #
-# Settings go in a .env file next to this one; the README lists them. For a database
-# server, add compose.postgres.yaml or compose.mysql.yaml.
+# Settings go in a .env file next to this one; docs/reference/configuration.md in the
+# repository lists them. For a database server, add compose.postgres.yaml or
+# compose.mysql.yaml.
 services:
   migrate:
     image: &image ghcr.io/luishbarros/go-museion:${MUSEION_VERSION:-latest}
