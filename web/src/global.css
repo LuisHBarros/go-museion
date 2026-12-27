@@ -1,0 +1,21 @@
+@font-face {
+  font-family: Belleza;
+  font-display: swap;
+  src: url(/belleza.woff2) format("woff2");
+}
+.problem {
+  margin: 25vh auto;
+  max-width: 32rem;
+  text-align: center;
+  padding: 1rem;
+}
+.problem a {
+  color: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

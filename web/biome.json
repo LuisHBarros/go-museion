@@ -1,0 +1,16 @@
+{
+  "files": {
+    "includes": [
+      "src/**",
+      "scripts/**",
+      "e2e/**",
+      "*.ts",
+      "*.json",
+      "!!src/api/schema.d.ts",
+      "!!package-lock.json"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 110 },
+  "css": { "parser": { "tailwindDirectives": true } },
+  "linter": { "rules": { "preset": "recommended" } }
+}

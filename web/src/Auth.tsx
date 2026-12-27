@@ -1,0 +1,183 @@
+import { type SubmitEvent, useEffect, useRef, useState } from "react";
+import { ApiError, login, meQuery, queryClient, register, type Schema } from "./api/client";
+
+export function Auth({
+  setup,
+  creating = false,
+  done,
+  cancel,
+  user,
+}: {
+  setup?: Schema["Setup"];
+  creating?: boolean;
+  done: () => void;
+  cancel: () => void;
+  user?: Schema["User"];
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [fresh, setFresh] = useState(creating);
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const first = setup?.needs_setup && fresh;
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  async function submit(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const value = (key: string) => String(data.get(key) ?? "");
+    const username = value("username").trim();
+    const password = value("password");
+    setBusy(true);
+    setError("");
+    try {
+      if (fresh) {
+        await register({
+          username,
+          password,
+          email: value("email").trim(),
+          setup_token: value("setup_token"),
+        });
+        setFresh(false);
+      }
+      await login({ username, password });
+      const account = await queryClient.fetchQuery({ ...meQuery, staleTime: 0 });
+      if (user && user.id !== account.id) {
+        location.replace("/app/");
+        return;
+      }
+      done();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Unable to sign in. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      id="auth"
+      aria-labelledby="dlg-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) cancel();
+      }}
+    >
+      <button type="button" className="close" aria-label="Close" disabled={busy} onClick={cancel}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+      </button>
+      <h2 id="dlg-title">{first ? "Set up this library" : fresh ? "Create your account" : "Welcome back"}</h2>
+      {first && (
+        <p id="dlg-intro">This first account manages the books, the settings and the other accounts.</p>
+      )}
+      {user && <p id="dlg-intro">Sign in again to continue where you left off.</p>}
+      <form onSubmit={submit}>
+        {error && (
+          <p role="alert" className="alert">
+            {error}
+          </p>
+        )}
+        {first && setup.setup_token_required && (
+          <div className="f">
+            <label htmlFor="setup_token">Setup token</label>
+            <input id="setup_token" name="setup_token" required autoComplete="off" />
+            <p className="hint">
+              Printed in the server log as <code>setup_token</code>.
+            </p>
+          </div>
+        )}
+        <div className="f">
+          <label htmlFor="username">Username</label>
+          <input
+            id="username"
+            name="username"
+            readOnly={!!user}
+            defaultValue={user?.username}
+            autoComplete="username"
+            required
+            minLength={fresh ? 4 : 1}
+            maxLength={64}
+          />
+        </div>
+        {fresh && (
+          <div className="f">
+            <label htmlFor="email">Email</label>
+            <input
+              type="email"
+              id="email"
+              name="email"
+              autoComplete="email"
+              required
+              minLength={10}
+              maxLength={254}
+            />
+          </div>
+        )}
+        <div className="f">
+          <label htmlFor="password">Password</label>
+          <div className="box has-show">
+            <input
+              type={show ? "text" : "password"}
+              id="password"
+              name="password"
+              autoComplete={fresh ? "new-password" : "current-password"}
+              required
+              minLength={fresh ? 6 : 1}
+              maxLength={256}
+            />
+            <button type="button" className="show" aria-pressed={show} onClick={() => setShow(!show)}>
+              {show ? "Hide" : "Show"}
+            </button>
+          </div>
+          {fresh && (
+            <p className="hint">Use at least six characters, including a letter, digit and symbol.</p>
+          )}
+        </div>
+        <button type="submit" className="pill" disabled={busy}>
+          {busy ? "Please wait…" : first ? "Create first account" : fresh ? "Create account" : "Sign in"}
+        </button>
+      </form>
+      {!first && setup?.registration_open && (
+        <p className="switch">
+          <button
+            type="button"
+            className="under"
+            disabled={busy}
+            onClick={() => {
+              setFresh(!fresh);
+              setError("");
+            }}
+          >
+            {fresh ? "Already registered? Sign in" : "New here? Create an account"}
+          </button>
+        </p>
+      )}
+    </dialog>
+  );
+}
+
+type Renewal = { resolve: () => void; reject: (error: Error) => void };
+export function SessionDialog() {
+  const [pending, set] = useState<Renewal>();
+  useEffect(() => {
+    const handle = (e: Event) => set((e as CustomEvent).detail);
+    window.addEventListener("signin", handle);
+    return () => window.removeEventListener("signin", handle);
+  }, []);
+  return pending ? (
+    <Auth
+      user={queryClient.getQueryData(meQuery.queryKey)}
+      done={() => {
+        pending.resolve();
+        set(undefined);
+      }}
+      cancel={() => {
+        pending.reject(new ApiError(401, "Please sign in to continue."));
+        set(undefined);
+      }}
+    />
+  ) : null;
+}

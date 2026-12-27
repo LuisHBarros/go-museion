@@ -1,0 +1,20 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #000);
+  --ink: light-dark(#1c1e1d, #fff);
+  --soft: light-dark(#666a68, #a3a7a5);
+  --rule: light-dark(#8b8f8d, #7d817f);
+  --hair: light-dark(#cfd2d0, #4a4d4b);
+  --panel: light-dark(#fff, #141515);
+  --edge: light-dark(transparent, #2c2e2d);
+  --veil: light-dark(rgb(255 255 255 / 0.72), rgb(0 0 0 / 0.72));
+  --bad: light-dark(#b3261e, #ff9d92);
+  --side: 80px;
+  --serif: Belleza, Optima, Candara, Georgia, serif;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

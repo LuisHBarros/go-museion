@@ -1,0 +1,460 @@
+/* Collections */
+#screen-collections,
+#screen-collection {
+  padding: 0 var(--side) 60px;
+}
+.gather h1,
+.one h1 {
+  max-width: none;
+  margin: 0;
+  font-size: clamp(38px, 4.9vw, 70px);
+  line-height: 1.08;
+  letter-spacing: -0.018em;
+}
+.gather > p:not(.err) {
+  margin-top: 12px;
+  font-size: 18px;
+  color: var(--soft);
+}
+#new-form {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(100%, 400px);
+  margin: 30px 0 0;
+  border-bottom: 1px solid var(--rule);
+}
+#new-form:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 1px 0 var(--ink);
+}
+#new-name {
+  flex: 1;
+  height: 50px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font:
+    16px system-ui,
+    sans-serif;
+}
+#new-name::placeholder,
+#gather-q::placeholder,
+#one-about::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+
+.fans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 84px 40px;
+  padding-bottom: 90px;
+}
+.fans a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  text-align: center;
+  border-radius: 12px;
+}
+.fans b {
+  display: block;
+  margin-top: 26px;
+  font: clamp(23px, 2.1vw, 31px) / 1.15 var(--serif);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.fans small {
+  display: block;
+  margin-top: 6px;
+  font-size: 15px;
+  color: var(--soft);
+}
+.fans .silent {
+  grid-column: 1 / -1;
+  color: var(--soft);
+}
+.loved b svg {
+  width: 0.86em;
+  height: 0.86em;
+  margin-left: 0.34em;
+  vertical-align: -0.1em;
+  color: var(--heart);
+}
+.loved b path {
+  fill: currentColor;
+}
+
+/* First books of a collection, held like a hand of cards */
+.fan {
+  --open: 1;
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 0.74;
+}
+.fan > * {
+  position: absolute !important;
+  left: 31%;
+  bottom: 3%;
+  width: 38%;
+  transform-origin: 50% 135%;
+  transform: translateX(calc(var(--at) * 17% * var(--open))) rotate(calc(var(--at) * 8.5deg * var(--open)));
+  transition: transform 0.55s cubic-bezier(0.2, 1.2, 0.35, 1);
+}
+.fan .cover {
+  box-shadow: 0 12px 22px -8px rgb(0 0 0 / 0.42);
+}
+.fan .cover img,
+.fan .cover .plain {
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+}
+.fan .cover .plain {
+  font-size: clamp(11px, 1.15vw, 16px);
+}
+.fan .plain small {
+  display: none;
+}
+.fan.blank > i {
+  aspect-ratio: 2 / 3;
+  border: 1.5px solid var(--hair);
+  border-radius: 4px;
+  background: var(--bg);
+}
+.fans a:hover .fan,
+.fans a:focus-visible .fan {
+  --open: 1.6;
+}
+.fans a:hover b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+
+/* One collection */
+.one h1 {
+  display: grid;
+}
+.one textarea {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: hidden;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.2s;
+}
+.one textarea:hover {
+  border-color: var(--hair);
+}
+.one textarea:focus {
+  border-color: var(--ink);
+}
+.one #one-about {
+  max-width: 34em;
+  min-height: 44px;
+  margin-top: 14px;
+  padding: 7px 0;
+  font:
+    clamp(18px, 1.5vw, 21px) / 1.4 system-ui,
+    sans-serif;
+  color: var(--soft);
+}
+.one #one-about:focus {
+  color: var(--ink);
+}
+.one .acts {
+  align-items: center;
+  margin: 26px 0 0;
+  gap: 4px 26px;
+  font-size: 15px;
+  color: var(--soft);
+}
+.one .acts > .under {
+  display: inline-block;
+  color: var(--ink);
+}
+#one-delete {
+  margin-left: auto;
+}
+#screen-collection .ask {
+  padding-bottom: 50px;
+}
+
+#held {
+  position: relative;
+}
+#held > li {
+  position: relative;
+}
+#held .tidy {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin: -4px 0 0 -12px;
+}
+#held.loose .tidy {
+  display: flex;
+}
+#held.fixed .tidy {
+  margin-left: 0;
+}
+.fans b.typing {
+  width: fit-content;
+  margin-inline: auto;
+}
+#held .tidy .under {
+  display: flex;
+  align-items: center;
+  width: auto;
+  margin-left: auto;
+}
+#held.fixed .under {
+  margin-left: 0;
+}
+#held .step {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.step svg {
+  width: 21px;
+  height: 21px;
+}
+.step.on svg {
+  transform: scaleX(-1);
+}
+#held > li:first-child .step:not(.on),
+#held > li:last-child .step.on {
+  opacity: 0.3;
+}
+#held .tidy button {
+  text-align: center;
+}
+#held.loose:not(.fixed) .cover {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#held.loose .cover {
+  transform: rotate(-1.3deg);
+}
+#held.loose > li:nth-child(even) .cover {
+  transform: rotate(1.3deg);
+}
+#held.loose .cover > * {
+  transform: none !important;
+  box-shadow: none !important;
+}
+#held .lifted {
+  z-index: 3;
+}
+#held.loose .lifted .cover {
+  cursor: grabbing;
+  box-shadow: 0 34px 44px -14px rgb(0 0 0 / 0.5);
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.3, 1),
+    box-shadow 0.3s;
+}
+
+#one-none .fan {
+  width: min(300px, 70vw);
+  margin-bottom: 22px;
+}
+#one-none .fan > :nth-child(1) {
+  --at: -1;
+}
+#one-none .fan > :nth-child(2) {
+  --at: 0;
+}
+#one-none .fan > :nth-child(3) {
+  --at: 1;
+}
+
+#gather {
+  width: min(560px, calc(100vw - 32px));
+  height: min(720px, calc(100dvh - 32px));
+  padding: 34px 26px 0;
+  overflow: hidden;
+}
+#gather[open] {
+  display: flex;
+  flex-direction: column;
+}
+#gather h2 {
+  flex: none;
+  margin: 0 12px;
+  font-size: 30px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#gather-q {
+  flex: none;
+  height: 54px;
+  margin: 14px 12px 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font:
+    17px system-ui,
+    sans-serif;
+}
+#gather-q:focus {
+  border-color: var(--ink);
+  box-shadow: 0 1px 0 var(--ink);
+}
+#gather-note {
+  flex: none;
+  min-height: 22px;
+  margin: 14px 12px 6px;
+  font-size: 14px;
+  color: var(--soft);
+}
+#gather-list {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 20px;
+}
+#gather-list button {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 76px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  text-align: start;
+}
+#gather-list button:hover,
+#gather-list button:focus-visible {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  outline-offset: -2px;
+}
+#gather-list b {
+  display: block;
+  font-weight: 500;
+}
+#gather-list small {
+  color: var(--soft);
+  font-size: 14px;
+}
+#gather-list .plain {
+  padding: 5px;
+  font-size: 7px;
+}
+#gather-list .plain small {
+  display: none;
+}
+.box-tick {
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid var(--rule);
+  border-radius: 7px;
+}
+.box-tick svg {
+  display: block;
+  width: 21px;
+  height: 21px;
+  visibility: hidden;
+}
+.box-tick.on svg {
+  visibility: visible;
+}
+
+#sure {
+  width: min(420px, calc(100vw - 32px));
+}
+#sure h2 {
+  padding: 0;
+  font-size: 29px;
+}
+#sure-text {
+  margin-top: 10px;
+  color: var(--soft);
+}
+.answer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 26px;
+  margin-top: 30px;
+}
+.answer .pill {
+  min-height: 50px;
+  padding: 0 28px;
+  font-size: 17px;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loved:hover svg {
+    animation: beat 0.62s;
+  }
+  .fan.opening > * {
+    animation: unfan 0.7s cubic-bezier(0.2, 1.2, 0.35, 1) backwards;
+  }
+  #held .tidy {
+    animation: settle 0.35s;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fan > * {
+    transition: none;
+  }
+}
+@keyframes unfan {
+  from {
+    transform: none;
+    opacity: 0;
+  }
+}
+@media (max-width: 1000px) {
+  .fans {
+    gap: 64px 24px;
+  }
+}
+@media (max-width: 700px) {
+  .fans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 48px 14px;
+    padding-bottom: 40px;
+  }
+  .fans b {
+    margin-top: 16px;
+    font-size: 21px;
+  }
+  .fans small {
+    font-size: 14px;
+  }
+  #one-delete {
+    margin-left: 0;
+  }
+  #gather {
+    margin: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    padding: 26px 12px 0;
+  }
+}

@@ -1,0 +1,38 @@
+/* Account */
+.own h1 {
+  max-width: none;
+  margin: 0;
+  font-size: clamp(46px, 7vw, 104px);
+  line-height: 1;
+  letter-spacing: -0.022em;
+  overflow-wrap: anywhere;
+}
+.own .since {
+  margin: 18px 0 36px;
+  color: var(--soft);
+}
+.own .tale {
+  max-width: 26em;
+  font-size: clamp(25px, 2.7vw, 38px);
+  line-height: 1.35;
+}
+#screen-account .ask {
+  padding-bottom: 0;
+}
+#screen-account form {
+  max-width: 380px;
+  margin-top: 0;
+}
+#screen-account form .pill svg {
+  width: 20px;
+  height: 20px;
+}
+#screen-account .shelf {
+  margin-top: 26px;
+}
+
+@media (max-width: 700px) {
+  .part-of.two {
+    grid-template-columns: 1fr;
+  }
+}
