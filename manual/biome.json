@@ -7,7 +7,8 @@
       "correctness": { "noUnusedImports": "error" },
       "suspicious": { "noDuplicateSelectors": "error" },
       "complexity": { "useOptionalChain": "error" },
-      "style": { "noNestedTernary": "error" }
+      "style": { "noNestedTernary": "error" },
+      "nursery": { "noFloatingPromises": "error" }
     }
   }
 }

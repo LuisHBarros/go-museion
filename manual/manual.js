@@ -64,12 +64,17 @@ dialog.setAttribute("aria-label", "Search the manual");
 dialog.innerHTML =
   '<input type="search" placeholder="Search the manual" aria-label="Search the manual" autocomplete="off"><ul></ul><p role="status"></p>';
 document.body.append(dialog);
-const [input, results, status] = dialog.children;
+const [input, results, message] = dialog.children;
 
-async function open() {
+function openSearch() {
   if (dialog.open) return;
   dialog.showModal();
   input.select();
+  load().catch(() => {
+    message.textContent = "The search did not load. Close it and try again.";
+  });
+}
+async function load() {
   index ??= await (await fetch(`${up}search.json`)).json();
   find();
 }
@@ -110,7 +115,7 @@ function find() {
         .slice(0, 8)
     : [];
   results.replaceChildren(...found.map(([, page]) => result(page, words)));
-  status.textContent = words.length && !found.length ? "Nothing in the manual has these words." : "";
+  message.textContent = words.length && !found.length ? "Nothing in the manual has these words." : "";
 }
 input.oninput = () => index && find();
 dialog.onkeydown = (e) => {
@@ -129,11 +134,11 @@ dialog.onkeydown = (e) => {
 dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close();
 };
-document.getElementById("find").onclick = open;
+document.getElementById("find").onclick = openSearch;
 window.addEventListener("keydown", (e) => {
   if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input,textarea")) return;
   e.preventDefault();
-  open();
+  openSearch();
 });
 
 // Where the reader is: the strip at the top, and the list beside the text.
