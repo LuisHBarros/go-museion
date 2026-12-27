@@ -64,11 +64,12 @@ type registerRequest struct {
 
 // userResponse is what clients see of a User: never the password hash.
 type userResponse struct {
-	ID        int64     `json:"id"`
-	Username  string    `json:"username"`
-	Email     string    `json:"email"`
-	Role      Role      `json:"role"`
-	CreatedAt time.Time `json:"created_at"`
+	ServerName string    `json:"server_name,omitempty"`
+	ID         int64     `json:"id"`
+	Username   string    `json:"username"`
+	Email      string    `json:"email"`
+	Role       Role      `json:"role"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +87,9 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFromContext(r.Context())
-	httpjson.Write(w, http.StatusOK, toUserResponse(u))
+	response := toUserResponse(u)
+	response.ServerName = h.svc.opts.Current().ServerName
+	httpjson.Write(w, http.StatusOK, response)
 }
 
 func toUserResponse(u *User) userResponse {

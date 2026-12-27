@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	authapi "go-museion/internal/modules/auth/api"
 	"go-museion/internal/platform/db"
 )
 
@@ -146,7 +147,8 @@ func (r *Repository) CountForUpdate(ctx context.Context, userID int64) (int64, e
 // list was asked about.
 type Listed struct {
 	Collection
-	Contains bool
+	Contains  bool
+	CoverURLs []string
 }
 
 // List returns one page of the user's collections in alphabetical order. bookID is
@@ -172,7 +174,49 @@ func (r *Repository) List(ctx context.Context, userID, bookID int64, limit, offs
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list collections: %w", err)
 	}
+	if err := r.covers(ctx, userID, items, limit, offset); err != nil {
+		return nil, fmt.Errorf("list collection covers: %w", err)
+	}
 	return items, nil
+}
+
+// covers reads the first four available covers per collection in one query.
+// Check ownership again in case a deleted collection id has been reused.
+func (r *Repository) covers(ctx context.Context, userID int64, items []Listed, limit, offset int) error {
+	sign := authapi.ReaderSigner(ctx)
+	if sign == nil || len(items) == 0 {
+		return nil
+	}
+	byID := make(map[int64]*Listed, len(items))
+	for i := range items {
+		items[i].CoverURLs = []string{}
+		byID[items[i].ID] = &items[i]
+	}
+	const q = `WITH page AS (
+    SELECT id FROM collections WHERE user_id = ? ORDER BY name_key, id LIMIT ? OFFSET ?
+  ), ranked AS (
+    SELECT cb.collection_id, cb.book_id, b.uid,
+      ROW_NUMBER() OVER (PARTITION BY cb.collection_id ORDER BY cb.position, cb.book_id) AS ordinal
+    FROM collection_books cb JOIN page ON page.id = cb.collection_id
+    JOIN books b ON b.id = cb.book_id WHERE b.cover_key <> ''
+  )
+  SELECT collection_id, book_id, uid FROM ranked WHERE ordinal <= 4 ORDER BY collection_id, ordinal`
+	rows, err := r.db.QueryContext(ctx, r.d.Rebind(q), userID, limit, offset)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var collection, book int64
+		var uid string
+		if err := rows.Scan(&collection, &book, &uid); err != nil {
+			return err
+		}
+		if item := byID[collection]; item != nil { // The page can change between queries.
+			item.CoverURLs = append(item.CoverURLs, sign(book, uid, "cover"))
+		}
+	}
+	return rows.Err()
 }
 
 // Touch sets updated_at.

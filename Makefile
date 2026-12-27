@@ -80,3 +80,15 @@ migrate-up: ## Apply all pending migrations to the .env database
 
 migrate-down: ## Roll back the last migration (N=3 for the last 3)
 	go run ./cmd/migrate down $(or $(N),1)
+
+.PHONY: web web-dev web-check
+web: ## Build browser assets before make build
+	cd web && npm ci && npm run build
+
+web-dev: ## Run Vite with an API proxy to localhost:8000
+	cd web && npm run dev
+
+web-check: ## Verify API types, lint, tests and compressed bundle sizes
+	cd web && npm ci && npm ci --prefix tools && npm run types
+	git diff --exit-code -- web/src/api/schema.d.ts
+	cd web && npm run check

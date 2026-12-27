@@ -64,6 +64,7 @@ type Book struct {
 	SeriesIndex  float64
 	PublisherID  *int64
 	AuthorIDs    []int64
+	Authors      []string
 	GenreIDs     []int64
 	PublishedAt  *time.Time
 	SHA256       string

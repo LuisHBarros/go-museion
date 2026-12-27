@@ -35,6 +35,7 @@ type Bookmark struct {
 	Locator   string
 	Percent   float64
 	Note      string
+	Quote     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -45,7 +46,7 @@ func NewBookmark(userID, bookID int64, locator string, percent float64, note str
 	if err := checkPercent(percent); err != nil {
 		return nil, err
 	}
-	note, err := cleanNote(note)
+	note, err := cleanText("note", note)
 	if err != nil {
 		return nil, err
 	}
@@ -55,13 +56,13 @@ func NewBookmark(userID, bookID int64, locator string, percent float64, note str
 	}, nil
 }
 
-func cleanNote(note string) (string, error) {
+func cleanText(field, note string) (string, error) {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > maxNoteLength {
-		return "", &InputError{Field: "note", Reason: fmt.Sprintf("is too long (maximum %d characters)", maxNoteLength)}
+		return "", &InputError{Field: field, Reason: fmt.Sprintf("is too long (maximum %d characters)", maxNoteLength)}
 	}
 	if strings.ContainsRune(note, 0) || !utf8.ValidString(note) { // Postgres cannot store them
-		return "", &InputError{Field: "note", Reason: "has an invalid character"}
+		return "", &InputError{Field: field, Reason: "has an invalid character"}
 	}
 	return note, nil
 }
@@ -69,8 +70,12 @@ func cleanNote(note string) (string, error) {
 // AddBookmark stores a new bookmark. Two at the same place are allowed. It returns
 // ErrBookNotFound, ErrTooManyBookmarks at the limit, or an *InputError, also for a
 // locator that does not fit the format of the book.
-func (s *Service) AddBookmark(ctx context.Context, userID, bookID int64, locator string, percent float64, note string) (*Bookmark, error) {
+func (s *Service) AddBookmark(ctx context.Context, userID, bookID int64, locator string, percent float64, note, quote string) (*Bookmark, error) {
 	b, err := NewBookmark(userID, bookID, locator, percent, note)
+	if err != nil {
+		return nil, err
+	}
+	b.Quote, err = cleanText("quote", quote)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +104,8 @@ func (s *Service) AddBookmark(ctx context.Context, userID, bookID int64, locator
 
 // SetNote replaces the note of a bookmark. It returns ErrBookmarkNotFound, or an
 // *InputError.
-func (s *Service) SetNote(ctx context.Context, userID, bookID, id int64, note string) (*Bookmark, error) {
-	note, err := cleanNote(note)
+func (s *Service) SetNote(ctx context.Context, userID, bookID, id int64, note string, quote *string) (*Bookmark, error) {
+	note, err := cleanText("note", note)
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +113,12 @@ func (s *Service) SetNote(ctx context.Context, userID, bookID, id int64, note st
 	err = s.inTx(ctx, func(repo *Repository) (err error) {
 		if b, err = repo.GetBookmark(ctx, userID, bookID, id); err != nil {
 			return err
+		}
+		if quote != nil {
+			b.Quote, err = cleanText("quote", *quote)
+			if err != nil {
+				return err
+			}
 		}
 		b.Note, b.UpdatedAt = note, db.Now()
 		return repo.UpdateNote(ctx, b)

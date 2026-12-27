@@ -1,0 +1,120 @@
+@font-face {
+  font-family: Belleza;
+  font-display: swap;
+  src: url(/belleza.woff2) format("woff2");
+}
+.problem {
+  margin: 25vh auto;
+  max-width: 32rem;
+  text-align: center;
+  padding: 1rem;
+}
+.problem a {
+  color: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+.language-picker {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  position: relative;
+  color: var(--ink);
+}
+.language-flag {
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgb(128 128 128 / 20%);
+}
+#menu .language-picker button,
+#intro .language-picker button {
+  display: grid;
+  grid-template-columns: 24px 1fr 16px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 12px;
+  min-height: 44px;
+  text-align: left;
+  font:
+    15px system-ui,
+    sans-serif;
+  width: 100%;
+}
+#intro .language-current {
+  background: var(--panel);
+  border: 1px solid var(--edge);
+}
+.language-arrow {
+  color: var(--soft);
+  transition: transform 0.16s;
+}
+[aria-expanded="true"] .language-arrow {
+  transform: rotate(180deg);
+}
+.language-list {
+  padding: 5px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--ink) 4%, var(--panel));
+}
+#intro .language-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 190px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  box-shadow: 0 14px 40px #0002;
+}
+#menu .language-picker {
+  min-width: 184px;
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+.language-picker button[aria-checked="true"],
+#intro .language-picker button:hover,
+#menu .language-picker button:hover {
+  background: color-mix(in srgb, var(--ink) 8%, var(--panel));
+}
+.language-picker button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+#intro header {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+#intro .brand {
+  min-width: 0;
+}
+
+@media (max-width: 450px) {
+  #intro header {
+    padding-inline: 12px;
+  }
+  #intro .language-current span {
+    display: none;
+  }
+  #intro .language-picker .language-current {
+    grid-template-columns: 24px 16px;
+    gap: 4px;
+    padding: 0 8px;
+  }
+  #intro .language-list {
+    left: auto;
+    right: -8px;
+    transform: none;
+  }
+  #intro .brand {
+    font-size: 21px;
+  }
+  #intro #top-in {
+    font-size: 13px;
+  }
+}

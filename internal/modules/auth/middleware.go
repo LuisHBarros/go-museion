@@ -29,7 +29,7 @@ func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 		if !ok {
 			return
 		}
-		user, err := h.svc.Authenticate(r.Context(), token)
+		user, renewed, err := h.svc.authenticate(r.Context(), token)
 		if errors.Is(err, ErrSessionNotFound) {
 			unauthorized(w, "invalid or expired token")
 			return
@@ -37,6 +37,9 @@ func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 		if err != nil {
 			h.fail(w, r, err)
 			return
+		}
+		if _, bearer := bearerToken(r); !renewed.IsZero() && !bearer && r.Pattern != "DELETE /auth/sessions" {
+			setSessionCookie(w, token, renewed)
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
 		ctx := context.WithValue(r.Context(), ctxKey{}, user)

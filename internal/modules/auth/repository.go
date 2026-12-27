@@ -253,8 +253,8 @@ func (r *Repository) ListUsers(ctx context.Context, q string, limit, offset int)
 // the caller decides what an expired session means.
 func (r *Repository) GetSession(ctx context.Context, tokenHash string) (*Session, error) {
 	var s Session
-	q := r.d.Rebind(`SELECT token_hash, user_id, expires_at FROM sessions WHERE token_hash = ?`)
-	err := r.db.QueryRowContext(ctx, q, tokenHash).Scan(&s.TokenHash, &s.UserID, &s.ExpiresAt)
+	q := r.d.Rebind(`SELECT token_hash, user_id, expires_at, deadline_unix, ttl_seconds FROM sessions WHERE token_hash = ?`)
+	err := r.db.QueryRowContext(ctx, q, tokenHash).Scan(&s.TokenHash, &s.UserID, &s.ExpiresAt, &s.DeadlineUnix, &s.TTLSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSessionNotFound
 	}
@@ -267,12 +267,34 @@ func (r *Repository) GetSession(ctx context.Context, tokenHash string) (*Session
 // CreateSession inserts s. s.ExpiresAt must be UTC, as NewSession sets it, or
 // DeleteExpiredSessions compares it wrongly on SQLite.
 func (r *Repository) CreateSession(ctx context.Context, s *Session) error {
-	q := r.d.Rebind(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)`)
-	_, err := r.db.ExecContext(ctx, q, s.TokenHash, s.UserID, s.ExpiresAt)
+	q := r.d.Rebind(`INSERT INTO sessions (token_hash, user_id, expires_at, deadline_unix, ttl_seconds) VALUES (?, ?, ?, ?, ?)`)
+	_, err := r.db.ExecContext(ctx, q, s.TokenHash, s.UserID, s.ExpiresAt, s.DeadlineUnix, s.TTLSeconds)
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
 	}
 	return nil
+}
+
+// renew never shortens a session when requests overlap. Sessions created
+// before the migration have zero TTLSeconds and expire as originally scheduled.
+func (r *Repository) renew(ctx context.Context, s *Session, now time.Time) (time.Time, error) {
+	ttl := time.Duration(s.TTLSeconds) * time.Second
+	if s.ExpiresAt.Sub(now) >= ttl/2 {
+		return time.Time{}, nil
+	}
+	next := now.Add(ttl)
+	deadline := time.Unix(s.DeadlineUnix, 0).UTC()
+	if next.After(deadline) {
+		next = deadline
+	}
+	if !next.After(s.ExpiresAt) {
+		return time.Time{}, nil
+	}
+	_, err := r.d.Exec(ctx, r.db, `UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at = ?`, next, s.TokenHash, s.ExpiresAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("renew session: %w", err)
+	}
+	return next, nil
 }
 
 // DeleteExpiredSessions removes every session that expired at or before now,

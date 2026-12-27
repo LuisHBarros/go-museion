@@ -1,3 +1,10 @@
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts
+COPY web/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 WORKDIR /app
 ARG TARGETOS TARGETARCH
@@ -5,6 +12,7 @@ ARG TARGETOS TARGETARCH
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
+COPY --from=web /web/dist ./web/dist
 ARG VERSION=dev COMMIT= DATE=
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

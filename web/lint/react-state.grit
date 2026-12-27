@@ -1,0 +1,12 @@
+language js(typescript, jsx)
+
+or {
+  `const $state = useState($argument)`,
+  `const $state = useState<$type>($argument)`
+} as $declaration where {
+  $state <: r"^[a-zA-Z_$][a-zA-Z0-9_$]*$",
+  register_diagnostic(
+    span = $declaration,
+    message = "Destructure useState into a value and setter pair."
+  )
+}

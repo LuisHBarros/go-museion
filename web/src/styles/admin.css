@@ -1,0 +1,352 @@
+/* The rooms of Manage the library */
+#inside .rooms {
+  display: block;
+  max-width: 20em;
+  font: clamp(30px, 4vw, 56px) / 1.32 var(--serif);
+  letter-spacing: -0.01em;
+  color: var(--soft);
+}
+.rooms a {
+  display: inline-block;
+  min-height: 0;
+  font: inherit;
+  line-height: 1.16;
+}
+.rooms [aria-current]::after {
+  bottom: 0.02em;
+  height: 2px;
+}
+#screen-admin .rooms {
+  padding-bottom: 44px;
+}
+
+.land {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 34px;
+  padding: 38px 20px 30px;
+  text-align: center;
+}
+.land .fan {
+  width: min(330px, 70vw);
+}
+.land h2 {
+  margin-top: 20px;
+  font-size: clamp(29px, 3vw, 42px);
+  line-height: 1.12;
+}
+.land p {
+  margin: 8px 0 26px;
+  color: var(--soft);
+}
+.land .pill {
+  padding: 0 32px;
+}
+.land .sample {
+  margin-top: 14px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.land.open .fan {
+  --open: 2.1;
+}
+.land.open .fan i {
+  border-color: var(--ink);
+}
+.arrivals {
+  margin-top: 50px;
+}
+.shelf .turned + .about-book {
+  height: 62px;
+}
+.arrivals .under {
+  width: auto;
+  font-size: 14px;
+}
+.twin .cover {
+  opacity: 0.55;
+}
+/* Ink rises in an empty cover while the file travels */
+.coming-in {
+  position: relative;
+  display: block;
+  aspect-ratio: 2 / 3;
+  border: 1.5px solid var(--hair);
+  border-radius: 4px;
+  overflow: hidden;
+  transition: border-color 0.3s;
+}
+.coming-in > span {
+  position: absolute;
+  inset: 12% 10% auto;
+  font: clamp(17px, 1.7vw, 23px) / 1.15 var(--serif);
+  color: #fff;
+  mix-blend-mode: difference;
+  overflow-wrap: anywhere;
+}
+.coming-in > i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 0;
+  background: var(--ink);
+  transition: height 0.25s linear;
+}
+.coming-in > i::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: calc(100% - 1px);
+  width: 200%;
+  height: 9px;
+  background: var(--ink);
+  opacity: 0;
+  -webkit-mask: var(--swell) 0 0 / 60px 9px repeat-x;
+  mask: var(--swell) 0 0 / 60px 9px repeat-x;
+  --swell: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 9'%3E%3Cpath d='M0 5q15-9 30 0t30 0v4H0z'/%3E%3C/svg%3E");
+}
+.filling > i::before {
+  opacity: 1;
+}
+.refused {
+  border-style: dashed;
+  border-color: var(--bad);
+}
+.refused > span {
+  mix-blend-mode: normal;
+  color: var(--soft);
+}
+.refused + .about-book small {
+  color: var(--bad);
+  white-space: normal;
+}
+
+/* People */
+.above {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px 40px;
+  margin: 26px 0 34px;
+}
+.above .pill {
+  min-height: 50px;
+  padding: 0 28px;
+  font-size: 17px;
+  box-shadow: none;
+}
+.finder {
+  width: min(100%, 300px);
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  outline: 0;
+  background: none;
+  color: inherit;
+  font:
+    16px system-ui,
+    sans-serif;
+}
+.finder:focus {
+  border-color: var(--ink);
+}
+.people {
+  max-width: 1040px;
+}
+.people li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) auto;
+  align-items: center;
+  gap: 6px 30px;
+  min-height: 92px;
+  padding: 14px 0;
+  border-top: 1px solid var(--hair);
+}
+.people li:first-child {
+  border: 0;
+}
+.people b {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  font: 29px / 1.2 var(--serif);
+  overflow-wrap: anywhere;
+}
+.people small {
+  font-size: 14px;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.people .tale {
+  font-size: 19px;
+}
+.people .off b,
+.people .off .tale button {
+  color: var(--soft);
+}
+.people .etc {
+  justify-self: end;
+}
+.people .etc > button.under {
+  display: inline-block;
+  color: var(--ink);
+}
+#inside .people .menu {
+  left: auto;
+  right: -14px;
+}
+.people .soft {
+  color: var(--soft);
+  font-size: 15px;
+}
+
+/* Settings and history */
+.lines {
+  display: grid;
+  gap: 22px;
+  max-width: 46em;
+}
+.part-of .along {
+  align-items: flex-start;
+  margin: 16px 0 4px;
+}
+.part-of .along svg {
+  width: 100%;
+  max-width: 360px;
+}
+#screen-admin .part-of .tale {
+  margin-bottom: 8px;
+  font-size: 22px;
+}
+.done-by {
+  list-style: none;
+  max-width: 760px;
+  margin: 26px 0 0;
+  padding: 0;
+}
+.done-by li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 30px;
+  padding: 15px 0;
+  border-top: 1px solid var(--hair);
+}
+.done-by li:first-child {
+  border: 0;
+}
+.done-by p {
+  flex: 1 1 20em;
+  font: 21px / 1.35 var(--serif);
+  color: var(--soft);
+}
+.done-by b {
+  font-weight: 400;
+  color: var(--ink);
+}
+.done-by small {
+  font-size: 14px;
+  color: var(--soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .filling > i::before {
+    animation: swell 1.1s linear infinite;
+  }
+  .turned {
+    animation: turned 0.8s;
+  }
+  .refused {
+    animation: refused 0.45s;
+  }
+}
+@keyframes swell {
+  to {
+    transform: translateX(-60px);
+  }
+}
+@keyframes turned {
+  from {
+    transform: perspective(900px) rotateY(-100deg);
+    opacity: 0.2;
+  }
+}
+@keyframes refused {
+  20%,
+  60% {
+    transform: translateX(-6px);
+  }
+  40%,
+  80% {
+    transform: translateX(6px);
+  }
+}
+.inking::view-transition-old(root) {
+  animation: none;
+}
+.inking::view-transition-new(root) {
+  animation: none;
+  z-index: 1;
+}
+.inking [aria-current]::after,
+.inking .cover {
+  view-transition-name: none !important;
+}
+
+@media (max-width: 1000px) {
+  #screen-edit {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
+    gap: 44px;
+  }
+}
+@media (max-width: 700px) {
+  .part-of {
+    margin-top: 66px;
+  }
+  .part-of.two,
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .people li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .people li .tale {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  #choice {
+    inset: auto 0 0 !important;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 26px 26px 0 0;
+    padding: 20px 12px 16px;
+  }
+  #choice::backdrop {
+    background: var(--veil);
+  }
+  #screen-edit {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 36px;
+    padding-top: 18px;
+  }
+  #screen-edit .face {
+    position: static;
+    order: -1;
+    width: 130px;
+    margin: 0;
+  }
+  .hints {
+    max-width: none;
+    right: -14px;
+  }
+  .land {
+    padding-inline: 0;
+  }
+  .details .after button.under {
+    margin-left: 0;
+  }
+}

@@ -24,9 +24,10 @@ type table[T any] struct {
 
 // link is a many-to-many table between books and another table.
 type link[T any] struct {
-	table  string
-	column string // points to the other table; book_id points to the book
-	ids    func(*T) *[]int64
+	table       string
+	column      string // points to the other table; book_id points to the book
+	ids         func(*T) *[]int64
+	authorNames func(*T) *[]string
 }
 
 // utc scans a timestamp into t in UTC. Postgres returns the zone of the server's
@@ -150,7 +151,7 @@ var booksTable = &table[Book]{
 	},
 	id: func(b *Book) *int64 { return &b.ID },
 	links: []link[Book]{
-		{table: "book_authors", column: "author_id", ids: func(b *Book) *[]int64 { return &b.AuthorIDs }},
+		{table: "book_authors", column: "author_id", ids: func(b *Book) *[]int64 { return &b.AuthorIDs }, authorNames: func(b *Book) *[]string { return &b.Authors }},
 		{table: "book_genres", column: "genre_id", ids: func(b *Book) *[]int64 { return &b.GenreIDs }},
 	},
 }

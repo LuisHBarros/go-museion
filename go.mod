@@ -2,6 +2,11 @@ module go-museion
 
 go 1.27.5
 
+ignore (
+	./web/node_modules
+	./web/tools/node_modules
+)
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2

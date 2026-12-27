@@ -80,6 +80,8 @@ field() { jq -er "$1" "$work/body" || fail "no $1 in $(head -c 500 "$work/body")
 step "start on an empty volume"
 up
 request 200 "$base/health/db"
+request 200 "$base/"
+grep -q 'id="root"' "$work/body" || fail "missing web app"
 request 200 "$base/setup"
 [[ $(field .needs_setup) == true ]] || fail "needs_setup is not true"
 

@@ -1,0 +1,77 @@
+{
+  "files": {
+    "includes": [
+      "src/**",
+      "scripts/**",
+      "e2e/**",
+      "*.ts",
+      "*.json",
+      "!!src/api/schema.d.ts",
+      "!!package-lock.json"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 110
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error"
+      },
+      "suspicious": {
+        "noDuplicateSelectors": "error"
+      },
+      "style": {
+        "noNestedTernary": "error",
+        "useConsistentBuiltinInstantiation": "error",
+        "useReadonlyClassProperties": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "react": {
+                "importNames": ["useEffect", "useLayoutEffect"],
+                "message": "Use an event handler, callback ref, or external store subscription instead of a React effect."
+              }
+            }
+          }
+        }
+      },
+      "complexity": {
+        "noExcessiveCognitiveComplexity": {
+          "level": "warn",
+          "options": {
+            "maxAllowedComplexity": 15
+          }
+        },
+        "noExcessiveNestedCallbacks": {
+          "level": "error",
+          "options": {
+            "max": 5
+          }
+        },
+        "useOptionalChain": "error"
+      },
+      "nursery": {
+        "useRegexpExec": "error",
+        "noBaseToString": "error",
+        "useNullishCoalescing": "warn",
+        "noFloatingPromises": "error"
+      }
+    }
+  },
+  "plugins": [
+    "./lint/form-text.grit",
+    "./lint/react-state.grit",
+    "./lint/no-react-effects.grit",
+    "./lint/readonly-props.grit",
+    "./lint/nested-ternary.grit"
+  ]
+}

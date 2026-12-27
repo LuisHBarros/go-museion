@@ -349,33 +349,43 @@ func (s *Service) LogoutEverywhere(ctx context.Context, userID int64) error {
 // an expired session is deleted on the way out. Expiry is checked here, in Go, rather than in SQL,
 // so it behaves the same on every dialect (SQLite stores times as text).
 func (s *Service) Authenticate(ctx context.Context, token string) (*User, error) {
+	user, _, err := s.authenticate(ctx, token)
+	return user, err
+}
+
+func (s *Service) authenticate(ctx context.Context, token string) (*User, time.Time, error) {
 	if token == "" {
-		return nil, ErrSessionNotFound
+		return nil, time.Time{}, ErrSessionNotFound
 	}
 	repo := NewRepository(s.conn, s.dialect)
 	tokenHash := hashToken(token)
 	session, err := repo.GetSession(ctx, tokenHash)
 	if err != nil {
-		return nil, err // ErrSessionNotFound or a wrapped DB error
+		return nil, time.Time{}, err // ErrSessionNotFound or a wrapped DB error
 	}
-	if !time.Now().Before(session.ExpiresAt) {
+	now := db.Now()
+	if !now.Before(session.ExpiresAt) {
 		// Best effort: a failed delete still leaves the session unusable.
 		_ = repo.DeleteSession(ctx, tokenHash)
-		return nil, ErrSessionNotFound
+		return nil, time.Time{}, ErrSessionNotFound
 	}
 	user, err := repo.GetUserByID(ctx, session.UserID)
 	if errors.Is(err, ErrUserNotFound) {
 		// Cascade should prevent this; treat it as a dead session.
-		return nil, ErrSessionNotFound
+		return nil, time.Time{}, ErrSessionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get session user: %w", err)
+		return nil, time.Time{}, fmt.Errorf("get session user: %w", err)
 	}
 	if user.Disabled() {
 		// Disabling deletes the sessions, but a login can finish just after it.
-		return nil, ErrSessionNotFound
+		return nil, time.Time{}, ErrSessionNotFound
 	}
-	return user, nil
+	renewed, err := repo.renew(ctx, session, now)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return user, renewed, nil
 }
 
 // ChangePassword replaces the password of the user in ctx after checking the

@@ -84,6 +84,7 @@ type collectionResponse struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	BookCount   int64     `json:"book_count"`
+	CoverURLs   []string  `json:"cover_urls,omitzero"`
 	Contains    *bool     `json:"contains,omitempty"` // only in a list with ?contains=
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -126,6 +127,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, userID int64) {
 	out := make([]collectionResponse, len(items)) // never nil, so no items is [] and not null
 	for i := range items {
 		out[i] = toResponse(&items[i].Collection)
+		out[i].CoverURLs = items[i].CoverURLs
 		if bookID != 0 {
 			out[i].Contains = &items[i].Contains
 		}

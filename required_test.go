@@ -90,8 +90,8 @@ func fullBodies() map[string]string {
 		"POST /library/books":              `{"title":"T","isbn":"","description":"d","language":"en","series_id":1,"series_index":1,"publisher_id":1,"author_ids":[1],"genre_ids":[1],"published_at":"2001-02-03","format":"pdf","storage_key":"#.pdf"}`,
 		"PUT /library/books/{id}/progress": `{"locator":"page:1","percent":0.5,"finished":false}`,
 
-		"POST /library/books/{id}/bookmarks":             `{"locator":"page:1","percent":0.5,"note":"n"}`,
-		"PUT /library/books/{id}/bookmarks/{bookmarkId}": `{"note":"n"}`,
+		"POST /library/books/{id}/bookmarks":             `{"locator":"page:1","percent":0.5,"note":"n","quote":"q"}`,
+		"PUT /library/books/{id}/bookmarks/{bookmarkId}": `{"note":"n","quote":"q"}`,
 		"POST /collections":                              `{"name":"List #","description":"d"}`,
 		"PUT /collections/{id}":                          `{"name":"List #","description":"d"}`,
 		"PUT /collections/{id}/order":                    `{"book_ids":[]}`,

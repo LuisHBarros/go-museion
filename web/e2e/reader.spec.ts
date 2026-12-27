@@ -1,0 +1,327 @@
+import { expect, type Page, test } from "@playwright/test";
+import { strToU8, type Zippable, zipSync } from "fflate";
+import { owner, signIn } from "./session";
+
+const chapters = [1, 2, 3, 4, 5];
+
+async function comic(page: Page) {
+  const files: Zippable = { "edition.txt": strToU8(crypto.randomUUID()) };
+  for (const n of chapters) {
+    const url = await page.evaluate((number) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 240;
+      canvas.height = 360;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("No canvas");
+      ctx.fillStyle = "#fbeaca";
+      ctx.fillRect(0, 0, 240, 360);
+      ctx.fillStyle = "black";
+      ctx.font = "32px serif";
+      ctx.fillText(`Page ${number}`, 30, 110);
+      return canvas.toDataURL("image/png");
+    }, n);
+    files[`${n}.png`] = Buffer.from(url.split(",")[1], "base64");
+  }
+  return Buffer.from(zipSync(files));
+}
+
+function epub() {
+  const files: Zippable = {
+    mimetype: [strToU8("application/epub+zip"), { level: 0 }],
+    "META-INF/container.xml": strToU8(
+      `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    ),
+    "diagram.png": Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    ),
+    "book.opf": strToU8(`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+ <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The crossing</dc:title><dc:language>en</dc:language><dc:identifier id="uid">urn:uuid:${crypto.randomUUID()}</dc:identifier><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
+ <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${chapters.map((n) => `<item id="c${n}" href="${n}.xhtml" media-type="application/xhtml+xml"/>`).join("")}</manifest>
+ <spine>${chapters.map((n) => `<itemref idref="c${n}"/>`).join("")}</spine></package>`),
+    "nav.xhtml": strToU8(
+      `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol>${chapters.map((n) => `<li><a href="${n}.xhtml">Crossing ${n}</a><ol><li><a href="${n}.xhtml#start">Section ${n}</a></li></ol></li>`).join("")}</ol></nav></body></html>`,
+    ),
+  };
+  for (const n of chapters)
+    files[`${n}.xhtml`] =
+      strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><head><style>section[data-type="chapter"] h2 {color:#8e0012;font-family:sans-serif;font-size:1.3em} p{margin-top:10px}</style><title>Crossing ${n}</title></head><body>
+ <section data-type="chapter"><h2>Crossing</h2><img src="diagram.png" alt="Diagram"/></section>
+ <p id="start">Lantern ${n} lit the narrow bridge.</p>
+ <a href="2.xhtml#start">Next chapter</a>
+ <a href="https://example.org/book">Website</a>
+ <a href="javascript:alert(1)">Blocked</a>
+ <script>document.documentElement.dataset.probe="script"</script>
+ <img src="https://outside.invalid/probe.png" alt="test" onerror="document.documentElement.dataset.probe='image'" />
+ </body></html>`);
+  return Buffer.from(zipSync(files));
+}
+
+// ASCII keeps byte offsets identical to string positions in the PDF cross-reference table.
+function pdf() {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${chapters.length} /Kids [${chapters.map((n) => `${2 * n + 2} 0 R`).join(" ")}] >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  for (const n of chapters) {
+    const content = `BT /F1 18 Tf 35 345 Td (Lantern ${n} lit the narrow bridge.) Tj ET\n`;
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 500] /Annots [<< /Type /Annot /Subtype /Link /Rect [35 250 130 280] /Dest [6 0 R /Fit] >> << /Type /Annot /Subtype /Link /Rect [35 180 130 210] /A << /S /URI /URI (https://example.org/book) >> >>] /Resources << /Font << /F1 3 0 R >> >> /Contents ${2 * n + 3} 0 R >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+    );
+  }
+  let file = `%PDF-1.4\n%${crypto.randomUUID()}\n`;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const [index, object] of objects.entries()) {
+    xref += `${String(file.length).padStart(10, "0")} 00000 n \n`;
+    file += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  return Buffer.from(
+    file +
+      xref +
+      `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF\n`,
+  );
+}
+
+test.use({ viewport: { width: 680, height: 900 }, reducedMotion: "reduce" });
+for (const [extension, mimeType, generate] of [
+  ["cbz", "application/vnd.comicbook+zip", comic],
+  ["epub", "application/epub+zip", epub],
+  ["pdf", "application/pdf", pdf],
+] as const) {
+  test(`${extension} restores reading position and annotations`, async ({ page }) => {
+    await signIn(page);
+    const external: string[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error" && !/\b(401|404)\b/.test(m.text())) errors.push(m.text());
+    });
+    page.on("request", (r) => {
+      if (r.url().includes("outside.invalid")) external.push(r.url());
+    });
+    const upload = await page.request.post("/library/books/upload", {
+      headers: { "X-Museion-Client": "web" },
+      multipart: { file: { name: `Crossing.${extension}`, mimeType, buffer: await generate(page) } },
+    });
+    await expect(upload).toBeOK();
+    const { book_id: id } = (await upload.json()).results[0];
+    expect(id).toBeGreaterThan(0);
+    const path = `/library/books/${id}`;
+    await page.goto(`/app/books/${id}/read`);
+    const where = page.locator("#read-where");
+    await expect(where).toHaveText("Page 1 of 5");
+    const saved = (endpoint: string, method: string) =>
+      page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === `${path}/${endpoint}` &&
+          r.request().method() === method &&
+          r.status() !== 401,
+      );
+    const progress = saved("progress", "PUT");
+    if (extension === "cbz") await page.locator("#read-right").click();
+    else {
+      const stage = page.locator("#read-stage");
+      await expect(stage.locator('a[href="https://example.org/book"]')).toHaveAttribute(
+        "rel",
+        "noopener noreferrer",
+      );
+      await expect(stage.locator('a[href^="javascript:"]')).toHaveCount(0);
+      await stage.locator('a[href="#"]').click();
+    }
+    await expect(where).toHaveText("Page 2 of 5");
+    expect((await progress).ok()).toBe(true);
+    const mark = saved("bookmarks", "POST");
+    if (extension === "cbz") {
+      await expect(page.locator('#read-stage img[alt="Page 2"]')).toBeVisible();
+      await page.request.post("/auth/logout", {
+        headers: { "X-Museion-Client": "web" },
+        failOnStatusCode: true,
+      });
+      await page.locator("#read-mark").click();
+      await expect(page.locator("#auth #username")).toHaveValue(owner.username);
+      await page.locator("#auth #password").fill(owner.password);
+      await page.locator("#auth button[type=submit]").click();
+      await expect(page.locator("#auth")).toBeHidden();
+      await expect(where).toHaveText("Page 2 of 5");
+    } else {
+      const passage = page
+        .locator(extension === "epub" ? "#read-stage .flow p" : "#read-stage .line")
+        .filter({ hasText: "Lantern 2" })
+        .first();
+      await expect(passage).toBeVisible();
+      await passage.evaluate((element) => {
+        const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        if (!node) throw new Error("Missing text");
+        const selection = window.getSelection();
+        selection?.setBaseAndExtent(node, 0, node, 7);
+      });
+      await page.locator("#read-pick").click();
+      await page.locator("#read-note textarea").fill("A light in the dark");
+      await page.locator('#read-note button[type="submit"]').click();
+    }
+    expect((await mark).ok()).toBe(true);
+    await page.reload();
+    await expect(where).toHaveText("Page 2 of 5");
+    if (extension === "cbz") {
+      await expect(page.locator("#read-mark")).toHaveAttribute("aria-pressed", "true");
+    } else {
+      const underline = page.locator("#read-stage .noted").first();
+      await expect(underline).toHaveText("Lantern");
+      if (extension === "epub") {
+        const size = page.locator("#read-how button").nth(1);
+        const original = await size.innerText();
+        await size.hover();
+        await page.getByRole("menuitemradio", { name: "large", exact: true }).click();
+        await expect(size).not.toHaveText(original);
+        await expect(underline).toHaveText("Lantern");
+        await expect(
+          page.locator("#read-stage script, #read-stage [onerror], #read-stage img[src*=outside]"),
+        ).toHaveCount(0);
+        await expect(page.locator("html")).not.toHaveAttribute("data-probe", /.+/);
+        expect(external).toEqual([]);
+      }
+      await underline.click();
+      await expect(page.locator("#read-note textarea")).toHaveValue("A light in the dark");
+    }
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({ width, height: 820 });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.reload();
+        await expect(where).toHaveText(width === 1440 ? "Pages 2 and 3 of 5" : "Page 2 of 5");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("animated page turns continue during a stalled progress save", async ({ page }) => {
+  await signIn(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Slow.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  await expect(upload).toBeOK();
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const where = page.locator("#read-where");
+  await expect(where).toHaveText("Page 1 of 5");
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    `**/library/books/${id}/progress`,
+    async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await page.keyboard.press("ArrowRight");
+    await pending.promise;
+    await page.keyboard.press("ArrowRight");
+    await expect(where).toHaveText("Page 3 of 5");
+    await expect(page.locator("#read-stage .side .flow p")).toHaveText("Lantern 3 lit the narrow bridge.");
+  } finally {
+    release.resolve();
+  }
+  const latest = page.waitForResponse((response) => {
+    const request = response.request();
+    return (
+      response.url().endsWith(`/library/books/${id}/progress`) &&
+      request.method() === "PUT" &&
+      request.postDataJSON().percent === 0.6
+    );
+  });
+  await page.locator("#read-back").click();
+  expect((await latest).status()).toBe(204);
+  await page.goto(`/app/books/${id}/read`);
+  await expect(where).toHaveText("Page 3 of 5");
+});
+
+test("publisher styles, image zoom and wheel navigation", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Styled.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const heading = page.locator("#read-stage h2");
+  await expect(heading).toHaveCSS("color", "rgb(142, 0, 18)");
+  await expect(heading).toHaveCSS("font-family", "sans-serif");
+  await page.locator("#read-how button").nth(2).click();
+  await page.getByRole("menuitemradio", { name: "Literata" }).click();
+  await expect(heading).toHaveCSS("font-family", /Literata/);
+  const paper = page.locator("#read-how button").nth(3);
+  await paper.hover();
+  await expect(page.getByRole("menuitemradio", { name: "publisher" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await paper.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveCSS("color", "rgb(186, 99, 110)");
+  await expect(page.locator("#read-stage .flow p")).toHaveCSS("color", "rgb(214, 216, 214)");
+  for (const theme of ["cream", "white"]) {
+    await paper.hover();
+    await page.getByRole("menuitemradio", { name: theme }).click();
+    await expect(heading).toHaveCSS("color", "rgb(142, 0, 18)");
+  }
+  await page.locator('#read-stage img[alt="Diagram"]').click();
+  const viewer = page.locator(".image-viewer");
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole("button", { name: "Zoom in" }).click();
+  await expect(viewer.locator("img")).toHaveCSS("transform", /matrix\(1.5/);
+  await page.mouse.move(340, 420);
+  await page.mouse.wheel(0, 120);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  const where = page.locator("#read-where");
+  await expect(where).toHaveText("Page 1 of 5");
+  await page.mouse.wheel(0, 120);
+  await expect(where).toHaveText("Page 2 of 5");
+  await expect(async () => {
+    await page.mouse.wheel(0, -120);
+    await expect(where).toHaveText("Page 1 of 5", { timeout: 200 });
+  }).toPass({ timeout: 3000 });
+  await expect(where).toHaveText("Page 1 of 5");
+  await page.keyboard.press("c");
+  await expect(page.locator("#toc-list .chapter")).toHaveCount(5);
+  await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 1");
+  await page.locator("#toc-list .section").nth(3).click();
+  await expect(where).toHaveText("Page 4 of 5");
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await expect(where).toHaveText("Pages 4 and 5 of 5");
+  await page.keyboard.press("c");
+  await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 5");
+});
+
+test("Portuguese controls leave EPUB content intact", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "English.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto("/app/");
+  await page.locator(".who").click();
+  await page.getByRole("button", { name: "Language: English" }).click();
+  await page.getByRole("menuitemradio", { name: "Português" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(`/app/books/${id}/read`);
+  await expect(page.locator("#read-where")).toHaveText("Página 1 de 5");
+  await expect(page.locator("#read-stage .flow p")).toHaveText("Lantern 1 lit the narrow bridge.");
+  await page.getByRole("button", { name: "Sumário" }).click();
+  await expect(page.locator("#toc-title")).toHaveText("Mapa do livro");
+  await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 1");
+});

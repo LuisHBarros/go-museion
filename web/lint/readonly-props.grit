@@ -1,0 +1,9 @@
+language js(typescript, jsx)
+
+// Sonar S6759: the props of a component are read-only. It sees only props
+// destructured in the parameter list with an inline type, not a named one.
+JsFormalParameter() as $parameter where {
+  $filename <: r".*\.tsx",
+  $parameter <: r"\{[\s\S]*\}: \{[\s\S]*",
+  register_diagnostic(span = $parameter, message = "Wrap the type of the props in Readonly<>.", severity = "error")
+}
