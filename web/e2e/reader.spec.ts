@@ -198,6 +198,26 @@ for (const [extension, mimeType, generate] of [
   });
 }
 
+// The chapters are measured after the first page is shown, and then it is drawn again.
+test("a link still works if the page is laid out again while it is pressed", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Pressed.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  await expect(upload).toBeOK();
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const where = page.locator("#read-where");
+  await expect(where).toHaveText("Page 1 of 5");
+  await page.locator('#read-stage a[href="#"]').hover();
+  await page.mouse.down();
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+  await page.waitForTimeout(400); // longer than the reader waits before it draws again
+  await page.mouse.up();
+  await expect(where).toHaveText("Page 2 of 5");
+});
+
 test("animated page turns continue during a stalled progress save", async ({ page }) => {
   await signIn(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
