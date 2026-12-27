@@ -312,7 +312,8 @@ test("Portuguese controls leave EPUB content intact", async ({ page }) => {
   const { book_id: id } = (await upload.json()).results[0];
   await page.goto("/app/");
   await page.locator(".who").click();
-  await page.locator("#menu select").selectOption("pt");
+  await page.getByRole("button", { name: "Language: English" }).click();
+  await page.getByRole("menuitemradio", { name: "Português" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto(`/app/books/${id}/read`);

@@ -6,7 +6,13 @@ test("language follows the browser and persists across navigation and login", as
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
   await expect(page.locator("h1")).toHaveText("Um lugar tranquilo para todos os seus livros.");
-  await page.getByRole("combobox", { name: "Idioma" }).selectOption("es");
+  await page.getByRole("button", { name: "Idioma: Português" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Português" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
   await expect(page.locator("h1")).toHaveText("Un lugar tranquilo para todos tus libros.");
   await page.locator(".hero button.pill").click();
@@ -17,7 +23,12 @@ test("language follows the browser and persists across navigation and login", as
   await expect(page.locator("#lib-q")).toHaveAttribute("placeholder", "Título, autor, serie o editorial");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await page.locator(".who").click();
-  await page.locator("#menu select").selectOption("en");
+  const languages = page.getByRole("button", { name: "Idioma: Español" });
+  await languages.click();
+  await page.keyboard.press("Escape");
+  await expect(languages).toBeFocused();
+  await languages.click();
+  await page.getByRole("menuitemradio", { name: "English" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(page.locator("#lib-q")).toHaveValue("Technical");
   await page.reload();
