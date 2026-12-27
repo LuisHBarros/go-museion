@@ -4,8 +4,8 @@ export type Mark = Pick<Schema["Bookmark"], "locator" | "percent" | "note"> & { 
 export interface Pages {
   count: number;
   text?: boolean;
-  contents?: { name: string; locator: string }[];
-  layout(size: Size, font: string, anchor: string): void;
+  contents?: { name: string; page: number; depth: number }[];
+  layout(size: Size, font: string, anchor: string, publisher?: { family: boolean; paper: string }): void;
   ratio(n: number): number;
   page(n: number, size: Size, marks: Mark[], zoom: number): HTMLElement;
   preview?(indices: number[], nearby: number[], bounds: Size): void;
@@ -21,6 +21,15 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...c
   box.append(...children);
   return box;
 }
+// Only user-activated web links may leave the reader.
+export function webLink(link: HTMLAnchorElement, href: string) {
+  if (!/^https?:\/\//i.test(href) || !URL.canParse(href)) return false;
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return true;
+}
+
 export function numbered(count: number, first: number) {
   return {
     count,

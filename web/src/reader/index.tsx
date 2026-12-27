@@ -128,7 +128,7 @@ export default function Reader() {
             <path d="m6 6 12 12M18 6 6 18" />
           </svg>
         </button>
-        <h2 id="toc-title">Contents</h2>
+        <h2 id="toc-title">Book map</h2>
         <ol id="toc-list"></ol>
       </dialog>
       <p role="status" id="read-status" />{" "}

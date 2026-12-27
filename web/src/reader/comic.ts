@@ -4,6 +4,7 @@ import { el, numbered, type Pages } from "./pages";
 export async function comic(path: string, signal: AbortSignal, resize: () => void): Promise<Pages> {
   const { count } = await api<{ count: number }>(path, { signal });
   const ratios: number[] = [];
+  const ratio = (n: number) => ratios[n] || ratios[0] || 0.7;
   const cache = new Map<number, Promise<HTMLImageElement>>();
   const urls = new Set<string>();
   const queue: Array<() => void> = [];
@@ -20,8 +21,9 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
     urls.add(img.src);
     await img.decode();
     if (!ratios[n]) {
+      const estimate = ratio(n);
       ratios[n] = img.naturalWidth / img.naturalHeight;
-      resize();
+      if (ratios[n] !== estimate) resize();
     }
     return img;
   }
@@ -46,7 +48,7 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
   }
   return {
     ...numbered(count, 0),
-    ratio: (n) => ratios[n] || 0.7,
+    ratio,
     page(n) {
       const box = el("div", "pg coming");
       box.dataset.n = String(n + 1);

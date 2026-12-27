@@ -1,5 +1,5 @@
 import { request } from "../../api/client";
-import { el } from "../pages";
+import { el, webLink } from "../pages";
 import { clean, xml } from "./clean";
 
 type Files = Record<string, Uint8Array<ArrayBuffer>>;
@@ -41,16 +41,33 @@ export async function readPackage(path: string, signal: AbortSignal) {
     items.find((item) => item.getAttribute("properties")?.split(/\s+/).includes("nav")) ||
     items.find((item) => item.getAttribute("media-type") === "application/x-dtbncx+xml");
   const labels = new Map<string, string>();
+  const outline: { file: string; name: string; fragment: string; depth: number }[] = [];
   if (toc) {
     const name = resolve(toc);
-    if (files[name])
-      for (const tag of xml(decode(name)).querySelectorAll("nav a, navPoint > content")) {
+    if (files[name]) {
+      const source = xml(decode(name));
+      const nav =
+        Array.from(source.querySelectorAll("nav")).find((n) => n.getAttribute("epub:type") === "toc") ??
+        source.querySelector("nav") ??
+        source;
+      for (const tag of nav.querySelectorAll("a, navPoint > content")) {
         const href = tag.getAttribute("href") || tag.getAttribute("src") || "";
         const title =
           tag.localName === "a" ? tag.textContent : tag.parentElement?.querySelector("text")?.textContent;
         const key = relative(name, href);
-        if (title && !labels.has(key)) labels.set(key, title.trim());
+        if (!title || !key) continue;
+        if (!labels.has(key)) labels.set(key, title.trim());
+        let depth = -1;
+        for (let node = tag.parentElement; node; node = node.parentElement)
+          if (node.localName === "li" || node.localName === "navPoint") depth++;
+        try {
+          const fragment = href.includes("#") ? decodeURIComponent(href.slice(href.indexOf("#") + 1)) : "";
+          outline.push({ file: key, name: title.trim(), fragment, depth: Math.max(0, depth) });
+        } catch {
+          continue;
+        }
       }
+    }
   }
   const urls = new Map<string, string>(),
     fonts: FontFace[] = [];
@@ -87,10 +104,33 @@ export async function readPackage(path: string, signal: AbortSignal) {
       }
     for (const rule of sheet.cssRules)
       if (rule instanceof CSSStyleRule) {
-        const selector = rule.selectorText.replace(/\b(html|body)\b|:root/g, ".flow");
-        if (!/^[\w.\s#,>+-]+$/.test(selector)) continue;
+        const selector = rule.selectorText
+          .replace(/\b(html|body)\b|:root/g, ".book-body")
+          .replace(/#([\w-]+)/g, '[data-anchor="$1"]');
+        if (!/^[\w.\s*,>+~="[\]-]+$/.test(selector)) continue;
         const properties = [];
         for (const key of [
+          "color",
+          "background-color",
+          "font-size",
+          "line-height",
+          "vertical-align",
+          "text-decoration-line",
+          "margin-top",
+          "margin-bottom",
+          "margin-left",
+          "margin-right",
+          "padding-top",
+          "padding-bottom",
+          "padding-left",
+          "padding-right",
+          "border-color",
+          "border-width",
+          "border-style",
+          "border-collapse",
+          "list-style-type",
+          "break-inside",
+          "hyphens",
           "text-align",
           "text-indent",
           "font-style",
@@ -102,9 +142,19 @@ export async function readPackage(path: string, signal: AbortSignal) {
           "break-after",
         ]) {
           const value = rule.style.getPropertyValue(key);
-          if (value && /^[a-z0-9. -]+$/i.test(value)) properties.push(`${key}:${value}`);
+          if (!value || !/^[a-z0-9.% #,()/-]+$/i.test(value) || /(?:url|var|attr)\(/i.test(value)) continue;
+          if (key === "font-size" && /^(inherit|100%|1em)$/.test(value)) continue;
+          const scaled = value
+            .replace(/([\d.]+)rem\b/g, "$1em")
+            .replace(/([\d.]+)px\b/g, (v, n) => (key === "font-size" ? Number(n) / 16 + "em" : v));
+          properties.push(`${key}:${scaled}`);
         }
         const alias = aliases.get(rule.style.fontFamily.replace(/["']/g, ""));
+        const family = rule.style.fontFamily
+          .split(",")
+          .map((x) => x.trim())
+          .find((x) => /^(serif|sans-serif|monospace|system-ui|cursive|fantasy)$/i.test(x));
+        if (!alias && family) properties.push(`font-family:${family}`);
         if (alias) properties.push(`font-family:${alias}`);
         if (properties.length) result += `${selector}{${properties.join(";")}}`;
       }
@@ -129,11 +179,49 @@ export async function readPackage(path: string, signal: AbortSignal) {
         style += css.get(file);
       }
     }
-    flow.append(clean(doc, id, (href) => asset(relative(name, href))));
-    return { id, name: title, flow, style, offset: 0, count: 1, places: [] as string[] };
+    // Parse inline declarations before sanitization, then apply the same property allowlist.
+    const inline = new Map<string, string>();
+    for (const node of doc.querySelectorAll<HTMLElement>("body [style]")) {
+      const declarations = node.style?.cssText;
+      if (!declarations) continue;
+      const cls = inline.get(declarations) ?? `book-inline-${inline.size}`;
+      inline.set(declarations, cls);
+      node.classList.add(cls);
+    }
+    if (inline.size)
+      style += styles(Array.from(inline, ([value, cls]) => `.${cls}{${value}}`).join(""), name);
+    const body = el(
+      "div",
+      "book-body",
+      clean(doc, id, (href) => asset(relative(name, href))),
+    );
+    body.className += " " + (doc.querySelector("body")?.getAttribute("class") || "");
+    const type = doc.querySelector("body")?.getAttribute("data-type");
+    if (type) body.dataset.type = type;
+    flow.append(body);
+    return { id, file: name, name: title, flow, style, offset: 0, count: 1, places: [] as string[] };
   });
   if (!chapters.length) throw new Error("This book has no chapters.");
+  const byFile = new Map(chapters.map((c) => [c.file, c]));
+  for (const c of chapters) {
+    for (const link of c.flow.querySelectorAll<HTMLAnchorElement>("a[data-ref]")) {
+      const href = link.dataset.ref || "";
+      delete link.dataset.ref;
+      if (webLink(link, href)) continue;
+      const target = byFile.get(relative(c.file, href));
+      if (!target) continue;
+      try {
+        link.dataset.fragment = decodeURIComponent(
+          href.includes("#") ? href.slice(href.indexOf("#") + 1) : "",
+        );
+      } catch {
+        continue;
+      }
+      link.dataset.chapter = target.id;
+      link.href = "#";
+    }
+  }
   const fixed =
     opf.querySelector('meta[property="rendition:layout"]')?.textContent?.trim() === "pre-paginated";
-  return { chapters, fixed };
+  return { chapters, fixed, outline };
 }

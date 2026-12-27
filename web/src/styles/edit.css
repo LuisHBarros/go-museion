@@ -246,3 +246,105 @@
     margin-left: 0;
   }
 }
+.details input[type="number"] {
+  appearance: textfield;
+}
+.details input[type="number"]::-webkit-inner-spin-button,
+.details input[type="number"]::-webkit-outer-spin-button,
+.publication input::-webkit-calendar-picker-indicator {
+  display: none;
+}
+.publication {
+  position: relative;
+}
+.publication input {
+  padding-right: 40px;
+}
+.publication > button {
+  position: absolute;
+  bottom: 2px;
+  right: 0;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+}
+.calendar {
+  width: min(368px, calc(100vw - 24px));
+  padding: 20px;
+  margin: auto;
+}
+.calendar-top,
+.calendar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.calendar-top select,
+.calendar-top input {
+  font: 21px var(--serif);
+  min-width: 0;
+  color: var(--ink);
+  background: var(--panel);
+  border: 0;
+  padding: 5px 0;
+}
+.calendar-top input {
+  width: 3em;
+  text-align: center;
+  border-bottom: 1px solid var(--rule);
+}
+.calendar-top button {
+  width: 36px;
+  height: 36px;
+  font-size: 26px;
+  border-radius: 50%;
+}
+.calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  margin: 18px 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-days span {
+  color: var(--soft);
+  font-size: 13px;
+  padding-bottom: 8px;
+}
+.calendar-days p {
+  grid-column: 1 / -1;
+}
+.calendar-days button {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  font-size: 15px;
+}
+.calendar button:hover,
+.publication > button:hover {
+  background: color-mix(in srgb, var(--ink) 10%, var(--panel));
+}
+.calendar-days [aria-current] {
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.calendar-days button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+.calendar-actions {
+  border-top: 1px solid var(--hair);
+  padding-top: 12px;
+}
+.calendar-actions button {
+  padding: 9px 12px;
+  border-radius: 20px;
+  font-size: 14px;
+}
+.calendar-actions button:last-child {
+  margin-left: auto;
+}

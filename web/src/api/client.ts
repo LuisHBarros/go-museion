@@ -84,7 +84,8 @@ const typed = createClient<paths>({
       headers: req.headers,
       method: req.method,
       signal: req.signal,
-      body: req.body ? await req.text() : undefined,
+      // Some browsers can read the JSON via text() without exposing Request.body.
+      body: (await req.text()) || undefined,
     }),
 });
 export const setupQuery = queryOptions({

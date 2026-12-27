@@ -1,7 +1,9 @@
 import { ApiError, allPages, api, queryClient, type Schema } from "../api/client";
 import { comic } from "./comic";
+import { imageViewer } from "./imageViewer";
 import { notes, progress } from "./marks";
 import { el, element, type Mark, type Pages, type Size } from "./pages";
+import { settingsMenu } from "./settingsMenu";
 
 type Side = { n: number; half: string };
 type Spread = { left: Side | null; right: Side | null };
@@ -34,8 +36,8 @@ type Grab = {
 const between = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = ["Two pages", "One page", "One long strip"];
-const faces = ["Literata", "System", "Atkinson"];
-const papers = ["white", "cream", "black"];
+const faces = ["Literata", "System", "Atkinson", "Publisher"];
+const papers = ["white", "cream", "black", "publisher"];
 const sizes = ["small", "medium", "large", "very large"];
 
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
@@ -48,14 +50,15 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     stage = $("read-stage"),
     slide = $("read-slide") as HTMLInputElement;
   const path = `/library/books/${id}`;
+  imageViewer(root, signal);
   const calm = matchMedia("(prefers-reduced-motion:reduce)");
   const lens = { z: 1, x: 0, y: 0 };
   const look = {
     view: -1,
     rtl: false,
-    face: 0,
+    face: 3,
     size: 1,
-    paper: getComputedStyle(document.documentElement).colorScheme === "dark" ? 2 : 0,
+    paper: 3,
   };
   const view = () => ["two", "one", "strip"][look.view] || (innerWidth > innerHeight * 1.05 ? "two" : "one");
   let count = 0,
@@ -210,15 +213,17 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   /* ---------- Turning ---------- */
   // A sheet is cut into strips, each hinged to the one before it, so that it bends.
   // t goes from 0 (the sheet lies on the right) to 1 (it lies on the left).
-  const STRIPS = 12,
-    LAG = 0.42;
+
   function sheet(front: Side | null, back: Side | null, near: Size) {
+    // Each EPUB face includes a full chapter. Turn it as a single sheet.
+    const strips = "contents" in pages ? 1 : 12;
+    const lag = strips === 1 ? 0 : 0.42;
     const f = front && size(front),
       b = back && size(back),
       one = f || b || near;
     const w = Math.max(f?.w || 0, b?.w || 0) || one.w,
       h = Math.max(f?.h || 0, b?.h || 0) || one.h,
-      each = w / STRIPS;
+      each = w / strips;
     const root = el("div", "sheet-of-paper"),
       bits: { bit: HTMLElement; sa: HTMLElement; sz: HTMLElement }[] = [];
     root.inert = true;
@@ -229,7 +234,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       return e;
     };
     let parent = root;
-    for (let i = 0; i < STRIPS; i++) {
+    for (let i = 0; i < strips; i++) {
       const face = (p: Side | null, s: Size | null, back = false) => {
         const e = p ? page(p) : blank(),
           shade = el("i", "shade"),
@@ -255,7 +260,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         let before = 0;
         bits.forEach(({ bit, sa, sz }, i) => {
           // the free edge leads, the spine follows
-          const u = clamp(t * (1 + LAG) - LAG * (1 - (i + 1) / STRIPS), 0, 1),
+          const u = clamp(t * (1 + lag) - lag * (1 - (i + 1) / strips), 0, 1),
             a = 180 * u * u * (3 - 2 * u),
             dark = 1 - Math.abs(Math.cos((a * Math.PI) / 180));
           bit.style.transform = `rotateY(${before - a}deg)${i ? "" : ` translateZ(${lift}px)`}`;
@@ -401,8 +406,26 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       lens.z === 1 ? "" : `translate(${lens.x}px,${lens.y}px) scale(${lens.z})`;
     $("screen-read").classList.toggle("near", lens.z > 1);
   }
+  let distance = 0,
+    lastWheel = -Infinity,
+    lastTurn = -Infinity;
   onDesk("wheel", (e) => {
-    if (text || (!e.ctrlKey && lens.z === 1)) return;
+    if (!count || (text && e.ctrlKey)) return;
+    if (!e.ctrlKey && lens.z === 1) {
+      if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheel > 160) distance = 0;
+      lastWheel = now;
+      if (now - lastTurn < 350) return;
+      distance += e.deltaY * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? desk.clientHeight : 1);
+      if (Math.abs(distance) >= 40) {
+        lastTurn = now;
+        step(Math.sign(distance));
+        distance = 0;
+      }
+      return;
+    }
     e.preventDefault();
     if (e.ctrlKey) return zoom(lens.z * Math.exp(-e.deltaY / 180), e.clientX, e.clientY, false);
     lens.x -= e.deltaX;
@@ -433,7 +456,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         .composedPath()
         .some(
           (el) =>
-            el instanceof Element && el.matches(e.pointerType === "mouse" ? ".flow,.line,.noted" : ".noted"),
+            el instanceof Element &&
+            el.matches(e.pointerType === "mouse" ? ".flow,.line,.noted,a,.flow img" : ".noted,a,.flow img"),
         ) ||
       e.button ||
       (e.target as Element).closest("button")
@@ -467,7 +491,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   onDesk("pointermove", (e) => {
     if (!count) return;
     if (!down.has(e.pointerId)) {
-      if (e.pointerType === "mouse" && !(e.target as Element).closest("button")) peek(e.clientX);
+      if (
+        e.pointerType === "mouse" &&
+        !e.composedPath().some((node) => node instanceof Element && node.matches("a,button,.flow img"))
+      )
+        peek(e.clientX);
       return;
     }
     down.set(e.pointerId, e);
@@ -586,6 +614,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   }
   // A background chapter or font measurement must not replace a focused
   // control between pointerdown and click.
+  const options = settingsMenu($("read-how"), signal);
   let controlState = "";
   function sentence() {
     const v = ["two", "one", "strip"].indexOf(view());
@@ -593,35 +622,29 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (controlState === state) return;
     controlState = state;
     const how = $("read-how");
-    const word = (list: string[], index: number, set: (n: number) => void) => {
-      const b = el("button", "to", list[index]);
-      const next = (index + 1) % list.length;
-      b.setAttribute("aria-label", `${list[index]}. Change to ${list[next]}`);
-      b.onclick = () => {
-        const i = Array.from(how.children).indexOf(b);
-        set(next);
+    options.close();
+    const word = (label: string, list: string[], index: number, set: (n: number) => void) =>
+      options.button(label, list, index, (n) => {
+        set(n);
         rebuild();
-        (how.children[i] as HTMLButtonElement)?.focus();
-      };
-      return b;
-    };
+      });
     how.replaceChildren(
-      word(modes, v, (n) => {
+      word("Layout", modes, v, (n) => {
         look.view = n;
       }),
     );
     if (text)
       how.append(
         " in ",
-        word(sizes, look.size, (n) => {
+        word("Font size", sizes, look.size, (n) => {
           look.size = n;
         }),
         " ",
-        word(faces, look.face, (n) => {
+        word("Font", faces, look.face, (n) => {
           look.face = n;
         }),
         ", on ",
-        word(papers, look.paper, (n) => {
+        word("Paper", papers, look.paper, (n) => {
           look.paper = n;
         }),
         " paper.",
@@ -629,7 +652,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     else if (v !== 2)
       how.append(
         " at a time, ",
-        word(["left to right", "right to left"], Number(look.rtl), (n) => {
+        word("Direction", ["left to right", "right to left"], Number(look.rtl), (n) => {
           look.rtl = !!n;
         }),
         ".",
@@ -779,8 +802,12 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       ),
       h,
     };
-    const face = look.face === 1 ? "system-ui" : `${faces[look.face]},Georgia,serif`;
-    pages.layout(paper, `${[16, 19, 23, 28][look.size]}px/1.6 ${face}`, anchor);
+    const face =
+      look.face === 3 ? "Georgia,serif" : look.face === 1 ? "system-ui" : `${faces[look.face]},Georgia,serif`;
+    pages.layout(paper, `${[16, 19, 23, 28][look.size]}px/1.5 ${face}`, anchor, {
+      family: look.face === 3,
+      paper: papers[look.paper],
+    });
     count = pages.count;
     if (!count) throw new Error("There are no pages in this book.");
     plan();
@@ -865,18 +892,53 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   const toc = $("toc") as HTMLDialogElement;
   $("toc-close").onclick = () => toc.close();
   $("read-toc").onclick = () => {
-    $("toc-list").replaceChildren(
-      ...(pages.contents || []).map((c) => {
-        const n = pages.find(c.locator);
-        const btn = el("button", "", c.name, el("small", "", String(n + 1)));
-        btn.onclick = () => {
-          toc.close();
-          goPage(n);
-        };
-        return el("li", "", btn);
-      }),
-    );
+    const entries = pages.contents || [];
+    const current = entries.findLastIndex((entry) => entry.page <= last());
+    const list = $("toc-list");
+    list.replaceChildren();
+    let group = el("li");
+    entries.forEach((entry, i) => {
+      const chapter = !entry.depth || !i;
+      let end = i + 1;
+      if (chapter) while (end < entries.length && entries[end].depth) end++;
+      const here = i <= current && current < end;
+      const state = here ? "Here" : i < current ? "Passed" : "Ahead";
+      const button = el(
+        "button",
+        chapter ? "chapter" : "section",
+        el("span", "", entry.name),
+        el("small", "", here ? "Here" : `p. ${entry.page + 1}`),
+      );
+      button.dataset.state = state;
+      if (i === current) button.setAttribute("aria-current", "location");
+      button.onclick = () => {
+        toc.close();
+        goPage(entry.page);
+      };
+      if (chapter) {
+        group = el("li");
+        list.append(group);
+        const sections = end - i - 1;
+        const length = Math.max(1, (entries[end]?.page ?? count) - entry.page);
+        const meter = el("progress");
+        meter.max = length;
+        meter.value = Math.min(length, Math.max(0, first() - entry.page + 1));
+        meter.setAttribute("aria-label", "Chapter progress");
+        button.append(
+          meter,
+          el(
+            "small",
+            "",
+            sections
+              ? `${sections} section${sections === 1 ? "" : "s"}${here ? "" : " · " + state}`
+              : `Page ${entry.page + 1}`,
+          ),
+        );
+      } else button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
+      group.append(button);
+    });
     toc.showModal();
+    list.querySelector("[aria-current]")?.scrollIntoView({ block: "center" });
   };
   slide.oninput = ink;
   slide.onchange = () => goPage(Number(slide.value));
@@ -950,9 +1012,9 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       const file = `${path}/file`;
       pages =
         book.format === "epub"
-          ? await (await import("./epub")).epub(file, signal, anchor, reflow)
+          ? await (await import("./epub")).epub(file, signal, anchor, reflow, goPage)
           : book.format === "pdf"
-            ? await (await import("./pdf")).pdf(file, signal, reflow)
+            ? await (await import("./pdf")).pdf(file, signal, reflow, goPage)
             : await comic(`${path}/pages`, signal, reflow);
       if (signal.aborted) {
         pages.close();
@@ -965,7 +1027,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       try {
         const stored = JSON.parse(localStorage.getItem(key) || "{}");
         for (const k of ["view", "size", "paper", "face"] as const)
-          if (Number.isInteger(stored[k]) && stored[k] >= 0 && stored[k] < (k === "size" ? 4 : 3))
+          if (Number.isInteger(stored[k]) && stored[k] >= 0 && stored[k] < (k === "view" ? 3 : 4))
             look[k] = stored[k];
         look.rtl = !text && stored.rtl === true;
       } catch {}

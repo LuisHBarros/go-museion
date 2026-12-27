@@ -1,10 +1,15 @@
 import { GlobalWorkerOptions, getDocument, Util } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { pdfAssets, renew } from "../../api/client";
-import { el, type Mark, numbered, type Pages } from "../pages";
+import { el, type Mark, numbered, type Pages, webLink } from "../pages";
 
 GlobalWorkerOptions.workerSrc = worker;
-export async function pdf(file: string, signal: AbortSignal, resize: () => void): Promise<Pages> {
+export async function pdf(
+  file: string,
+  signal: AbortSignal,
+  resize: () => void,
+  goPage: (n: number) => void,
+): Promise<Pages> {
   const base = new URL(pdfAssets, location.href).href;
   const open = () =>
     getDocument({
@@ -27,6 +32,7 @@ export async function pdf(file: string, signal: AbortSignal, resize: () => void)
     return task.promise;
   });
   const ratios: number[] = [];
+  const ratio = (n: number) => ratios[n] || ratios[0] || 0.72;
   const dimensions = numbered(doc.numPages, 1);
   async function render(n: number, width: number) {
     const page = await doc.getPage(n + 1).catch(async (e) => {
@@ -40,22 +46,27 @@ export async function pdf(file: string, signal: AbortSignal, resize: () => void)
     });
     const natural = page.getViewport({ scale: 1 });
     if (!ratios[n]) {
+      const estimate = ratio(n);
       ratios[n] = natural.width / natural.height;
-      resize();
+      if (ratios[n] !== estimate) resize();
     }
     const scale = Math.min(width / natural.width, Math.sqrt(12e6 / (natural.width * natural.height)));
     const viewport = page.getViewport({ scale });
     const canvas = el("canvas");
     canvas.width = Math.ceil(viewport.width);
     canvas.height = Math.ceil(viewport.height);
-    const [content] = await Promise.all([page.getTextContent(), page.render({ canvas, viewport }).promise]);
+    const [content, annotations] = await Promise.all([
+      page.getTextContent(),
+      page.getAnnotations({ intent: "display" }).catch(() => []),
+      page.render({ canvas, viewport }).promise,
+    ]);
     const image = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Unable to draw page")))),
     );
     canvas.width = 0;
     page.cleanup();
     signal.throwIfAborted();
-    return { url: URL.createObjectURL(image), content, natural };
+    return { url: URL.createObjectURL(image), content, natural, annotations };
   }
   type Render = Awaited<ReturnType<typeof render>>;
   const cache = new Map<number, { width: number; data: Promise<Render> }>();
@@ -78,6 +89,12 @@ export async function pdf(file: string, signal: AbortSignal, resize: () => void)
     const data = render(n, width);
     cache.set(n, { width, data });
     return data;
+  }
+  async function follow(destination: string | unknown[]) {
+    const dest = typeof destination === "string" ? await doc.getDestination(destination) : destination;
+    if (!dest?.length) return;
+    const n = typeof dest[0] === "number" ? dest[0] : await doc.getPageIndex(dest[0]);
+    if (!signal.aborted && Number.isInteger(n) && n >= 0 && n < doc.numPages) goPage(n);
   }
   function layer(draw: Render, width: number, marks: Mark[], n: number) {
     const box = el("div", "layer");
@@ -127,17 +144,36 @@ export async function pdf(file: string, signal: AbortSignal, resize: () => void)
       offset += item.str.length;
       box.append(line);
     }
+    for (const annotation of draw.annotations) {
+      if (annotation.subtype !== "Link" || !annotation.rect) continue;
+      const link = el("a", "pdf-link");
+      if (webLink(link, annotation.url || "")) {
+        link.title = link.href;
+      } else if (annotation.dest) {
+        link.href = "#";
+        link.title = "Go to linked page";
+        link.onclick = (event) => {
+          event.preventDefault();
+          void follow(annotation.dest).catch(() => {});
+        };
+      } else continue;
+      const [left, bottom, right, top] = annotation.rect;
+      const [x1, y1] = natural.convertToViewportPoint(left, bottom);
+      const [x2, y2] = natural.convertToViewportPoint(right, top);
+      link.style.cssText = `position:absolute;left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;
+      box.append(link);
+    }
     return box;
   }
   return {
     ...dimensions,
-    ratio: (n) => ratios[n] || 0.72,
+    ratio,
     page(n, size, marks, zoom) {
       const box = el("div", "pg coming");
       box.dataset.pdf = String(n);
       box.dataset.n = String(n + 1);
-      const ratio = ratios[n];
-      const width = ratio ? size.h * ratio : size.w;
+      const expected = ratio(n);
+      const width = size.h * expected;
       function show() {
         get(n, Math.ceil(width * devicePixelRatio * zoom))
           .then((draw) => {
@@ -148,7 +184,7 @@ export async function pdf(file: string, signal: AbortSignal, resize: () => void)
             box.replaceChildren(img);
             // The first render discovers the page dimensions and triggers a reflow.
             // Only expose clickable notes once that reflow has replaced the provisional page.
-            if (ratio && !box.closest(".leaf")) {
+            if (expected === ratios[n] && !box.closest(".leaf")) {
               const words = layer(draw, width, marks, n);
               if (box.classList.contains("r")) words.style.left = "-100%";
               box.append(words);
@@ -173,7 +209,7 @@ export async function pdf(file: string, signal: AbortSignal, resize: () => void)
       for (const n of cache.keys()) if (!wanted.has(n)) drop(n);
       for (const n of wanted) {
         if (cache.has(n)) continue;
-        const width = Math.min(bounds.w, bounds.h * (ratios[n] || 0.72));
+        const width = Math.min(bounds.w, bounds.h * ratio(n));
         get(n, Math.ceil(width * devicePixelRatio)).catch(() => {});
       }
     },

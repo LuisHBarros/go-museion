@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api, type Schema } from "../api/client";
 import { refresh, report, send, useData } from "../ui/data";
 import { Cover, State } from "../ui/parts";
+import { PublicationDate } from "./PublicationDate";
 import "../styles/edit.css";
 
 type Named = { id: number; name: string };
@@ -23,15 +24,30 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
   const path = "/library/" + kind;
   const [picked, set] = useState(ids);
   const [text, write] = useState("");
+  const [creating, setCreating] = useState(false);
+  const name = text.trim();
+  const search = name.toLowerCase();
   const options = useQuery({ queryKey: [path], queryFn: () => choices(kind), staleTime: 300000 });
+  const exact = options.data?.find((item) => item.name.toLowerCase() === search);
   const available =
-    options.data?.filter(
-      (x) => !picked.includes(x.id) && x.name.toLowerCase().includes(text.toLowerCase()),
-    ) ?? [];
+    options.data?.filter((x) => !picked.includes(x.id) && x.name.toLowerCase().includes(search)) ?? [];
   const take = (item: Named) => {
-    set(kind === "series" || kind === "publishers" ? [item.id] : [...picked, item.id]);
+    set((current) => (kind === "series" || kind === "publishers" ? [item.id] : [...current, item.id]));
     write("");
   };
+  async function create() {
+    if (!name || exact || creating) return;
+    setCreating(true);
+    try {
+      const item = await send<Named>(path, "POST", { name });
+      take(item);
+      await refresh(path);
+    } catch (e) {
+      report(e);
+    } finally {
+      setCreating(false);
+    }
+  }
   return (
     <div className="f chooser">
       <label htmlFor={kind}>{labels[kind]}</label>
@@ -47,19 +63,24 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
         <input
           type="text"
           value={text}
+          readOnly={creating}
           placeholder="Type a name"
           id={kind}
           onChange={(e) => write(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") {
               e.preventDefault();
-              if (available[0]) take(available[0]);
+              if (creating || !name || e.repeat) return;
+              const match = exact ?? available[0];
+              if (!match) void create();
+              else if (!picked.includes(match.id)) take(match);
             }
             if (e.key === "Escape") write("");
           }}
         />
       </div>
-      {text.trim() && (
+      {name && !creating && (
         <ul className="hints">
           {available.slice(0, 12).map((option) => (
             <li key={option.id}>
@@ -68,21 +89,10 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
               </button>
             </li>
           ))}
-          {!available.some((o) => o.name.toLowerCase() === text.trim().toLowerCase()) && (
+          {!exact && (
             <li>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const item = await send<Named>(path, "POST", { name: text.trim() });
-                    take(item);
-                    void refresh(path);
-                  } catch (e) {
-                    report(e);
-                  }
-                }}
-              >
-                Create “{text.trim()}”
+              <button type="button" onClick={create}>
+                Create “{name}”
               </button>
             </li>
           )}
@@ -154,12 +164,7 @@ export default function Edit() {
         </div>
         <div className="pair">
           <Names kind="publishers" ids={book.publisher_id ? [book.publisher_id] : []} />
-          <div className="f">
-            <label>
-              First published
-              <input type="date" name="published_at" defaultValue={book.published_at?.slice(0, 10)} />
-            </label>
-          </div>
+          <PublicationDate initial={book.published_at?.slice(0, 10) ?? ""} />
         </div>
         <div className="pair">
           <div className="f">

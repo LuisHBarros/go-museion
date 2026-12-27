@@ -31,18 +31,26 @@ function epub() {
     "META-INF/container.xml": strToU8(
       `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
     ),
+    "diagram.png": Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+      "base64",
+    ),
     "book.opf": strToU8(`<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>The crossing</dc:title><dc:language>en</dc:language><dc:identifier id="uid">urn:uuid:${crypto.randomUUID()}</dc:identifier><meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
  <manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${chapters.map((n) => `<item id="c${n}" href="${n}.xhtml" media-type="application/xhtml+xml"/>`).join("")}</manifest>
  <spine>${chapters.map((n) => `<itemref idref="c${n}"/>`).join("")}</spine></package>`),
     "nav.xhtml": strToU8(
-      `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol>${chapters.map((n) => `<li><a href="${n}.xhtml">Crossing ${n}</a></li>`).join("")}</ol></nav></body></html>`,
+      `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol>${chapters.map((n) => `<li><a href="${n}.xhtml">Crossing ${n}</a><ol><li><a href="${n}.xhtml#start">Section ${n}</a></li></ol></li>`).join("")}</ol></nav></body></html>`,
     ),
   };
   for (const n of chapters)
     files[`${n}.xhtml`] =
-      strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Crossing ${n}</title></head><body>
- <p>Lantern ${n} lit the narrow bridge.</p>
+      strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><head><style>section[data-type="chapter"] h2 {color:#8e0012;font-family:sans-serif;font-size:1.3em} p{margin-top:10px}</style><title>Crossing ${n}</title></head><body>
+ <section data-type="chapter"><h2>Crossing</h2><img src="diagram.png" alt="Diagram"/></section>
+ <p id="start">Lantern ${n} lit the narrow bridge.</p>
+ <a href="2.xhtml#start">Next chapter</a>
+ <a href="https://example.org/book">Website</a>
+ <a href="javascript:alert(1)">Blocked</a>
  <script>document.documentElement.dataset.probe="script"</script>
  <img src="https://outside.invalid/probe.png" alt="test" onerror="document.documentElement.dataset.probe='image'" />
  </body></html>`);
@@ -59,7 +67,7 @@ function pdf() {
   for (const n of chapters) {
     const content = `BT /F1 18 Tf 35 345 Td (Lantern ${n} lit the narrow bridge.) Tj ET\n`;
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 500] /Resources << /Font << /F1 3 0 R >> >> /Contents ${2 * n + 3} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 500] /Annots [<< /Type /Annot /Subtype /Link /Rect [35 250 130 280] /Dest [6 0 R /Fit] >> << /Type /Annot /Subtype /Link /Rect [35 180 130 210] /A << /S /URI /URI (https://example.org/book) >> >>] /Resources << /Font << /F1 3 0 R >> >> /Contents ${2 * n + 3} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}endstream`,
     );
   }
@@ -112,7 +120,16 @@ for (const [extension, mimeType, generate] of [
           r.status() !== 401,
       );
     const progress = saved("progress", "PUT");
-    await page.locator("#read-right").click();
+    if (extension === "cbz") await page.locator("#read-right").click();
+    else {
+      const stage = page.locator("#read-stage");
+      await expect(stage.locator('a[href="https://example.org/book"]')).toHaveAttribute(
+        "rel",
+        "noopener noreferrer",
+      );
+      await expect(stage.locator('a[href^="javascript:"]')).toHaveCount(0);
+      await stage.locator('a[href="#"]').click();
+    }
     await expect(where).toHaveText("Page 2 of 5");
     expect((await progress).ok()).toBe(true);
     const mark = saved("bookmarks", "POST");
@@ -155,7 +172,8 @@ for (const [extension, mimeType, generate] of [
       if (extension === "epub") {
         const size = page.locator("#read-how button").nth(1);
         const original = await size.innerText();
-        await size.click();
+        await size.hover();
+        await page.getByRole("menuitemradio", { name: "large", exact: true }).click();
         await expect(size).not.toHaveText(original);
         await expect(underline).toHaveText("Lantern");
         await expect(
@@ -179,3 +197,108 @@ for (const [extension, mimeType, generate] of [
     expect(errors).toEqual([]);
   });
 }
+
+test("animated page turns continue during a stalled progress save", async ({ page }) => {
+  await signIn(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Slow.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  await expect(upload).toBeOK();
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const where = page.locator("#read-where");
+  await expect(where).toHaveText("Page 1 of 5");
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    `**/library/books/${id}/progress`,
+    async (route) => {
+      pending.resolve();
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await page.keyboard.press("ArrowRight");
+    await pending.promise;
+    await page.keyboard.press("ArrowRight");
+    await expect(where).toHaveText("Page 3 of 5");
+    await expect(page.locator("#read-stage .side .flow p")).toHaveText("Lantern 3 lit the narrow bridge.");
+  } finally {
+    release.resolve();
+  }
+  const latest = page.waitForResponse((response) => {
+    const request = response.request();
+    return (
+      response.url().endsWith(`/library/books/${id}/progress`) &&
+      request.method() === "PUT" &&
+      request.postDataJSON().percent === 0.6
+    );
+  });
+  await page.locator("#read-back").click();
+  expect((await latest).status()).toBe(204);
+  await page.goto(`/app/books/${id}/read`);
+  await expect(where).toHaveText("Page 3 of 5");
+});
+
+test("publisher styles, image zoom and wheel navigation", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Styled.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const heading = page.locator("#read-stage h2");
+  await expect(heading).toHaveCSS("color", "rgb(142, 0, 18)");
+  await expect(heading).toHaveCSS("font-family", "sans-serif");
+  await page.locator("#read-how button").nth(2).click();
+  await page.getByRole("menuitemradio", { name: "Literata" }).click();
+  await expect(heading).toHaveCSS("font-family", /Literata/);
+  const paper = page.locator("#read-how button").nth(3);
+  await paper.hover();
+  await expect(page.getByRole("menuitemradio", { name: "publisher" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await paper.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveCSS("color", "rgb(186, 99, 110)");
+  await expect(page.locator("#read-stage .flow p")).toHaveCSS("color", "rgb(214, 216, 214)");
+  for (const theme of ["cream", "white"]) {
+    await paper.hover();
+    await page.getByRole("menuitemradio", { name: theme }).click();
+    await expect(heading).toHaveCSS("color", "rgb(142, 0, 18)");
+  }
+  await page.locator('#read-stage img[alt="Diagram"]').click();
+  const viewer = page.locator(".image-viewer");
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole("button", { name: "Zoom in" }).click();
+  await expect(viewer.locator("img")).toHaveCSS("transform", /matrix\(1.5/);
+  await page.mouse.move(340, 420);
+  await page.mouse.wheel(0, 120);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+  const where = page.locator("#read-where");
+  await expect(where).toHaveText("Page 1 of 5");
+  await page.mouse.wheel(0, 120);
+  await expect(where).toHaveText("Page 2 of 5");
+  await page.waitForTimeout(400);
+  await page.mouse.wheel(0, -120);
+  await expect(where).toHaveText("Page 1 of 5");
+  await page.keyboard.press("c");
+  await expect(page.locator("#toc-list .chapter")).toHaveCount(5);
+  await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 1");
+  await page.locator("#toc-list .section").nth(3).click();
+  await expect(where).toHaveText("Page 4 of 5");
+  await page.setViewportSize({ width: 1440, height: 820 });
+  await expect(where).toHaveText("Pages 4 and 5 of 5");
+  await page.keyboard.press("c");
+  await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 5");
+});

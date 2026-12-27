@@ -12,6 +12,12 @@ export function clean(doc: Document, spine: string, image: (path: string) => str
   const index = Array.from(body.parentElement?.children || []).indexOf(body);
   for (const node of body.querySelectorAll("*")) {
     node.removeAttribute("data-cfi");
+    node.removeAttribute("data-ref");
+    node.removeAttribute("data-anchor");
+    const anchor = node.getAttribute("id") || node.getAttribute("name");
+    if (anchor) node.setAttribute("data-anchor", anchor);
+    const href = node.localName === "a" && node.getAttribute("href")?.trim();
+    if (href) node.setAttribute("data-ref", href);
     if (node.localName === "image" || node.localName === "img") {
       const link = image(
         node.getAttribute("src") || node.getAttribute("href") || node.getAttribute("xlink:href") || "",
@@ -31,6 +37,22 @@ export function clean(doc: Document, spine: string, image: (path: string) => str
   const safe = purify.sanitize(body.innerHTML, {
     ALLOWED_TAGS: [
       "a",
+      "header",
+      "footer",
+      "nav",
+      "main",
+      "address",
+      "abbr",
+      "kbd",
+      "samp",
+      "var",
+      "q",
+      "del",
+      "ins",
+      "mark",
+      "caption",
+      "tfoot",
+      "time",
       "article",
       "aside",
       "blockquote",
@@ -76,8 +98,22 @@ export function clean(doc: Document, spine: string, image: (path: string) => str
       "rt",
       "small",
     ],
-    ALLOWED_ATTR: ["alt", "class", "data-cfi", "lang", "src", "dir", "colspan", "rowspan"],
-    ADD_URI_SAFE_ATTR: ["data-cfi"],
+    ALLOWED_ATTR: [
+      "alt",
+      "class",
+      "data-cfi",
+      "data-type",
+      "start",
+      "value",
+      "data-ref",
+      "data-anchor",
+      "lang",
+      "src",
+      "dir",
+      "colspan",
+      "rowspan",
+    ],
+    ADD_URI_SAFE_ATTR: ["data-type", "start", "value", "data-cfi", "data-ref", "data-anchor"],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
     ALLOWED_URI_REGEXP: /^blob:/i,

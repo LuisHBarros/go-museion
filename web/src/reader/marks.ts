@@ -8,21 +8,31 @@ export function progress(path: string, notify: Notify, signal: AbortSignal) {
   let timer = 0,
     sent = -Infinity;
   let pending: Schema["SaveProgressRequest"] | undefined;
-  let saving = Promise.resolve();
-  function flush() {
+  let saving = false,
+    due = false;
+  async function flush() {
     clearTimeout(timer);
     if (!pending) return;
+    if (saving) {
+      due = true;
+      return;
+    }
+    saving = true;
+    due = false;
     sent = performance.now();
     const value = pending;
     pending = undefined;
-    saving = saving
-      .then(async () => {
-        await api(url, { method: "PUT", body: JSON.stringify(value), keepalive: true });
-        await queryClient.invalidateQueries({
-          predicate: (q) => q.queryKey[0] === url || String(q.queryKey[0]).startsWith("/me/reading"),
-        });
-      })
-      .catch(() => notify("Your place was not saved. We’ll try again on the next page."));
+    try {
+      await api(url, { method: "PUT", body: JSON.stringify(value), keepalive: true });
+      await queryClient.invalidateQueries({
+        predicate: (q) => q.queryKey[0] === url || String(q.queryKey[0]).startsWith("/me/reading"),
+      });
+    } catch {
+      notify("Your place was not saved. We’ll try again on the next page.");
+    } finally {
+      saving = false;
+      if (due) void flush();
+    }
   }
   window.addEventListener("pagehide", flush, { signal });
   document.addEventListener(
@@ -36,6 +46,7 @@ export function progress(path: string, notify: Notify, signal: AbortSignal) {
   return {
     schedule(locator: string, percent: number) {
       pending = { locator, percent };
+      due = false;
       clearTimeout(timer);
       timer = window.setTimeout(flush, Math.max(2000, 5000 - (performance.now() - sent)));
     },

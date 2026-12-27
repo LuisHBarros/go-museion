@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { allPages, api, login, queryClient } from "./client";
+import { allPages, api, login, queryClient, register } from "./client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -27,6 +27,26 @@ it.each([429, 503])("retries GET on %d once, leaves mutations alone", async (sta
 it("reports a connection failure", async () => {
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError()));
   await expect(api("/setup")).rejects.toMatchObject({ status: 0 });
+});
+it("sends first-account JSON even when the browser exposes no request body stream", async () => {
+  const account = {
+    username: "reader",
+    email: "reader@example.test",
+    password: "Reading!42",
+    setup_token: "test-token",
+  };
+  const fetch = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}, { status: 201 }));
+  vi.stubGlobal("fetch", fetch);
+  const stream = vi.spyOn(Request.prototype, "body", "get").mockReturnValue(null);
+  try {
+    await register(account);
+    expect(fetch).toHaveBeenCalledWith(
+      "/auth/register",
+      expect.objectContaining({ body: JSON.stringify(account) }),
+    );
+  } finally {
+    stream.mockRestore();
+  }
 });
 it("uses cookies and the web client header", async () => {
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {

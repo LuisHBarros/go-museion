@@ -1,5 +1,6 @@
 import { el, type Mark, type Pages, type Size } from "../pages";
 import { fromCfi, parse, toCfi } from "./cfi";
+import { bookColors } from "./colors";
 import { readPackage } from "./package";
 
 function underline(flow: HTMLElement, marks: Mark[]) {
@@ -31,9 +32,15 @@ export async function epub(
   signal: AbortSignal,
   anchor: string,
   resize: () => void,
+  goPage: (n: number) => void,
 ): Promise<Pages> {
-  const { chapters, fixed } = await readPackage(path, signal);
+  const { chapters, fixed, outline } = await readPackage(path, signal);
   type Chapter = (typeof chapters)[number];
+  const byFile = new Map(chapters.map((c) => [c.file, c]));
+  const entries = outline.flatMap((entry) => {
+    const chapter = byFile.get(entry.file);
+    return chapter ? [{ ...entry, chapter, column: 0 }] : [];
+  });
   const press = el("div");
   press.style.cssText = "position:fixed;top:0;left:0;visibility:hidden;overflow:hidden;pointer-events:none";
   press.inert = true;
@@ -51,18 +58,28 @@ export async function epub(
     all = 0,
     idle = 0,
     revision = 0;
+  const color = bookColors();
+  let publisher = { family: true, paper: "publisher" };
   function css(c: Chapter) {
     return el(
       "style",
       "",
-      c.style +
-        `
+      `
+    :where(a[href]){color:${color("#8e0012", publisher.paper)};text-decoration:underline}
+    :where(p){margin:0.6em 0}
+    :where(figure){margin:1em 0;text-align:center}
+    :where(figcaption){font-size:.88em}
+    @scope (.book-body) {
+      ${c.style.replace(/([;{])color:([^;}]+)/g, (_, prefix, value) => prefix + "color:" + color(value, publisher.paper))}
+    }
     :host{display:block;overflow:hidden;color:var(--type);background:var(--sheet)}
     .window{position:absolute;inset:${pad}px;overflow:hidden}
     .flow{font:${font};column-fill:auto;column-gap:0;column-width:${width}px;width:${width}px;height:${height}px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
-    .flow p{margin:0;text-indent:1.5em;orphans:2;widows:2}
-    .flow h1,.flow h2{text-align:center;font-family:var(--serif);line-height:1.2;break-after:avoid}
-    .flow img{max-width:100%;max-height:${height}px;object-fit:contain;break-inside:avoid}
+    .flow img{max-width:100%;max-height:${height}px;object-fit:contain;break-inside:avoid;cursor:zoom-in}
+    .flow a img{cursor:pointer}
+    .flow pre{white-space:pre-wrap}
+    ${publisher.family ? "" : ".flow .book-body,.flow .book-body *:not(code,pre,kbd,samp){font-family:inherit!important}"}
+    ${publisher.paper === "publisher" ? "" : ".flow .book-body,.flow .book-body *{background-color:transparent!important}.flow a[href]{text-decoration:underline!important}"}
     .noted{cursor:pointer;text-decoration:underline 2px #f2b93b;text-underline-offset:3px}
     .folio{position:absolute;bottom:2%;text-align:center;width:100%;font:13px system-ui;color:var(--soft)}
     ${fixed ? ".flow img{width:100%;height:100%}" : ""}
@@ -87,6 +104,14 @@ export async function epub(
     c.places = [];
     const walker = document.createTreeWalker(c.flow, NodeFilter.SHOW_TEXT);
     const range = new Range();
+    for (const entry of entries) {
+      if (entry.chapter !== c || !entry.fragment) continue;
+      const target = c.flow.querySelector(`[data-anchor="${CSS.escape(entry.fragment)}"]`);
+      if (target) {
+        range.selectNode(target);
+        entry.column = Math.min(c.count - 1, column(range));
+      }
+    }
     for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
       if (!t.data.trim()) continue;
       const path = t.parentElement?.dataset.cfi;
@@ -109,11 +134,19 @@ export async function epub(
       }
     }
   }
-  function layout(dim: Size, face: string, currentLocation = anchor) {
-    if (size?.w === dim.w && size.h === dim.h && font === face) return;
+  function layout(dim: Size, face: string, currentLocation = anchor, options = publisher) {
+    if (
+      size?.w === dim.w &&
+      size.h === dim.h &&
+      font === face &&
+      publisher.family === options.family &&
+      publisher.paper === options.paper
+    )
+      return;
+    publisher = options;
     size = dim;
     font = face;
-    pad = fixed ? 0 : Math.round(Math.min(size.w * 0.095, size.h * 0.08));
+    pad = fixed ? 0 : Math.round(Math.min(size.w * 0.055, size.h * 0.06));
     width = Math.max(1, dim.w - 2 * pad);
     height = Math.max(1, dim.h - 2 * pad);
     press.style.width = `${width}px`;
@@ -165,6 +198,21 @@ export async function epub(
     cache.set(locator, n);
     return n;
   }
+  function follow(event: MouseEvent) {
+    const link =
+      event.target instanceof Element && event.target.closest<HTMLAnchorElement>("a[data-chapter]");
+    if (!link) return;
+    event.preventDefault();
+    const target = byId.get(link.dataset.chapter || "");
+    if (!target) return;
+    const fragment = link.dataset.fragment;
+    const node = fragment && target.flow.querySelector(`[data-anchor="${CSS.escape(fragment)}"]`);
+    if (!node || fixed) return goPage(target.offset);
+    measure.replaceChildren(css(target), target.flow);
+    const range = new Range();
+    range.selectNode(node);
+    goPage(target.offset + Math.min(target.count - 1, column(range)));
+  }
   offsets();
   return {
     get count() {
@@ -176,7 +224,11 @@ export async function epub(
     text: !fixed,
     ratio: () => 0.72,
     percent: (n) => (n + 1) / all,
-    contents: chapters.map((c) => ({ name: c.name, locator: `cfi:epubcfi(${c.id}!/4)` })),
+    get contents() {
+      return entries.length
+        ? entries.map((e) => ({ name: e.name, depth: e.depth, page: e.chapter.offset + e.column }))
+        : chapters.map((c) => ({ name: c.name, page: c.offset, depth: 0 }));
+    },
     select: toCfi,
     page(n, _, marks) {
       const c = chapter(n);
@@ -185,6 +237,7 @@ export async function epub(
       const flow = c.flow.cloneNode(true) as HTMLElement;
       flow.style.transform = `translateX(${-(n - c.offset) * width}px)`;
       underline(flow, marks);
+      flow.addEventListener("click", follow);
       shadow.append(css(c), el("div", "window", flow));
       if (!fixed) shadow.append(el("div", "folio", String(n + 1)));
       return sheet;

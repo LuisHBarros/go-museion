@@ -12,6 +12,28 @@ afterEach(() => {
 });
 
 describe("saving a place", () => {
+  it("keeps only the newest pending position while a PUT is slow", async () => {
+    vi.useFakeTimers();
+    const ctrl = new AbortController();
+    const save = progress("/book", vi.fn(), ctrl.signal);
+    const first = Promise.withResolvers<void>();
+    vi.mocked(api).mockReturnValueOnce(first.promise);
+    for (const n of [1, 2, 3]) {
+      save.schedule(`page:${n}`, n / 10);
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(api).toHaveBeenCalledTimes(1);
+    first.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(api).toHaveBeenLastCalledWith(
+      "/book/progress",
+      expect.objectContaining({
+        body: JSON.stringify({ locator: "page:3", percent: 0.3 }),
+      }),
+    );
+    ctrl.abort();
+  });
   it("coalesces moves, limits saves and flushes when the reader closes", async () => {
     vi.useFakeTimers();
     const ctrl = new AbortController();
