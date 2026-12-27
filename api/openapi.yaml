@@ -1684,6 +1684,7 @@ components:
       type: object
       required: [id, username, email, role, created_at]
       properties:
+        server_name: {type: string, description: "Library name on GET /auth/me"}
         id: {type: integer, format: int64}
         username: {type: string}
         email: {type: string}

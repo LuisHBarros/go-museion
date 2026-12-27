@@ -113,35 +113,43 @@ func readFiles(dist fs.FS) ([]file, error) {
 		if strings.HasSuffix(name, ".gz") || strings.HasSuffix(name, ".br") {
 			return nil
 		}
-		body, err := fs.ReadFile(dist, name)
+		f, err := readAsset(dist, name)
 		if err != nil {
 			return err
-		}
-		f := file{name: name, representation: variant(body), policy: contentSecurityPolicy}
-		if name == index {
-			f.policy = policyFor(body)
-		}
-		for _, enc := range []string{"br", "gzip"} {
-			ext := ".gz"
-			if enc == "br" {
-				ext = ".br"
-			}
-			data, err := fs.ReadFile(dist, name+ext)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if f.compressed == nil {
-				f.compressed = make(map[string]representation)
-			}
-			f.compressed[enc] = variant(data)
 		}
 		files = append(files, f)
 		return nil
 	})
 	return files, err
+}
+
+func readAsset(dist fs.FS, name string) (file, error) {
+	body, err := fs.ReadFile(dist, name)
+	if err != nil {
+		return file{}, err
+	}
+	f := file{name: name, representation: variant(body), policy: contentSecurityPolicy}
+	if name == index {
+		f.policy = policyFor(body)
+	}
+	for _, enc := range []string{"br", "gzip"} {
+		ext := ".gz"
+		if enc == "br" {
+			ext = ".br"
+		}
+		data, err := fs.ReadFile(dist, name+ext)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return file{}, err
+		}
+		if f.compressed == nil {
+			f.compressed = make(map[string]representation)
+		}
+		f.compressed[enc] = variant(data)
+	}
+	return f, nil
 }
 
 func (f file) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -152,17 +160,18 @@ func (f file) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	header.Set("Content-Type", contentType(f.name))
 	header.Set("Content-Security-Policy", f.policy)
+	data := f.representation
 	if len(f.compressed) > 0 {
 		header.Add("Vary", "Accept-Encoding")
 		if enc := f.encoding(r.Header.Get("Accept-Encoding")); enc != "" {
 			header.Set("Content-Encoding", enc)
-			f.representation = f.compressed[enc]
+			data = f.compressed[enc]
 		}
 	}
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Referrer-Policy", "no-referrer")
-	header.Set("ETag", f.etag)
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(f.body))
+	header.Set("ETag", data.etag)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data.body))
 }
 
 // contentType does not depend on the machine, as mime alone does, for what the app has.
