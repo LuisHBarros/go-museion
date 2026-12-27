@@ -207,13 +207,14 @@ test("a link still works if the page is laid out again while it is pressed", asy
   });
   await expect(upload).toBeOK();
   const { book_id: id } = (await upload.json()).results[0];
+  await page.clock.install(); // the test moves the reader's timers instead of sleeping
   await page.goto(`/app/books/${id}/read`);
   const where = page.locator("#read-where");
   await expect(where).toHaveText("Page 1 of 5");
   await page.locator('#read-stage a[href="#"]').hover();
   await page.mouse.down();
   await page.evaluate(() => window.dispatchEvent(new Event("resize")));
-  await page.waitForTimeout(400); // longer than the reader waits before it draws again
+  await page.clock.runFor(400); // longer than the reader waits before it draws again
   await page.mouse.up();
   await expect(where).toHaveText("Page 2 of 5");
 });

@@ -39,6 +39,11 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
 const papers = ["white", "cream", "black", "publisher"];
 
+function chapterState(index: number, current: number, end: number) {
+  if (index <= current && current < end) return "Here";
+  return index < current ? "Passed" : "Ahead";
+}
+
 function pinchDirection(scale: number) {
   if (scale > 1.2) return 1;
   return scale < 0.83 ? -1 : 0;
@@ -968,10 +973,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     let end = start + 1;
     while (entries[end]?.depth) end++;
     return end;
-  }
-  function chapterState(index: number, current: number, end: number) {
-    if (index <= current && current < end) return "Here";
-    return index < current ? "Passed" : "Ahead";
   }
   $("read-toc").onclick = () => {
     const entries = pages.contents || [];
