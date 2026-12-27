@@ -1,0 +1,13 @@
+{
+  "files": { "includes": ["*.mjs", "*.js", "*.css", "*.json", "content/**/*.json", "!!package-lock.json"] },
+  "formatter": { "indentStyle": "space", "lineWidth": 110 },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "correctness": { "noUnusedImports": "error" },
+      "suspicious": { "noDuplicateSelectors": "error" },
+      "complexity": { "useOptionalChain": "error" },
+      "style": { "noNestedTernary": "error" }
+    }
+  }
+}

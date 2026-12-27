@@ -1,0 +1,100 @@
+[
+  {
+    "title": "Manual",
+    "folder": "manual/content/en/manual",
+    "path": "",
+    "groups": [
+      {
+        "title": "Start",
+        "pages": ["index", "install", "first-account", "first-books"]
+      },
+      {
+        "title": "Read",
+        "pages": [
+          "home",
+          "library",
+          "reading-books",
+          "reading-comics",
+          "bookmarks",
+          "collections",
+          "account",
+          "shortcuts"
+        ]
+      },
+      {
+        "title": "Run it",
+        "pages": [
+          "folders",
+          "details",
+          "people",
+          "server-settings",
+          "https",
+          "storage",
+          "databases",
+          "backup",
+          "upgrades",
+          "monitoring",
+          "troubleshooting",
+          "faq"
+        ]
+      }
+    ]
+  },
+  {
+    "title": "Workshop",
+    "folder": "manual/content/en/workshop",
+    "path": "workshop/",
+    "groups": [
+      {
+        "title": "Start",
+        "pages": ["index", "architecture"]
+      },
+      {
+        "title": "How it works",
+        "pages": ["upload", "databases"]
+      },
+      {
+        "title": "Change it",
+        "pages": ["tests", "routes", "contributing"]
+      }
+    ]
+  },
+  {
+    "title": "API",
+    "folder": "manual/content/en/api",
+    "path": "api/",
+    "groups": [
+      {
+        "title": "Start",
+        "pages": ["index", "sessions"]
+      },
+      {
+        "title": "Use it",
+        "pages": ["books", "uploads", "progress", "errors"]
+      }
+    ]
+  },
+  {
+    "title": "Reference",
+    "folder": "docs/reference",
+    "path": "reference/",
+    "groups": [
+      {
+        "title": "Start",
+        "pages": ["README", "glossary"]
+      },
+      {
+        "title": "Run a server",
+        "pages": ["deployment", "configuration", "settings", "backup", "monitoring"]
+      },
+      {
+        "title": "How it behaves",
+        "pages": ["auth", "library", "ingest", "storage", "routes"]
+      },
+      {
+        "title": "Work on the code",
+        "pages": ["architecture", "development"]
+      }
+    ]
+  }
+]
