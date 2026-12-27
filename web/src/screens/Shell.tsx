@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { logout, meQuery } from "../api/client";
+import { tr } from "../i18n";
 import { report } from "../ui/data";
+import { Language } from "../ui/Language";
 import { Lens, Search } from "../ui/parts";
 import "../styles/shell.css";
 
@@ -62,22 +64,22 @@ export default function Shell() {
           <Link className="brand" to="/app/">
             {user?.server_name || "Museion"}
           </Link>
-          <nav aria-label="Main">
+          <nav aria-label={tr("Main")}>
             <NavLink end to="/app/">
-              Home
+              {tr("Home")}
             </NavLink>
             <NavLink to="/app/library" onPointerEnter={() => import("./Library")}>
-              Library
+              {tr("Library")}
             </NavLink>
             <NavLink to="/app/collections" onPointerEnter={() => import("./Collections")}>
-              Collections
+              {tr("Collections")}
             </NavLink>
           </nav>
           <div className="tools" ref={tools}>
             <button
               type="button"
               className="icon"
-              aria-label="Search the library"
+              aria-label={tr("Search the library")}
               aria-keyshortcuts="/"
               onClick={() => {
                 setMenu(false);
@@ -97,10 +99,11 @@ export default function Shell() {
             </button>
             {menu && (
               <div id="menu">
-                <Link to="/app/account">Account</Link>
-                {user?.role === "sudo" && <Link to="/app/admin">Manage the library</Link>}
+                <Language />
+                <Link to="/app/account">{tr("Account")}</Link>
+                {user?.role === "sudo" && <Link to="/app/admin">{tr("Manage the library")}</Link>}
                 <button type="button" onClick={() => logout().catch(report)}>
-                  Sign out
+                  {tr("Sign out")}
                 </button>
               </div>
             )}

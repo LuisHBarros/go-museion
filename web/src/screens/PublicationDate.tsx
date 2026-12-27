@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
+import { locale, tr } from "../i18n";
 
 const months = Array.from({ length: 12 }, (_, i) =>
-  new Date(2000, i, 1).toLocaleString("en", { month: "long" }),
+  new Date(2000, i, 1).toLocaleString(locale, { month: "long" }),
 );
 function iso(date: Date) {
   return date.toISOString().slice(0, 10);
@@ -35,7 +36,7 @@ export function PublicationDate({ initial }: { initial: string }) {
   return (
     <>
       <div className="f publication">
-        <label htmlFor="published-at">First published</label>
+        <label htmlFor="published-at">{tr("First published")}</label>
         <input
           id="published-at"
           name="published_at"
@@ -46,7 +47,7 @@ export function PublicationDate({ initial }: { initial: string }) {
         />
         <button
           type="button"
-          aria-label="Choose publication date"
+          aria-label={tr("Choose publication date")}
           aria-haspopup="dialog"
           onClick={() => {
             const start = value ? new Date(value) : now;
@@ -71,17 +72,17 @@ export function PublicationDate({ initial }: { initial: string }) {
           </svg>
         </button>
       </div>
-      <dialog className="calendar" ref={dialog} aria-label="Publication date">
+      <dialog className="calendar" ref={dialog} aria-label={tr("Publication date")}>
         <div className="calendar-top">
           <button
             type="button"
-            aria-label="Previous month"
+            aria-label={tr("Previous month")}
             disabled={!valid || (Number(year) === 1 && month === 0)}
             onClick={() => move(-1)}
           >
             ‹
           </button>
-          <select aria-label="Month" value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+          <select aria-label={tr("Month")} value={month} onChange={(e) => setMonth(Number(e.target.value))}>
             {months.map((name, i) => (
               <option key={name} value={i}>
                 {name}
@@ -89,7 +90,7 @@ export function PublicationDate({ initial }: { initial: string }) {
             ))}
           </select>
           <input
-            aria-label="Year"
+            aria-label={tr("Year")}
             type="text"
             inputMode="numeric"
             maxLength={4}
@@ -102,7 +103,7 @@ export function PublicationDate({ initial }: { initial: string }) {
           />
           <button
             type="button"
-            aria-label="Next month"
+            aria-label={tr("Next month")}
             disabled={!valid || (Number(year) === 9999 && month === 11)}
             onClick={() => move(1)}
           >
@@ -110,7 +111,7 @@ export function PublicationDate({ initial }: { initial: string }) {
           </button>
         </div>
         <div className="calendar-days">
-          {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => (
+          {[tr("Su"), tr("Mo"), tr("Tu"), tr("We"), tr("Th"), tr("Fr"), tr("Sa")].map((day) => (
             <span key={day}>{day}</span>
           ))}
           {valid ? (
@@ -131,18 +132,18 @@ export function PublicationDate({ initial }: { initial: string }) {
               );
             })
           ) : (
-            <p>Enter a year from 1 to 9999.</p>
+            <p>{tr("Enter a year from 1 to 9999.")}</p>
           )}
         </div>
         <div className="calendar-actions">
           <button type="button" onClick={() => choose("")}>
-            Clear
+            {tr("Clear")}
           </button>
           <button type="button" onClick={() => choose(iso(now))}>
-            Today
+            {tr("Today")}
           </button>
           <button type="button" onClick={() => dialog.current?.close()}>
-            Cancel
+            {tr("Cancel")}
           </button>
         </div>
       </dialog>

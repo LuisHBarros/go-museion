@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { meQuery, queryClient, type Schema } from "../api/client";
+import { bookCount, locale, tr } from "../i18n";
 import { report, send, toast, useData } from "../ui/data";
 import { Shelf, State } from "../ui/parts";
 import "../styles/account.css";
@@ -17,30 +18,35 @@ export default function Account() {
       <div className="ask own">
         <h1>{user.username}</h1>
         <p className="since">
-          {user.email}, here since{" "}
-          {new Date(user.created_at).toLocaleDateString("en", { month: "long", year: "numeric" })}.{" "}
-          {user.role === "sudo" ? "Owner" : "Reader"}
+          {user.email}
+          {tr(", here since")}{" "}
+          {new Date(user.created_at).toLocaleDateString(locale, { month: "long", year: "numeric" })}.{" "}
+          {user.role === "sudo" ? tr("Owner") : tr("Reader")}
         </p>
         <p className="tale">
-          You are reading <Link to="/app/">{reading.data?.total ?? 0} books</Link>, have finished{" "}
-          {done.data?.total ?? 0}, gave a heart to{" "}
-          <Link to="/app/favorites">{loved.data?.total ?? 0} books</Link> and keep{" "}
-          <Link to="/app/collections">{kept.data?.total ?? 0} collections</Link>.
+          {tr("You are reading")} <Link to="/app/">{bookCount(reading.data?.total ?? 0)}</Link>
+          {tr(", have finished")} {done.data?.total ?? 0}
+          {tr(", gave a heart to")} <Link to="/app/favorites">{bookCount(loved.data?.total ?? 0)}</Link>{" "}
+          {tr("and keep")}{" "}
+          <Link to="/app/collections">
+            {kept.data?.total ?? 0} {tr(kept.data?.total === 1 ? "collection" : "collections")}
+          </Link>
+          .
         </p>
       </div>
       {!!done.data?.total && (
         <section className="part-of">
-          <h2>Books you finished</h2>
+          <h2>{tr("Books you finished")}</h2>
           <Shelf books={done.data.items.map((item) => item.book)} />
         </section>
       )}
       <section className="part-of">
-        <h2>Appearance</h2>
+        <h2>{tr("Appearance")}</h2>
         <p className="tale">
-          Show Museion{" "}
+          {tr("Show Museion")}{" "}
           <select
             className="said"
-            aria-label="Appearance"
+            aria-label={tr("Appearance")}
             defaultValue={document.documentElement.dataset.theme ?? ""}
             onChange={(e) => {
               const value = e.target.value;
@@ -53,16 +59,16 @@ export default function Account() {
               }
             }}
           >
-            <option value="">like this device</option>
-            <option value="light">in light</option>
-            <option value="dark">in dark</option>
+            <option value="">{tr("like this device")}</option>
+            <option value="light">{tr("in light")}</option>
+            <option value="dark">{tr("in dark")}</option>
           </select>
           .
         </p>
       </section>
       <section className="part-of two">
         <div>
-          <h2>Password</h2>
+          <h2>{tr("Password")}</h2>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -70,7 +76,7 @@ export default function Account() {
               try {
                 await send("/auth/password", "POST", Object.fromEntries(new FormData(form)));
                 form.reset();
-                toast("Password changed.");
+                toast(tr("Password changed."));
               } catch (error) {
                 report(error);
               }
@@ -79,13 +85,13 @@ export default function Account() {
             <input hidden autoComplete="username" readOnly value={user.username} />
             <div className="f">
               <label>
-                Current password
+                {tr("Current password")}{" "}
                 <input required name="current_password" type="password" autoComplete="current-password" />
               </label>
             </div>
             <div className="f">
               <label>
-                New password
+                {tr("New password")}{" "}
                 <input
                   required
                   name="new_password"
@@ -95,21 +101,25 @@ export default function Account() {
                   maxLength={256}
                 />
               </label>
-              <p className="hint">Use at least six characters including a letter, digit and symbol.</p>
+              <p className="hint">
+                {tr("Use at least six characters including a letter, digit and symbol.")}
+              </p>
             </div>
             <button type="submit" className="pill">
-              Change password
+              {tr("Change password")}
             </button>
           </form>
         </div>
         <div>
-          <h2>Signed in</h2>
-          <p className="plainly">Lost a phone, or used someone else’s computer? End every session at once.</p>
+          <h2>{tr("Signed in")}</h2>
+          <p className="plainly">
+            {tr("Lost a phone, or used someone else’s computer? End every session at once.")}
+          </p>
           <button
             type="button"
             className="under"
             onClick={async () => {
-              if (!confirm("Sign out everywhere, including this device?")) return;
+              if (!confirm(tr("Sign out everywhere, including this device?"))) return;
               try {
                 await send("/auth/sessions", "DELETE");
                 queryClient.clear();
@@ -119,7 +129,7 @@ export default function Account() {
               }
             }}
           >
-            Sign out on every device
+            {tr("Sign out on every device")}
           </button>
         </div>
       </section>

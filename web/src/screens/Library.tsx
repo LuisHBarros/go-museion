@@ -1,31 +1,32 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { Schema } from "../api/client";
+import { bookCount, tr } from "../i18n";
 import { useData, useOwner, usePages } from "../ui/data";
 import { Dialog, Lens, More, Shelf, State } from "../ui/parts";
 import { filters, libraryURL } from "../ui/url";
 
 type Field = keyof typeof filters | "format" | "sort";
 const defaults = {
-  format: "Everything",
-  author: "anyone",
-  genre: "any genre",
-  publisher: "any publisher",
-  series: "any series",
-  sort: "from A to Z",
+  format: tr("Everything"),
+  author: tr("anyone"),
+  genre: tr("any genre"),
+  publisher: tr("any publisher"),
+  series: tr("any series"),
+  sort: tr("from A to Z"),
 };
 const formats: Record<string, string> = {
-  "cbz,cbr": "Comics",
-  "epub,pdf": "Novels and other books",
-  epub: "EPUB files",
-  pdf: "PDF files",
-  cbz: "CBZ files",
-  cbr: "CBR files",
+  "cbz,cbr": tr("Comics"),
+  "epub,pdf": tr("Novels and other books"),
+  epub: tr("EPUB files"),
+  pdf: tr("PDF files"),
+  cbz: tr("CBZ files"),
+  cbr: tr("CBR files"),
 };
 const sorts: Record<string, string> = {
-  title: "from A to Z",
-  newest: "newest first",
-  series: "in reading order",
+  title: tr("from A to Z"),
+  newest: tr("newest first"),
+  series: tr("in reading order"),
 };
 function Filter({ field, update }: { field: Field; update: (name: string, value: string) => void }) {
   const [params] = useSearchParams();
@@ -61,7 +62,7 @@ function Filter({ field, update }: { field: Field; update: (name: string, value:
     <span>
       <button
         type="button"
-        aria-label={field + " · " + label}
+        aria-label={tr(field) + " · " + label}
         aria-haspopup="dialog"
         ref={anchor}
         onClick={() => set(true)}
@@ -69,12 +70,12 @@ function Filter({ field, update }: { field: Field; update: (name: string, value:
         {label}
       </button>
       {open && (
-        <Dialog id="picker" title={field} close={close}>
+        <Dialog id="picker" title={tr(field)} close={close}>
           {!simple && (
             <input
               id="picker-q"
-              aria-label={"Find " + field}
-              placeholder={"Find " + field}
+              aria-label={tr("Find ") + tr(field)}
+              placeholder={tr("Find ") + tr(field)}
               value={search}
               onChange={(e) => find(e.target.value)}
             />
@@ -129,12 +130,13 @@ export default function Library() {
   return (
     <main id="screen-library">
       <div className="ask">
-        <h1 className="only-read">Library</h1>
+        <h1 className="only-read">{tr("Library")}</h1>
         <p className="sentence">
-          {filter("format")} in {filter("genre")}, by {filter("author")},{" "}
+          {filter("format")} {tr("in")} {filter("genre")}
+          {tr(", by")} {filter("author")},{" "}
           {wide && (
             <>
-              from {filter("series")} and {filter("publisher")},{" "}
+              {tr("from")} {filter("series")} {tr("and")} {filter("publisher")},{" "}
             </>
           )}
           {filter("sort")}.
@@ -146,22 +148,18 @@ export default function Library() {
               id="lib-q"
               type="search"
               maxLength={100}
-              aria-label="Search the library"
-              placeholder="Title, author, series or publisher"
+              aria-label={tr("Search the library")}
+              placeholder={tr("Title, author, series or publisher")}
               value={q}
               onChange={(e) => update("q", e.target.value)}
             />
           </label>
           <p role="status">
-            {short
-              ? "Type at least two letters."
-              : total !== undefined
-                ? total + (total === 1 ? " book" : " books")
-                : ""}
+            {short ? tr("Type at least two letters.") : total !== undefined ? bookCount(total) : ""}
           </p>
           {!wide && (
             <button type="button" className="under" onClick={() => show(true)}>
-              More filters
+              {tr("More filters")}
             </button>
           )}
           {params.size > 0 && (
@@ -173,12 +171,12 @@ export default function Library() {
                 set({});
               }}
             >
-              Clear all
+              {tr("Clear all")}
             </button>
           )}
           {owner && (
             <Link className="under" id="lib-add" to="/app/admin">
-              Add books
+              {tr("Add books")}
             </Link>
           )}
         </div>
@@ -190,7 +188,7 @@ export default function Library() {
             <More query={books} />
             {!total && (
               <section className="none">
-                <h2>{params.size ? "No books match those words" : "Your shelves are empty"}</h2>
+                <h2>{params.size ? tr("No books match those words") : tr("Your shelves are empty")}</h2>
               </section>
             )}
           </>

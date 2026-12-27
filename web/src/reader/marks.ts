@@ -1,4 +1,5 @@
 import { api, queryClient, type Schema } from "../api/client";
+import { tr } from "../i18n";
 import type { Mark, Pages } from "./pages";
 import { element } from "./pages";
 
@@ -28,7 +29,7 @@ export function progress(path: string, notify: Notify, signal: AbortSignal) {
         predicate: (q) => q.queryKey[0] === url || String(q.queryKey[0]).startsWith("/me/reading"),
       });
     } catch {
-      notify("Your place was not saved. We’ll try again on the next page.");
+      notify(tr("Your place was not saved. We’ll try again on the next page."));
     } finally {
       saving = false;
       if (due) void flush();
@@ -85,7 +86,7 @@ export function notes(
     pick.hidden = true;
     form.hidden = false;
     field.value = m.note;
-    drop.textContent = marks.includes(m) ? "Remove" : "Cancel";
+    drop.textContent = marks.includes(m) ? tr("Remove") : tr("Cancel");
     getSelection()?.removeAllRanges();
     field.focus();
   }
@@ -97,7 +98,7 @@ export function notes(
     redraw();
     queue = queue.then(async () => {
       try {
-        if (old && !old.id) throw new Error("Bookmark was not created");
+        if (old && !old.id) throw new Error(tr("Bookmark was not created"));
         const method = old ? (next ? "PUT" : "DELETE") : "POST";
         const body = next ? JSON.stringify(old ? { note: next.note, quote: next.quote } : next) : undefined;
         const result = await api<Schema["Bookmark"]>(old ? `${url}/${old.id}` : url, { method, body });
@@ -107,7 +108,7 @@ export function notes(
         const i = next ? marks.indexOf(next) : -1;
         if (i >= 0) marks.splice(i, 1);
         if (old?.id) marks.splice(index, 0, old);
-        notify("Couldn’t save this bookmark. Your change was undone.");
+        notify(tr("Couldn’t save this bookmark. Your change was undone."));
         redraw();
       }
     });

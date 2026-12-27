@@ -1,5 +1,6 @@
 import { type SubmitEvent, useEffect, useRef, useState } from "react";
 import { ApiError, login, meQuery, queryClient, register, type Schema } from "./api/client";
+import { tr } from "./i18n";
 
 export function Auth({
   setup,
@@ -49,7 +50,7 @@ export function Auth({
       }
       done();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Unable to sign in. Try again.");
+      setError(e instanceof ApiError ? e.message : tr("Unable to sign in. Try again."));
     } finally {
       setBusy(false);
     }
@@ -64,16 +65,20 @@ export function Auth({
         if (!busy) cancel();
       }}
     >
-      <button type="button" className="close" aria-label="Close" disabled={busy} onClick={cancel}>
+      <button type="button" className="close" aria-label={tr("Close")} disabled={busy} onClick={cancel}>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m6 6 12 12M18 6 6 18" />
         </svg>
       </button>
-      <h2 id="dlg-title">{first ? "Set up this library" : fresh ? "Create your account" : "Welcome back"}</h2>
+      <h2 id="dlg-title">
+        {first ? tr("Set up this library") : fresh ? tr("Create your account") : tr("Welcome back")}
+      </h2>
       {first && (
-        <p id="dlg-intro">This first account manages the books, the settings and the other accounts.</p>
+        <p id="dlg-intro">
+          {tr("This first account manages the books, the settings and the other accounts.")}
+        </p>
       )}
-      {user && <p id="dlg-intro">Sign in again to continue where you left off.</p>}
+      {user && <p id="dlg-intro">{tr("Sign in again to continue where you left off.")}</p>}
       <form onSubmit={submit}>
         {error && (
           <p role="alert" className="alert">
@@ -82,15 +87,15 @@ export function Auth({
         )}
         {first && setup.setup_token_required && (
           <div className="f">
-            <label htmlFor="setup_token">Setup token</label>
+            <label htmlFor="setup_token">{tr("Setup token")}</label>
             <input id="setup_token" name="setup_token" required autoComplete="off" />
             <p className="hint">
-              Printed in the server log as <code>setup_token</code>.
+              {tr("Printed in the server log as")} <code>setup_token</code>.
             </p>
           </div>
         )}
         <div className="f">
-          <label htmlFor="username">Username</label>
+          <label htmlFor="username">{tr("Username")}</label>
           <input
             id="username"
             name="username"
@@ -104,7 +109,7 @@ export function Auth({
         </div>
         {fresh && (
           <div className="f">
-            <label htmlFor="email">Email</label>
+            <label htmlFor="email">{tr("Email")}</label>
             <input
               type="email"
               id="email"
@@ -117,7 +122,7 @@ export function Auth({
           </div>
         )}
         <div className="f">
-          <label htmlFor="password">Password</label>
+          <label htmlFor="password">{tr("Password")}</label>
           <div className="box has-show">
             <input
               type={show ? "text" : "password"}
@@ -129,15 +134,21 @@ export function Auth({
               maxLength={256}
             />
             <button type="button" className="show" aria-pressed={show} onClick={() => setShow(!show)}>
-              {show ? "Hide" : "Show"}
+              {show ? tr("Hide") : tr("Show")}
             </button>
           </div>
           {fresh && (
-            <p className="hint">Use at least six characters, including a letter, digit and symbol.</p>
+            <p className="hint">{tr("Use at least six characters, including a letter, digit and symbol.")}</p>
           )}
         </div>
         <button type="submit" className="pill" disabled={busy}>
-          {busy ? "Please wait…" : first ? "Create first account" : fresh ? "Create account" : "Sign in"}
+          {busy
+            ? tr("Please wait…")
+            : first
+              ? tr("Create first account")
+              : fresh
+                ? tr("Create account")
+                : tr("Sign in")}
         </button>
       </form>
       {!first && setup?.registration_open && (
@@ -151,7 +162,7 @@ export function Auth({
               setError("");
             }}
           >
-            {fresh ? "Already registered? Sign in" : "New here? Create an account"}
+            {fresh ? tr("Already registered? Sign in") : tr("New here? Create an account")}
           </button>
         </p>
       )}
@@ -175,7 +186,7 @@ export function SessionDialog() {
         set(undefined);
       }}
       cancel={() => {
-        pending.reject(new ApiError(401, "Please sign in to continue."));
+        pending.reject(new ApiError(401, tr("Please sign in to continue.")));
         set(undefined);
       }}
     />

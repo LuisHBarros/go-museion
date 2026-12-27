@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, type Schema } from "../api/client";
+import { tr } from "../i18n";
 import { refresh, report, send, toast, useData } from "../ui/data";
 import { Fan } from "../ui/Fan";
 import { Card } from "../ui/parts";
@@ -24,16 +25,16 @@ export default function Admin() {
     const job = waiting.current.shift();
     if (!job) return;
     active.current++;
-    update(job, { status: "Uploading", error: false });
+    update(job, { status: tr("Uploading"), error: false });
     const form = new FormData();
     if (job.genre) form.append("genre_ids", job.genre);
     form.append("file", job.file);
     try {
       const { results } = await send<Schema["UploadResponse"]>("/library/books/upload", "POST", form);
       const result = results[0];
-      if (!result?.book_id) throw Error(result?.error || "Could not upload this file.");
+      if (!result?.book_id) throw Error(result?.error || tr("Could not upload this file."));
       const book = await api<Schema["Book"]>("/library/books/" + result.book_id);
-      update(job, { book, status: result.error ? "Already in the library" : "Added" });
+      update(job, { book, status: result.error ? tr("Already in the library") : tr("Added") });
       void refresh(
         "/library/books?",
         "/library/authors",
@@ -49,7 +50,12 @@ export default function Admin() {
     }
   }
   function add(files: FileList) {
-    const batch = Array.from(files, (file) => ({ id: ++sequence.current, file, genre, status: "Waiting" }));
+    const batch = Array.from(files, (file) => ({
+      id: ++sequence.current,
+      file,
+      genre,
+      status: tr("Waiting"),
+    }));
     setJobs((old) => [...batch, ...old]);
     waiting.current.push(...batch);
     while (waiting.current.length && active.current < 2) void next();
@@ -57,9 +63,14 @@ export default function Admin() {
   return (
     <Rooms>
       <p className="tale">
-        New books go in{" "}
-        <select aria-label="Genre" className="said" value={genre} onChange={(e) => setGenre(e.target.value)}>
-          <option value="">no particular genre</option>
+        {tr("New books go in")}{" "}
+        <select
+          aria-label={tr("Genre")}
+          className="said"
+          value={genre}
+          onChange={(e) => setGenre(e.target.value)}
+        >
+          <option value="">{tr("no particular genre")}</option>
           {genres.data?.items.map((g) => (
             <option key={g.id} value={g.id}>
               {g.name}
@@ -69,7 +80,7 @@ export default function Admin() {
         .
       </p>
       <section
-        aria-label="Upload books"
+        aria-label={tr("Upload books")}
         className={over ? "land open" : "land"}
         onDragOver={(e) => {
           e.preventDefault();
@@ -83,13 +94,13 @@ export default function Admin() {
         }}
       >
         <Fan />
-        <h2>Drop books here</h2>
+        <h2>{tr("Drop books here")}</h2>
         <p>
-          EPUB, PDF, CBZ and CBR
-          {options.data && ", up to " + options.data.upload_max_mb_effective + " MB each"}.
+          {tr("EPUB, PDF, CBZ and CBR")}{" "}
+          {options.data && tr(", up to ") + options.data.upload_max_mb_effective + tr(" MB each")}.
         </p>
         <button type="button" className="pill" onClick={() => picker.current?.click()}>
-          Choose files
+          {tr("Choose files")}
         </button>
         <input
           hidden
@@ -97,7 +108,7 @@ export default function Admin() {
           type="file"
           multiple
           accept=".cbz,.cbr,.epub,.pdf"
-          aria-label="Files to add"
+          aria-label={tr("Files to add")}
           onChange={(e) => {
             if (e.target.files) add(e.target.files);
             e.target.value = "";
@@ -112,13 +123,13 @@ export default function Admin() {
                 <Card book={job.book} fly={false} />
                 <small>{job.status}</small>
                 <Link className="under" to={"/app/books/" + job.book.id + "/edit"}>
-                  Edit the details
+                  {tr("Edit the details")}
                 </Link>
               </>
             ) : (
               <>
                 <span className={"coming-in " + (job.error ? "refused" : "filling")}>
-                  <i style={{ height: job.status === "Uploading" ? "50%" : "0" }} />
+                  <i style={{ height: job.status === tr("Uploading") ? "50%" : "0" }} />
                   <span>{job.file.name}</span>
                 </span>
                 <span className="about-book">{job.status}</span>
@@ -131,7 +142,7 @@ export default function Admin() {
                       if (active.current < 2) void next();
                     }}
                   >
-                    Try again
+                    {tr("Try again")}
                   </button>
                 )}
               </>
@@ -141,41 +152,43 @@ export default function Admin() {
       </ul>
       <section className="part-of two">
         <div>
-          <h2>Folders on the server</h2>
+          <h2>{tr("Folders on the server")}</h2>
           <p role="status" className="plainly">
-            {scan || "Look for new books in the library folders."}
+            {scan || tr("Look for new books in the library folders.")}
           </p>
           <button
             type="button"
-            disabled={scan === "Looking…"}
+            disabled={scan === tr("Looking…")}
             className="under"
             onClick={async () => {
-              setScan("Looking…");
+              setScan(tr("Looking…"));
               try {
                 const r = await send<Schema["ScanResult"]>("/library/scan", "POST");
-                setScan(r.added + " added, " + r.skipped + " already here, " + r.failed + " failed.");
+                setScan(
+                  r.added + tr(" added, ") + r.skipped + tr(" already here, ") + r.failed + tr(" failed."),
+                );
                 void refresh("/library/books?");
               } catch (e) {
                 setScan((e as Error).message);
               }
             }}
           >
-            Look now
+            {tr("Look now")}
           </button>
         </div>
         <div>
-          <h2>Missing covers</h2>
-          <p className="plainly">Some files keep no cover, or one that couldn’t be read.</p>
+          <h2>{tr("Missing covers")}</h2>
+          <p className="plainly">{tr("Some files keep no cover, or one that couldn’t be read.")}</p>
           <button
             type="button"
             className="under"
             onClick={() =>
               send<Schema["RetriedCovers"]>("/library/covers/retry", "POST")
-                .then((r) => toast(r.queued + " covers queued."))
+                .then((r) => toast(r.queued + tr(" covers queued.")))
                 .catch(report)
             }
           >
-            Try them again
+            {tr("Try them again")}
           </button>
         </div>
       </section>

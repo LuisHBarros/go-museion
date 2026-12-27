@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { meQuery, type Schema } from "../api/client";
+import { locale, tr } from "../i18n";
 import { refresh, report, send, toast, useDelayed, usePages } from "../ui/data";
 import { Dialog, More, State } from "../ui/parts";
 import { Rooms } from "../ui/Rooms";
@@ -19,12 +20,12 @@ export default function People() {
     if (
       !confirm(
         (field === "role"
-          ? "Change the role of "
+          ? tr("Change the role of ")
           : field === "disabled"
             ? value
-              ? "Disable "
-              : "Enable "
-            : "Delete ") +
+              ? tr("Disable ")
+              : tr("Enable ")
+            : tr("Delete ")) +
           user.username +
           "?",
       )
@@ -41,19 +42,19 @@ export default function People() {
       report(error);
     }
   }
-  const title = dialog === "new" ? "Add a person" : "Reset password";
+  const title = dialog === "new" ? tr("Add a person") : tr("Reset password");
   return (
     <Rooms>
       <div className="above">
         <input
           className="finder"
-          aria-label="Find a person"
-          placeholder="Name or email"
+          aria-label={tr("Find a person")}
+          placeholder={tr("Name or email")}
           value={q}
           onChange={(e) => set(e.target.value)}
         />
         <button type="button" className="pill" onClick={() => open("new")}>
-          Add a person
+          {tr("Add a person")}
         </button>
       </div>
       {!list.data ? (
@@ -74,31 +75,31 @@ export default function People() {
                     disabled={me.data?.id === user.id}
                     onClick={() => update(user, "role", user.role === "sudo" ? "user" : "sudo")}
                   >
-                    {user.role === "sudo" ? "Owner" : "Reader"}
+                    {user.role === "sudo" ? tr("Owner") : tr("Reader")}
                   </button>{" "}
                   ·{" "}
                   {user.disabled
-                    ? "Disabled"
+                    ? tr("Disabled")
                     : user.last_login_at
-                      ? "Last seen " + new Date(user.last_login_at).toLocaleDateString()
-                      : "Never signed in"}
+                      ? tr("Last seen ") + new Date(user.last_login_at).toLocaleDateString(locale)
+                      : tr("Never signed in")}
                 </p>
                 {me.data?.id === user.id ? (
-                  <span>You</span>
+                  <span>{tr("You")}</span>
                 ) : (
                   <div className="actions">
                     <button type="button" className="under" onClick={() => open(user)}>
-                      Reset password
+                      {tr("Reset password")}
                     </button>
                     <button
                       type="button"
                       className="under"
                       onClick={() => update(user, "disabled", !user.disabled)}
                     >
-                      {user.disabled ? "Enable" : "Disable"}
+                      {user.disabled ? tr("Enable") : tr("Disable")}
                     </button>
                     <button type="button" className="under" onClick={() => update(user, "")}>
-                      Delete
+                      {tr("Delete")}
                     </button>
                   </div>
                 )}
@@ -120,7 +121,7 @@ export default function People() {
                   Object.fromEntries(new FormData(e.currentTarget)),
                 );
                 close();
-                toast("Saved.");
+                toast(tr("Saved."));
                 void refresh("/admin/");
               } catch (e) {
                 fail((e as Error).message);
@@ -131,22 +132,20 @@ export default function People() {
               <>
                 <div className="f">
                   <label>
-                    Username
-                    <input name="username" required minLength={4} maxLength={64} />
+                    {tr("Username")} <input name="username" required minLength={4} maxLength={64} />
                   </label>
                 </div>
                 <div className="f">
                   <label>
-                    Email
-                    <input type="email" name="email" required maxLength={254} />
+                    {tr("Email")} <input type="email" name="email" required maxLength={254} />
                   </label>
                 </div>
                 <div className="f">
                   <label>
-                    Role
+                    {tr("Role")}{" "}
                     <select name="role">
-                      <option value="user">Reader</option>
-                      <option value="sudo">Owner</option>
+                      <option value="user">{tr("Reader")}</option>
+                      <option value="sudo">{tr("Owner")}</option>
                     </select>
                   </label>
                 </div>
@@ -156,7 +155,7 @@ export default function People() {
             )}
             <div className="f">
               <label>
-                New password
+                {tr("New password")}{" "}
                 <input
                   type="password"
                   name="password"
@@ -171,7 +170,7 @@ export default function People() {
               {error}
             </p>
             <button type="submit" className="pill">
-              Save
+              {tr("Save")}
             </button>
           </form>
         </Dialog>

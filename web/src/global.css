@@ -19,3 +19,47 @@
     animation: none !important;
   }
 }
+.language-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font:
+    14px / 1.4 system-ui,
+    sans-serif;
+}
+.language-picker select {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  min-height: 42px;
+  cursor: pointer;
+  border: 0;
+}
+.language-picker option {
+  color: CanvasText;
+  background: Canvas;
+}
+#intro header {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+#intro .brand {
+  min-width: 0;
+}
+#menu .language-picker {
+  padding: 0 14px;
+}
+@media (max-width: 450px) {
+  #intro header {
+    padding-inline: 12px;
+  }
+  #intro .language-picker svg {
+    display: none;
+  }
+  #intro .brand {
+    font-size: 21px;
+  }
+  #intro #top-in {
+    font-size: 13px;
+  }
+}

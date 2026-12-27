@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { allPages, type Schema } from "../api/client";
+import { bookCount, tr } from "../i18n";
 import { type as typeText } from "../motion";
 import { refresh, send, useData } from "../ui/data";
 import { Fan } from "../ui/Fan";
@@ -14,8 +15,8 @@ export default function Collections() {
   return (
     <main id="screen-collections">
       <div className="ask gather">
-        <h1>Your collections</h1>
-        <p>Only you can see them.</p>
+        <h1>{tr("Your collections")}</h1>
+        <p>{tr("Only you can see them.")}</p>
         <form
           id="new-form"
           onSubmit={async (e) => {
@@ -42,11 +43,11 @@ export default function Collections() {
             maxLength={100}
             id="new-name"
             name="name"
-            placeholder="Name a new collection"
-            aria-label="Name a new collection"
+            placeholder={tr("Name a new collection")}
+            aria-label={tr("Name a new collection")}
           />
           <button type="submit" className="under">
-            Create
+            {tr("Create")}
           </button>
         </form>
         <p className="err" role="alert">
@@ -61,9 +62,9 @@ export default function Collections() {
             <Link to="/app/favorites">
               <Fan urls={loved.data?.items.map((b) => b.cover_url)} />
               <b>
-                Favorites <span style={{ color: "var(--heart)" }}>♥</span>
+                {tr("Favorites")} <span style={{ color: "var(--heart)" }}>♥</span>
               </b>
-              <small>{loved.data?.total ?? 0} books</small>
+              <small>{bookCount(loved.data?.total ?? 0)}</small>
             </Link>
           </li>
           {adding.map((row) => (
@@ -76,7 +77,7 @@ export default function Collections() {
               >
                 {row.name}
               </b>
-              <small>Creating…</small>
+              <small>{tr("Creating…")}</small>
             </li>
           ))}
           {list.data.items.map((c) => (
@@ -84,9 +85,7 @@ export default function Collections() {
               <Link to={"/app/collections/" + c.id}>
                 <Fan urls={c.cover_urls} />
                 <b>{c.name}</b>
-                <small>
-                  {c.book_count} {c.book_count === 1 ? "book" : "books"}
-                </small>
+                <small>{bookCount(c.book_count)}</small>
               </Link>
             </li>
           ))}

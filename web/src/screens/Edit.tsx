@@ -2,13 +2,19 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { api, type Schema } from "../api/client";
+import { tr } from "../i18n";
 import { refresh, report, send, useData } from "../ui/data";
 import { Cover, State } from "../ui/parts";
 import { PublicationDate } from "./PublicationDate";
 import "../styles/edit.css";
 
 type Named = { id: number; name: string };
-const labels = { authors: "Authors", genres: "Genres", series: "Series", publishers: "Publisher" };
+const labels = {
+  authors: tr("Authors"),
+  genres: tr("Genres"),
+  series: tr("Series"),
+  publishers: tr("Publisher"),
+};
 type Kind = keyof typeof labels;
 async function choices(kind: Kind) {
   const items: Named[] = [];
@@ -64,7 +70,7 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
           type="text"
           value={text}
           readOnly={creating}
-          placeholder="Type a name"
+          placeholder={tr("Type a name")}
           id={kind}
           onChange={(e) => write(e.target.value)}
           onKeyDown={(e) => {
@@ -92,7 +98,8 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
           {!exact && (
             <li>
               <button type="button" onClick={create}>
-                Create “{name}”
+                {tr("Create “")}
+                {name}”
               </button>
             </li>
           )}
@@ -138,11 +145,10 @@ export default function Edit() {
           }
         }}
       >
-        <h1>Edit the details</h1>
+        <h1>{tr("Edit the details")}</h1>
         <div className="f">
           <label>
-            Title
-            <input name="title" required maxLength={500} defaultValue={book.title} />
+            {tr("Title")} <input name="title" required maxLength={500} defaultValue={book.title} />
           </label>
         </div>
         <Names kind="authors" ids={book.author_ids} />
@@ -150,7 +156,7 @@ export default function Edit() {
           <Names kind="series" ids={book.series_id ? [book.series_id] : []} />
           <div className="f">
             <label>
-              Number
+              {tr("Number")}{" "}
               <input name="series_index" type="number" step="any" min={0} defaultValue={book.series_index} />
             </label>
           </div>
@@ -158,7 +164,7 @@ export default function Edit() {
         <Names kind="genres" ids={book.genre_ids} />
         <div className="f">
           <label>
-            Description
+            {tr("Description")}{" "}
             <textarea name="description" defaultValue={book.description} maxLength={10000} />
           </label>
         </div>
@@ -169,8 +175,7 @@ export default function Edit() {
         <div className="pair">
           <div className="f">
             <label>
-              Language
-              <input name="language" defaultValue={book.language} maxLength={35} />
+              {tr("Language")} <input name="language" defaultValue={book.language} maxLength={35} />
             </label>
           </div>
           <div className="f">
@@ -185,16 +190,16 @@ export default function Edit() {
         </p>
         <div className="after">
           <button type="submit" className="pill">
-            Save
+            {tr("Save")}
           </button>
           <Link className="under" to={"/app/books/" + id}>
-            Cancel
+            {tr("Cancel")}
           </Link>
           <button
             type="button"
             className="under"
             onClick={async () => {
-              if (!confirm("Delete this book from the library?")) return;
+              if (!confirm(tr("Delete this book from the library?"))) return;
               try {
                 await send(path, "DELETE");
                 void navigate("/app/library");
@@ -204,7 +209,7 @@ export default function Edit() {
               }
             }}
           >
-            Delete this book
+            {tr("Delete this book")}
           </button>
         </div>
       </form>

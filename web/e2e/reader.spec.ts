@@ -302,3 +302,23 @@ test("publisher styles, image zoom and wheel navigation", async ({ page }) => {
   await page.keyboard.press("c");
   await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 5");
 });
+
+test("Portuguese controls leave EPUB content intact", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "English.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto("/app/");
+  await page.locator(".who").click();
+  await page.locator("#menu select").selectOption("pt");
+  await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(`/app/books/${id}/read`);
+  await expect(page.locator("#read-where")).toHaveText("Página 1 de 5");
+  await expect(page.locator("#read-stage .flow p")).toHaveText("Lantern 1 lit the narrow bridge.");
+  await page.getByRole("button", { name: "Sumário" }).click();
+  await expect(page.locator("#toc-title")).toHaveText("Mapa do livro");
+  await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 1");
+});

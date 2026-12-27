@@ -1,4 +1,5 @@
 import type { Schema } from "../api/client";
+import { tr } from "../i18n";
 import { refresh, report, send, usePages } from "../ui/data";
 import { Card, More, State } from "../ui/parts";
 import "../styles/collections.css";
@@ -8,8 +9,8 @@ export default function Favorites() {
   return (
     <main id="screen-collection">
       <div className="ask gather">
-        <h1>Favorites</h1>
-        <p>Books you gave a heart to.</p>
+        <h1>{tr("Favorites")}</h1>
+        <p>{tr("Books you gave a heart to.")}</p>
       </div>
       <ul className="shelf wide">
         {query.data.pages
@@ -26,7 +27,7 @@ export default function Favorites() {
                     .catch(report)
                 }
               >
-                Remove
+                {tr("Remove")}
               </button>
             </li>
           ))}

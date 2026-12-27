@@ -1,4 +1,5 @@
 import { api, request } from "../api/client";
+import { tr } from "../i18n";
 import { el, numbered, type Pages } from "./pages";
 
 export async function comic(path: string, signal: AbortSignal, resize: () => void): Promise<Pages> {
@@ -17,7 +18,7 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
     signal.throwIfAborted();
     const img = new Image();
     img.src = URL.createObjectURL(body);
-    img.alt = `Page ${n + 1}`;
+    img.alt = `${tr("Page")} ${n + 1}`;
     urls.add(img.src);
     await img.decode();
     if (!ratios[n]) {
@@ -59,7 +60,7 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
             box.classList.remove("coming");
           })
           .catch(() => {
-            const button = el("button", "lost", "Try again");
+            const button = el("button", "lost", tr("Try again"));
             button.onclick = show;
             box.replaceChildren(button);
           });

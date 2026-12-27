@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState, ViewTransition } from "react";
 import { Link } from "react-router";
 import { api, queryClient, type Schema } from "../api/client";
+import { tr } from "../i18n";
 import { useData, useDelayed } from "./data";
 export type Volume = Schema["BookSummary"] | Schema["Book"];
 export const by = (book: Volume) => book.authors?.join(", ") ?? "";
@@ -94,7 +95,9 @@ export function Progress({ percent, label }: { percent: number; label?: string }
         <path className="inked" pathLength="1" d={d} style={{ strokeDashoffset: 1 - percent }} />
       </svg>
       <span>
-        {Math.round(percent * 100)}% read{label}
+        {Math.round(percent * 100)}
+        {tr("% read")}
+        {label}
       </span>
     </div>
   );
@@ -142,7 +145,7 @@ export function Dialog({
       }}
     >
       {children}
-      <button type="button" aria-label="Close" className="close" onClick={close}>
+      <button type="button" aria-label={tr("Close")} className="close" onClick={close}>
         ×
       </button>
     </dialog>
@@ -154,13 +157,13 @@ export function Search({ close, select }: { close: () => void; select?: (b: Sche
   const valid = [...q].length >= 2;
   const results = useData<Schema["BookList"]>("/library/books?limit=15&q=" + encodeURIComponent(q), valid);
   return (
-    <Dialog title="Search the library" close={close} id="find">
+    <Dialog title={tr("Search the library")} close={close} id="find">
       <div id="find-form">
         <input
           id="find-q"
-          aria-label="Search the library"
+          aria-label={tr("Search the library")}
           type="search"
-          placeholder="Search the library"
+          placeholder={tr("Search the library")}
           maxLength={100}
           value={text}
           onChange={(e) => set(e.target.value)}
@@ -168,8 +171,9 @@ export function Search({ close, select }: { close: () => void; select?: (b: Sche
       </div>
       <p id="find-note" role="status">
         {!valid
-          ? "Type at least two letters."
-          : (results.error?.message ?? (results.data ? results.data.total + " results" : "Searching…"))}
+          ? tr("Type at least two letters.")
+          : (results.error?.message ??
+            (results.data ? results.data.total + tr(" results") : tr("Searching…")))}
       </p>
       <ul id="found">
         {results.data?.items.map((b) => {
@@ -197,7 +201,7 @@ export function Search({ close, select }: { close: () => void; select?: (b: Sche
       </ul>
       {valid && !select && (
         <Link className="under" to={"/app/library?q=" + encodeURIComponent(q)}>
-          See all results
+          {tr("See all results")}
         </Link>
       )}
     </Dialog>
@@ -210,11 +214,11 @@ export function State({ query }: { query: { error: Error | null; refetch: () => 
         <>
           <h2>{query.error.message}</h2>
           <button type="button" className="under" onClick={() => query.refetch()}>
-            Try again
+            {tr("Try again")}
           </button>
         </>
       ) : (
-        "Loading…"
+        tr("Loading…")
       )}
     </section>
   );
@@ -232,7 +236,7 @@ export function More({
         disabled={query.isFetchingNextPage}
         onClick={() => query.fetchNextPage()}
       >
-        Show more
+        {tr("Show more")}
       </button>
     </div>
   ) : null;

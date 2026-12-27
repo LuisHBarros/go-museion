@@ -1,4 +1,5 @@
 import { ApiError, allPages, api, queryClient, type Schema } from "../api/client";
+import { language, tr } from "../i18n";
 import { comic } from "./comic";
 import { imageViewer } from "./imageViewer";
 import { notes, progress } from "./marks";
@@ -35,10 +36,9 @@ type Grab = {
 };
 const between = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const modes = ["Two pages", "One page", "One long strip"];
+const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
 const faces = ["Literata", "System", "Atkinson", "Publisher"];
 const papers = ["white", "cream", "black", "publisher"];
-const sizes = ["small", "medium", "large", "very large"];
 
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
   const back = () => navigate();
@@ -164,8 +164,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     const m = here.find((m) => !lined(m));
     if (m && p.half !== "l") {
       const r = el("button", "ribbon");
-      r.setAttribute("aria-label", m.note ? `Your note: ${m.note}` : "Add a note to this bookmark");
-      r.title = m.note || "Add a note";
+      r.setAttribute(
+        "aria-label",
+        m.note ? `${tr("Your note")}: ${m.note}` : tr("Add a note to this bookmark"),
+      );
+      r.title = m.note || tr("Add a note");
       r.onclick = () => edit(m);
       place.append(r);
     }
@@ -629,30 +632,30 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         rebuild();
       });
     how.replaceChildren(
-      word("Layout", modes, v, (n) => {
+      word(tr("Layout"), modes, v, (n) => {
         look.view = n;
       }),
     );
     if (text)
       how.append(
-        " in ",
-        word("Font size", sizes, look.size, (n) => {
+        tr(" in "),
+        word(tr("Font size"), [tr("small"), tr("medium"), tr("large"), tr("very large")], look.size, (n) => {
           look.size = n;
         }),
-        " ",
-        word("Font", faces, look.face, (n) => {
+        language === "en" ? " " : " · ",
+        word(tr("Font"), ["Literata", tr("System"), "Atkinson", tr("Publisher")], look.face, (n) => {
           look.face = n;
         }),
-        ", on ",
-        word("Paper", papers, look.paper, (n) => {
+        tr(", on "),
+        word(tr("Paper"), [tr("white"), tr("cream"), tr("black"), tr("publisher")], look.paper, (n) => {
           look.paper = n;
         }),
-        " paper.",
+        tr(" paper."),
       );
     else if (v !== 2)
       how.append(
-        " at a time, ",
-        word("Direction", ["left to right", "right to left"], Number(look.rtl), (n) => {
+        tr(" at a time, "),
+        word(tr("Direction"), [tr("left to right"), tr("right to left")], Number(look.rtl), (n) => {
           look.rtl = !!n;
         }),
         ".",
@@ -669,7 +672,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   }
   function ink() {
     const n = Number(slide.value);
-    const label = `Page ${n + 1} of ${count}`;
+    const label = `${tr("Page")} ${n + 1} ${tr("of")} ${count}`;
     $("read-where").textContent = label;
     slide.setAttribute("aria-valuetext", label);
     element<SVGPathElement>(root, ".inked").style.strokeDashoffset = String(1 - n / Math.max(1, count - 1));
@@ -679,10 +682,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     slide.value = String(first());
     ink();
     if (first() !== last())
-      $("read-where").textContent = `Pages ${first() + 1} and ${last() + 1} of ${count}`;
+      $("read-where").textContent =
+        `${tr("Pages")} ${first() + 1} ${tr("and")} ${last() + 1} ${tr("of")} ${count}`;
     const marked = marks.some((m) => !lined(m) && shown().includes(pages.find(m.locator)));
     $("read-mark").setAttribute("aria-pressed", String(marked));
-    $("read-mark").setAttribute("aria-label", marked ? "Remove the bookmark" : "Bookmark this page");
+    $("read-mark").setAttribute("aria-label", marked ? tr("Remove the bookmark") : tr("Bookmark this page"));
     $("read-dots").replaceChildren(
       ...marks.map((m) => {
         const dot = el("i");
@@ -748,7 +752,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       place.style.aspectRatio = String(text ? paper.w / paper.h : pages.ratio(n));
       return place;
     });
-    const finish = el("button", "pill", "Finish");
+    const finish = el("button", "pill", tr("Finish"));
     finish.onclick = theEnd;
     strip.replaceChildren(...nodes, el("div", "strip-end", finish));
     strip.scrollTop = nodes[at].offsetTop - 60;
@@ -809,7 +813,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       paper: papers[look.paper],
     });
     count = pages.count;
-    if (!count) throw new Error("There are no pages in this book.");
+    if (!count) throw new Error(tr("There are no pages in this book."));
     plan();
     at = Math.max(0, holding(pages.find(anchor)));
     sentence();
@@ -845,7 +849,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (!next || !ended || signal.aborted) return;
     const read = () => navigate(next.id);
     const pill = element<HTMLButtonElement>($("read-end"), ".pill");
-    element(pill, "span").textContent = "Read the next one";
+    element(pill, "span").textContent = tr("Read the next one");
     pill.onclick = read;
     const btn = el("button");
     if (next.cover_url) {
@@ -856,7 +860,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       btn.append(img);
     }
     btn.append(
-      el("span", "about-book", el("b", "", next.title), el("small", "", "Number " + next.series_index)),
+      el("span", "about-book", el("b", "", next.title), el("small", "", tr("Number ") + next.series_index)),
     );
     btn.onclick = read;
     $("read-next").replaceChildren(el("li", "", btn));
@@ -886,7 +890,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   $("read-full").hidden = !document.fullscreenEnabled;
   $("read-full").onclick = () => {
     void (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() =>
-      notify("Full screen is unavailable."),
+      notify(tr("Full screen is unavailable.")),
     );
   };
   const toc = $("toc") as HTMLDialogElement;
@@ -907,7 +911,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         "button",
         chapter ? "chapter" : "section",
         el("span", "", entry.name),
-        el("small", "", here ? "Here" : `p. ${entry.page + 1}`),
+        el("small", "", here ? tr("Here") : `p. ${entry.page + 1}`),
       );
       button.dataset.state = state;
       if (i === current) button.setAttribute("aria-current", "location");
@@ -923,15 +927,15 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         const meter = el("progress");
         meter.max = length;
         meter.value = Math.min(length, Math.max(0, first() - entry.page + 1));
-        meter.setAttribute("aria-label", "Chapter progress");
+        meter.setAttribute("aria-label", tr("Chapter progress"));
         button.append(
           meter,
           el(
             "small",
             "",
             sections
-              ? `${sections} section${sections === 1 ? "" : "s"}${here ? "" : " · " + state}`
-              : `Page ${entry.page + 1}`,
+              ? `${sections} ${sections === 1 ? tr("section") : tr("sections")}${here ? "" : " · " + tr(state)}`
+              : `${tr("Page")} ${entry.page + 1}`,
           ),
         );
       } else button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
@@ -992,7 +996,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     root.classList.add("empty");
     $("read-toc").hidden = true;
     $("read-none").hidden = true;
-    $("read-title").textContent = "Opening…";
+    $("read-title").textContent = tr("Opening…");
     try {
       const get = <T>(url: string) =>
         queryClient.fetchQuery<T>({ queryKey: [url], queryFn: () => api<T>(url) });
@@ -1038,7 +1042,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       if (signal.aborted) return;
       $("read-none").hidden = false;
       element($("read-none"), "p").textContent =
-        error instanceof Error ? error.message : "Unable to open this book.";
+        error instanceof Error ? error.message : tr("Unable to open this book.");
       element($("read-none"), "button").onclick = () => location.reload();
     }
   }

@@ -1,17 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type Schema } from "../api/client";
+import { serverMessage, tr } from "../i18n";
 import { refresh, report, send, toast, useData } from "../ui/data";
 import { State } from "../ui/parts";
 import { Rooms } from "../ui/Rooms";
 
 const fields = {
-  upload_max_mb: "Maximum upload size in MB",
-  scan_interval_minutes: "Minutes between folder scans",
-  session_ttl_hours: "Hours per session",
-  login_max_attempts: "Wrong passwords allowed",
-  login_lockout_minutes: "Minutes locked out",
-  comic_memory_mb: "Memory for comics in MB",
-  cleanup_interval_hours: "Hours between cleanups",
+  upload_max_mb: tr("Maximum upload size in MB"),
+  scan_interval_minutes: tr("Minutes between folder scans"),
+  session_ttl_hours: tr("Hours per session"),
+  login_max_attempts: tr("Wrong passwords allowed"),
+  login_lockout_minutes: tr("Minutes locked out"),
+  comic_memory_mb: tr("Memory for comics in MB"),
+  cleanup_interval_hours: tr("Hours between cleanups"),
 };
 function useJob<T extends { state: string }>(name: string) {
   const path = "/settings/storage/" + name;
@@ -31,7 +32,7 @@ export default function Settings() {
   const save = async (path: string, body: unknown, method = "PUT") => {
     try {
       await send("/settings/" + path, method, body);
-      toast("Saved.");
+      toast(tr("Saved."));
       void refresh("/settings", "/admin/audit", "/setup", "/auth/me");
     } catch (e) {
       report(e);
@@ -57,9 +58,9 @@ export default function Settings() {
         }}
       >
         <p className="tale">
-          The library is called{" "}
+          {tr("The library is called")}{" "}
           <input
-            aria-label="Name of the library"
+            aria-label={tr("Name of the library")}
             className="said"
             name="server_name"
             defaultValue={options.server_name}
@@ -68,15 +69,15 @@ export default function Settings() {
           .
         </p>
         <p className="tale">
-          Registration is{" "}
+          {tr("Registration is")}{" "}
           <select
             className="said"
-            aria-label="Registration"
+            aria-label={tr("Registration")}
             name="registration_mode"
             defaultValue={options.registration_mode}
           >
-            <option value="open">open</option>
-            <option value="closed">closed</option>
+            <option value="open">{tr("open")}</option>
+            <option value="closed">{tr("closed")}</option>
           </select>
           .
         </p>
@@ -89,20 +90,20 @@ export default function Settings() {
               className="said"
               type="number"
               min={0}
-              placeholder="default"
+              placeholder={tr("default")}
               name={key}
               defaultValue={options[key as keyof typeof fields] ?? ""}
             />
           </label>
         ))}
         <button type="submit" className="pill">
-          Save settings
+          {tr("Save settings")}
         </button>
       </form>
       <section className="part-of">
-        <h2>Storage</h2>
+        <h2>{tr("Storage")}</h2>
         <p className="plainly">
-          Currently using {files.backend_in_use}. {files.s3_error}
+          {tr("Currently using")} {files.backend_in_use}. {files.s3_error}
         </p>
         <form
           style={{ maxWidth: 440 }}
@@ -123,9 +124,9 @@ export default function Settings() {
         >
           <div className="f">
             <label>
-              Store new books in
+              {tr("Store new books in")}{" "}
               <select name="active_backend" defaultValue={files.active_backend}>
-                <option value="local">Local storage</option>
+                <option value="local">{tr("Local storage")}</option>
                 <option value="s3">S3</option>
               </select>
             </label>
@@ -133,25 +134,25 @@ export default function Settings() {
           {(["bucket", "region", "endpoint", "prefix"] as const).map((key) => (
             <div key={key} className="f">
               <label>
-                S3 {key}
+                S3 {tr(key)}
                 <input name={key} defaultValue={files.s3[key]} />
               </label>
             </div>
           ))}
           <label>
-            <input type="checkbox" name="path_style" defaultChecked={files.s3.path_style} /> Use path-style
-            URLs
+            <input type="checkbox" name="path_style" defaultChecked={files.s3.path_style} />{" "}
+            {tr("Use path-style URLs")}
           </label>
           <button type="submit" className="pill">
-            Save storage
+            {tr("Save storage")}
           </button>
         </form>
       </section>
       <section className="part-of">
-        <h2>Moving books</h2>
+        <h2>{tr("Moving books")}</h2>
         <p role="status">
-          {move.error?.message || move.data?.state} · {move.data?.moved} of {move.data?.total} moved.{" "}
-          {move.data?.last_error}
+          {move.error?.message || serverMessage(move.data?.state ?? "")} · {move.data?.moved} {tr("of")}{" "}
+          {move.data?.total} {tr("moved.")} {move.data?.last_error}
         </p>
         {move.data?.state === "running" ? (
           <button
@@ -159,7 +160,7 @@ export default function Settings() {
             className="under"
             onClick={() => save("storage/migrate", undefined, "DELETE")}
           >
-            Cancel move
+            {tr("Cancel move")}
           </button>
         ) : (
           <div className="actions">
@@ -169,21 +170,21 @@ export default function Settings() {
                 className="under"
                 key={target}
                 onClick={() => {
-                  if (confirm("Move books to " + target + "?"))
+                  if (confirm(tr("Move books to ") + target + "?"))
                     void save("storage/migrate", { target }, "POST");
                 }}
               >
-                Move to {target}
+                {tr("Move to")} {target}
               </button>
             ))}
           </div>
         )}
       </section>
       <section className="part-of">
-        <h2>Unused files</h2>
+        <h2>{tr("Unused files")}</h2>
         <p role="status">
-          {cleanup.error?.message || cleanup.data?.state} · {cleanup.data?.orphans} unused,{" "}
-          {cleanup.data?.deleted} deleted. {cleanup.data?.last_error}
+          {cleanup.error?.message || serverMessage(cleanup.data?.state ?? "")} · {cleanup.data?.orphans}{" "}
+          {tr("unused,")} {cleanup.data?.deleted} {tr("deleted.")} {cleanup.data?.last_error}
         </p>
         <div className="actions">
           <button
@@ -191,18 +192,18 @@ export default function Settings() {
             className="under"
             onClick={() => save("storage/cleanup", { dry_run: true }, "POST")}
           >
-            Check for unused files
+            {tr("Check for unused files")}
           </button>
           {!!cleanup.data?.orphans && cleanup.data.state === "done" && cleanup.data.dry_run && (
             <button
               type="button"
               className="under"
               onClick={() => {
-                if (confirm("Delete unused files permanently?"))
+                if (confirm(tr("Delete unused files permanently?")))
                   void save("storage/cleanup", { dry_run: false }, "POST");
               }}
             >
-              Delete unused files
+              {tr("Delete unused files")}
             </button>
           )}
         </div>

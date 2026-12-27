@@ -1,5 +1,6 @@
 import { QueryClient, queryOptions } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
+import { serverMessage, tr } from "../i18n";
 import type { components, paths } from "./schema";
 export type Schema = components["schemas"];
 declare const __PDF_ASSETS__: string;
@@ -43,7 +44,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
       response = await fetch(path, { ...init, headers, mode: "same-origin" });
     } catch (error) {
       if (init.signal?.aborted) throw error;
-      throw new ApiError(0, "Cannot reach the library. Try again.");
+      throw new ApiError(0, tr("Cannot reach the library. Try again."));
     }
     if (response.ok) return response;
     const { status } = response;
@@ -67,8 +68,10 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
     throw new ApiError(
       status,
       status === 403 && !path.startsWith("/auth/")
-        ? "Only the owner can do this"
-        : said || "The request failed. Try again.",
+        ? tr("Only the owner can do this")
+        : said
+          ? serverMessage(said)
+          : tr("The request failed. Try again."),
       delay,
     );
   }

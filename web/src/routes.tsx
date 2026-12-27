@@ -1,12 +1,13 @@
 import { createBrowserRouter, Link, type LoaderFunctionArgs, redirect, useRouteError } from "react-router";
 import { ApiError, allPages, api, meQuery, queryClient, setupQuery } from "./api/client";
+import { tr } from "./i18n";
 import { libraryURL } from "./ui/url";
 
 function Missing() {
   return (
     <main className="problem">
-      <h1>This page is not in the library</h1>
-      <Link to="/app/">Back to Home</Link>
+      <h1>{tr("This page is not in the library")}</h1>
+      <Link to="/app/">{tr("Back to Home")}</Link>
     </main>
   );
 }
@@ -15,9 +16,9 @@ function Failure() {
   if (error instanceof ApiError && error.status === 404) return <Missing />;
   return (
     <main className="problem">
-      <h1>{error instanceof ApiError ? error.message : "Unable to open this page"}</h1>
+      <h1>{error instanceof ApiError ? error.message : tr("Unable to open this page")}</h1>
       <button type="button" className="under" onClick={() => location.reload()}>
-        Try again
+        {tr("Try again")}
       </button>
     </main>
   );
@@ -56,7 +57,7 @@ function screen(name: string, path: string, load?: (args: LoaderFunctionArgs) =>
     loader: async (args: LoaderFunctionArgs) => {
       const user = await session(args);
       if ((path.startsWith("admin") || name === "Edit") && user.role !== "sudo")
-        throw new ApiError(403, "Only the owner can do this");
+        throw new ApiError(403, tr("Only the owner can do this"));
       load?.(args);
       return null;
     },

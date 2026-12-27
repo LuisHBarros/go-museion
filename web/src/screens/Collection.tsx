@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { api, type Schema } from "../api/client";
+import { bookCount, tr } from "../i18n";
 import { erase } from "../motion";
 import { change } from "../ui/changes";
 import { refresh, report, send, toast } from "../ui/data";
@@ -59,7 +60,7 @@ export default function Collection() {
           <textarea
             rows={1}
             key={collection.name}
-            aria-label="Name of the collection"
+            aria-label={tr("Name of the collection")}
             defaultValue={collection.name}
             maxLength={100}
             onKeyDown={(e) => {
@@ -72,26 +73,26 @@ export default function Collection() {
           id="one-about"
           key={collection.description}
           rows={1}
-          placeholder="Add a description"
-          aria-label="Description"
+          placeholder={tr("Add a description")}
+          aria-label={tr("Description")}
           maxLength={1000}
           defaultValue={collection.description}
           onBlur={(e) => save("description", e.target.value)}
         />
         <div className="actions">
-          <span>{books.items.length} books</span>
+          <span>{bookCount(books.items.length)}</span>
           <button type="button" className="under" onClick={() => add(true)}>
-            Add books
+            {tr("Add books")}
           </button>
           <button type="button" className="under" aria-pressed={editing} onClick={() => edit(!editing)}>
-            {editing ? "Done" : "Edit"}
+            {editing ? tr("Done") : tr("Edit")}
           </button>
           <button
             type="button"
             className="under"
             id="one-delete"
             onClick={async () => {
-              if (!confirm("Delete this collection? Its books will stay in the library.")) return;
+              if (!confirm(tr("Delete this collection? Its books will stay in the library."))) return;
               try {
                 await send(path, "DELETE");
                 void refresh("/collections?");
@@ -101,7 +102,7 @@ export default function Collection() {
               }
             }}
           >
-            Delete collection
+            {tr("Delete collection")}
           </button>
         </div>
       </div>
@@ -124,7 +125,7 @@ export default function Collection() {
                 <button
                   type="button"
                   className="step"
-                  aria-label="Move earlier"
+                  aria-label={tr("Move earlier")}
                   disabled={!i}
                   onClick={() => reorder(i, i - 1)}
                 >
@@ -133,7 +134,7 @@ export default function Collection() {
                 <button
                   type="button"
                   className="step on"
-                  aria-label="Move later"
+                  aria-label={tr("Move later")}
                   disabled={i === books.items.length - 1}
                   onClick={() => reorder(i, i + 1)}
                 >
@@ -160,7 +161,7 @@ export default function Collection() {
                     )
                   }
                 >
-                  Remove
+                  {tr("Remove")}
                 </button>
               </div>
             )}
@@ -172,7 +173,7 @@ export default function Collection() {
           close={() => add(false)}
           select={(book) => {
             add(false);
-            if (books.items.some((b) => b.id === book.id)) return toast("Already in this collection.");
+            if (books.items.some((b) => b.id === book.id)) return toast(tr("Already in this collection."));
             void change<Detail>(
               path,
               (data) => ({

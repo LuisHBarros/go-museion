@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
+import { tr } from "../i18n";
 import { mount } from "./stage";
 import "./reader.css";
 
@@ -17,13 +18,19 @@ export default function Reader() {
   return (
     <main id="screen-read" key={id} ref={root}>
       <div className="rd-bar rd-top">
-        <button type="button" id="read-back" title="Back to the book">
+        <button type="button" id="read-back" title={tr("Back to the book")}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M15 5.500 8.500 12l6.500 6.500" />
           </svg>
           <span id="read-title"></span>
         </button>
-        <button type="button" className="icon" id="read-toc" aria-label="Contents" aria-keyshortcuts="c">
+        <button
+          type="button"
+          className="icon"
+          id="read-toc"
+          aria-label={tr("Contents")}
+          aria-keyshortcuts="c"
+        >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4.300 6.300c5.200-.2 10.300-.1 15.400 0M4.300 12c3.900-.1 7.800-.1 11.700 0M4.300 17.700c4.700-.1 9.400-.1 14 0" />
           </svg>
@@ -32,7 +39,7 @@ export default function Reader() {
           type="button"
           className="icon"
           id="read-mark"
-          aria-label="Bookmark this page"
+          aria-label={tr("Bookmark this page")}
           aria-pressed="false"
           aria-keyshortcuts="b"
         >
@@ -40,7 +47,13 @@ export default function Reader() {
             <path d="M6.800 4.300c3.500-.2 7-.2 10.400 0 .2 5.200.2 10.300 0 15.400L12 15.600l-5.200 4.100c-.2-5.100-.2-10.200 0-15.400z" />
           </svg>
         </button>
-        <button type="button" className="icon" id="read-full" aria-label="Full screen" aria-keyshortcuts="f">
+        <button
+          type="button"
+          className="icon"
+          id="read-full"
+          aria-label={tr("Full screen")}
+          aria-keyshortcuts="f"
+        >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4.300 9.200c-.1-1.700 0-3.300.1-4.900 1.600-.1 3.200-.1 4.800 0M14.800 4.300c1.600-.1 3.200-.1 4.800 0 .1 1.600.2 3.200.1 4.900M19.700 14.800c.1 1.600 0 3.200-.1 4.800-1.600.1-3.200.1-4.800 0M9.200 19.600c-1.600.1-3.200.1-4.800 0-.1-1.600-.2-3.200-.1-4.800" />
           </svg>
@@ -51,26 +64,31 @@ export default function Reader() {
           <div id="read-stage"></div>
         </div>
       </div>
-      <section id="read-strip" aria-label="Pages" hidden></section>
+      <section id="read-strip" aria-label={tr("Pages")} hidden></section>
       <button type="button" id="read-pick" hidden>
-        Add a note
+        {tr("Add a note")}
       </button>
       <p id="read-peek" aria-hidden="true" hidden></p>
       <form id="read-note" hidden>
-        <textarea rows={3} maxLength={1000} placeholder="Your note" aria-label="Your note"></textarea>
+        <textarea
+          rows={3}
+          maxLength={1000}
+          placeholder={tr("Your note")}
+          aria-label={tr("Your note")}
+        ></textarea>
         <div>
           <button type="button" className="under drop">
-            Remove
+            {tr("Remove")}
           </button>
           <button type="submit" className="under">
-            Save
+            {tr("Save")}
           </button>
         </div>
       </form>
       <div className="rd-bar rd-foot">
         <span id="read-where" role="status"></span>
         <div className="rd-slide">
-          <button type="button" className="icon" id="read-left" aria-label="Turn to the left">
+          <button type="button" className="icon" id="read-left" aria-label={tr("Turn to the left")}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M15 5.500 8.500 12l6.500 6.500" />
             </svg>
@@ -85,9 +103,9 @@ export default function Reader() {
               />
             </svg>
             <span id="read-dots" aria-hidden="true"></span>
-            <input type="range" id="read-slide" min="0" defaultValue="0" aria-label="Page" />
+            <input type="range" id="read-slide" min="0" defaultValue="0" aria-label={tr("Page")} />
           </div>
-          <button type="button" className="icon" id="read-right" aria-label="Turn to the right">
+          <button type="button" className="icon" id="read-right" aria-label={tr("Turn to the right")}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="m9 5.500 6.500 6.500L9 18.500" />
             </svg>
@@ -95,40 +113,40 @@ export default function Reader() {
         </div>
         <p id="read-how"></p>
       </div>
-      <section id="read-end" aria-label="The end" hidden>
-        <h2 className="inkin">The end</h2>
+      <section id="read-end" aria-label={tr("The end")} hidden>
+        <h2 className="inkin">{tr("The end")}</h2>
         <ul id="read-next"></ul>
         <button type="button" className="pill">
-          <span>Back to the book</span>
+          <span>{tr("Back to the book")}</span>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m9 5.500 6.500 6.500L9 18.500" />
           </svg>
         </button>
         <div className="also-do">
           <button type="button" className="under" id="read-again">
-            Read it again
+            {tr("Read it again")}
           </button>
           <button type="button" className="under" id="read-close">
-            Back to the last page
+            {tr("Back to the last page")}
           </button>
         </div>
       </section>
       <div id="read-none" hidden>
         <p></p>
         <button type="button" className="pill">
-          <span>Try again</span>
+          <span>{tr("Try again")}</span>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m9 5.500 6.500 6.500L9 18.500" />
           </svg>
         </button>
       </div>
       <dialog id="toc" aria-labelledby="toc-title">
-        <button type="button" className="close" id="toc-close" aria-label="Close">
+        <button type="button" className="close" id="toc-close" aria-label={tr("Close")}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m6 6 12 12M18 6 6 18" />
           </svg>
         </button>
-        <h2 id="toc-title">Book map</h2>
+        <h2 id="toc-title">{tr("Book map")}</h2>
         <ol id="toc-list"></ol>
       </dialog>
       <p role="status" id="read-status" />{" "}

@@ -1,8 +1,9 @@
+import { tr } from "../i18n";
 import { el } from "./pages";
 
 export function imageViewer(root: HTMLElement, signal: AbortSignal) {
   const dialog = el("dialog", "image-viewer");
-  dialog.setAttribute("aria-label", "Book image");
+  dialog.setAttribute("aria-label", tr("Book image"));
   const image = el("img");
   image.draggable = false;
   const viewport = el("div", "image-viewport", image);
@@ -28,10 +29,10 @@ export function imageViewer(root: HTMLElement, signal: AbortSignal) {
     b.onclick = action;
     controls.append(b);
   }
-  button("−", "Zoom out", () => draw(scale / 1.5));
-  button("Fit", "Fit image", () => draw(1));
-  button("+", "Zoom in", () => draw(scale * 1.5));
-  button("×", "Close image", () => dialog.close());
+  button("−", tr("Zoom out"), () => draw(scale / 1.5));
+  button(tr("Fit"), tr("Fit image"), () => draw(1));
+  button("+", tr("Zoom in"), () => draw(scale * 1.5));
+  button("×", tr("Close image"), () => dialog.close());
   viewport.onwheel = (e) => {
     e.preventDefault();
     draw(scale * Math.exp(-e.deltaY / 350));

@@ -1,4 +1,5 @@
 import { request } from "../../api/client";
+import { serverMessage, tr } from "../../i18n";
 import { el, webLink } from "../pages";
 import { clean, xml } from "./clean";
 
@@ -10,7 +11,8 @@ async function unpack(path: string, signal: AbortSignal) {
   try {
     return await new Promise<Files>((resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      worker.onmessage = (e) => (typeof e.data === "string" ? reject(new Error(e.data)) : resolve(e.data));
+      worker.onmessage = (e) =>
+        typeof e.data === "string" ? reject(new Error(serverMessage(e.data))) : resolve(e.data);
       worker.onerror = (e) => reject(new Error(e.message));
       worker.postMessage(data, [data]);
     });
@@ -33,7 +35,7 @@ export async function readPackage(path: string, signal: AbortSignal) {
     xml(decode("META-INF/container.xml")).querySelector("rootfile")?.getAttribute("full-path") || "";
   const opf = xml(decode(root));
   const spine = opf.querySelector("spine");
-  if (!spine) throw new Error("No reading order in this book.");
+  if (!spine) throw new Error(tr("No reading order in this book."));
   const prefix = `/${2 * (Array.from(opf.documentElement.children).indexOf(spine) + 1)}`;
   const items = Array.from(opf.querySelectorAll("manifest > item"));
   const resolve = (entry: Element) => relative(root, entry.getAttribute("href") || "");
@@ -63,9 +65,7 @@ export async function readPackage(path: string, signal: AbortSignal) {
         try {
           const fragment = href.includes("#") ? decodeURIComponent(href.slice(href.indexOf("#") + 1)) : "";
           outline.push({ file: key, name: title.trim(), fragment, depth: Math.max(0, depth) });
-        } catch {
-          continue;
-        }
+        } catch {}
       }
     }
   }
@@ -163,11 +163,12 @@ export async function readPackage(path: string, signal: AbortSignal) {
   const css = new Map<string, string>();
   const chapters = Array.from(spine.children).map((ref, i) => {
     const item = items.find((x) => x.getAttribute("id") === ref.getAttribute("idref"));
-    if (!item) throw new Error("Missing chapter.");
+    if (!item) throw new Error(tr("Missing chapter."));
     const name = resolve(item);
     const id = `${prefix}/${2 * (i + 1)}`;
     const doc = xml(decode(name));
-    const title = labels.get(name) || doc.querySelector("h1,h2,title")?.textContent || `Chapter ${i + 1}`;
+    const title =
+      labels.get(name) || doc.querySelector("h1,h2,title")?.textContent || `${tr("Chapter")} ${i + 1}`;
     const flow = el("div", "flow");
     let style = "";
     for (const link of doc.querySelectorAll('link[rel="stylesheet"],style')) {
@@ -201,7 +202,7 @@ export async function readPackage(path: string, signal: AbortSignal) {
     flow.append(body);
     return { id, file: name, name: title, flow, style, offset: 0, count: 1, places: [] as string[] };
   });
-  if (!chapters.length) throw new Error("This book has no chapters.");
+  if (!chapters.length) throw new Error(tr("This book has no chapters."));
   const byFile = new Map(chapters.map((c) => [c.file, c]));
   for (const c of chapters) {
     for (const link of c.flow.querySelectorAll<HTMLAnchorElement>("a[data-ref]")) {

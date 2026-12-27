@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, meQuery, queryClient } from "../api/client";
+import { tr } from "../i18n";
 export const useOwner = () => useQuery(meQuery).data?.role === "sudo";
 export function useData<T>(path: string, enabled = true, staleTime = 30000) {
   return useQuery({ queryKey: [path], queryFn: () => api<T>(path), enabled, staleTime });
@@ -27,7 +28,7 @@ export function send<T>(path: string, method: string, body?: unknown) {
   return api<T>(path, { method, body: body instanceof FormData ? body : JSON.stringify(body) });
 }
 export function report(e: unknown) {
-  toast(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+  toast(e instanceof Error ? e.message : tr("Something went wrong. Please try again."));
 }
 export function useDelayed(text: string) {
   const [value, set] = useState(text);

@@ -2,6 +2,7 @@ import { type InfiniteData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, allPages, api, queryClient, type Schema } from "../api/client";
+import { bookCount, locale, tr } from "../i18n";
 import { burst, draw, erase } from "../motion";
 import { change } from "../ui/changes";
 import { refresh, send, useData, useOwner } from "../ui/data";
@@ -27,8 +28,8 @@ function Keep({ id, close }: { id: number; close: () => void }) {
       "/collections",
     );
   return (
-    <Dialog title="Keep it in" id="keep" close={close}>
-      <h2>Keep it in</h2>
+    <Dialog title={tr("Keep it in")} id="keep" close={close}>
+      <h2>{tr("Keep it in")}</h2>
       <ul id="keep-list">
         {list.data?.items.map((c) => (
           <li key={c.id}>
@@ -45,7 +46,7 @@ function Keep({ id, close }: { id: number; close: () => void }) {
             >
               <span>
                 {c.name}
-                <small>{c.book_count} books</small>
+                <small>{bookCount(c.book_count)}</small>
               </span>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path pathLength="1" d="M5 12.8 9.7 17.7Q14 10 19.3 6" />
@@ -74,14 +75,14 @@ function Keep({ id, close }: { id: number; close: () => void }) {
         }}
       >
         <input
-          aria-label="Name a new collection"
+          aria-label={tr("Name a new collection")}
           name="name"
-          placeholder="Name a new collection"
+          placeholder={tr("Name a new collection")}
           required
           maxLength={100}
         />
         <button type="submit" className="under">
-          Create
+          {tr("Create")}
         </button>
       </form>
       <p className="err" role="alert">
@@ -117,7 +118,7 @@ function Related({ book }: { book: Schema["Book"] }) {
   const books = others.data?.items.filter((b) => b.id !== book.id).slice(0, 6);
   return books?.length ? (
     <section className="also">
-      <h2>{series ? "In this series" : "More by " + by(book)}</h2>
+      <h2>{series ? tr("In this series") : tr("More by ") + by(book)}</h2>
       <Shelf books={books} />
     </section>
   ) : null;
@@ -205,16 +206,16 @@ export default function Book() {
           <p className="by">
             {book.author_ids.map((author, i) => (
               <span key={author}>
-                {i ? ", " : "By "}
+                {i ? ", " : tr("By ")}
                 <Link className="to" to={"/app/library?author=" + author}>
-                  {authors[i] || "Author"}
+                  {authors[i] || tr("Author")}
                 </Link>
               </span>
             ))}
           </p>
           <div className="read">
             <Link className="pill" to={read + (p?.finished ? "?at=" + encodeURIComponent(start) : "")}>
-              {p ? (p.finished ? "Read again" : "Continue reading") : "Start reading"}
+              {p ? (p.finished ? tr("Read again") : tr("Continue reading")) : tr("Start reading")}
               <Arrow />
             </Link>
             {p && <Progress percent={p.percent} />}
@@ -246,34 +247,34 @@ export default function Book() {
                   <path d={heart} />
                 </svg>
               </span>
-              {liked ? "Favorite" : "Add to favorites"}
+              {liked ? tr("Favorite") : tr("Add to favorites")}
             </button>
             <button type="button" onClick={() => setKeep(true)}>
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M4 5h4v14H4zM8 8h4v11H8M18 9v8M14 13h8" />
               </svg>
-              Add to a collection
+              {tr("Add to a collection")}
             </button>
             <div className="etc">
               <button type="button" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-                ••• More
+                {tr("••• More")}
               </button>
               {menu && (
                 <div className="menu">
                   <a href={path + "/file"} download>
-                    Download
+                    {tr("Download")}
                   </a>
                   {!p?.finished && (
                     <button type="button" onClick={() => finish()}>
-                      Mark as finished
+                      {tr("Mark as finished")}
                     </button>
                   )}
                   {p && (
                     <button type="button" onClick={() => finish(true)}>
-                      Clear progress
+                      {tr("Clear progress")}
                     </button>
                   )}
-                  {owner && <Link to={"/app/books/" + id + "/edit"}>Edit the details</Link>}
+                  {owner && <Link to={"/app/books/" + id + "/edit"}>{tr("Edit the details")}</Link>}
                 </div>
               )}
             </div>
@@ -285,25 +286,32 @@ export default function Book() {
             {book.genre_ids.map((g) => (
               <Fact key={g} kind="genre" id={g} />
             ))}
-            {[book.format.toUpperCase(), book.language, book.published_at, book.isbn]
+            {[
+              book.format.toUpperCase(),
+              book.language,
+              book.published_at &&
+                new Date(book.published_at).toLocaleDateString(locale, { timeZone: "UTC" }),
+              book.isbn,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </p>
           {!!bookmarks.data?.items.length && (
             <section id="book-marks">
-              <h2>Your bookmarks</h2>
+              <h2>{tr("Your bookmarks")}</h2>
               <ol>
                 {bookmarks.data.items.map((m) => (
                   <li key={m.id}>
                     <Link className="at under" to={read + "?at=" + encodeURIComponent(m.locator)}>
-                      {Math.round(m.percent * 100)}% read
+                      {Math.round(m.percent * 100)}
+                      {tr("% read")}
                     </Link>
                     <div>
                       {"quote" in m && !!m.quote && <q>{String(m.quote)}</q>}
                       <textarea
                         key={m.note}
-                        aria-label="Bookmark note"
-                        placeholder="Add a note"
+                        aria-label={tr("Bookmark note")}
+                        placeholder={tr("Add a note")}
                         rows={1}
                         maxLength={1000}
                         defaultValue={m.note}
@@ -319,7 +327,7 @@ export default function Book() {
                         erase(e.currentTarget.parentElement!, () => update(m), "var(--bg)");
                       }}
                     >
-                      Remove
+                      {tr("Remove")}
                     </button>
                   </li>
                 ))}
@@ -328,7 +336,7 @@ export default function Book() {
           )}
         </div>
         <div className="face">
-          <Link to={read} aria-label={"Read " + book.title}>
+          <Link to={read} aria-label={tr("Read ") + book.title}>
             <Cover book={book} large />
           </Link>
         </div>

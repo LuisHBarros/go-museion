@@ -1,14 +1,15 @@
 import purify from "dompurify";
+import { tr } from "../../i18n";
 import { numberTree } from "./cfi";
 
 export function xml(data: string) {
   const doc = new DOMParser().parseFromString(data, "application/xml");
-  if (doc.querySelector("parsererror")) throw new Error("Invalid EPUB document.");
+  if (doc.querySelector("parsererror")) throw new Error(tr("Invalid EPUB document."));
   return doc;
 }
 export function clean(doc: Document, spine: string, image: (path: string) => string | undefined) {
   const body = doc.querySelector("body");
-  if (!body) throw new Error("Chapter has no body.");
+  if (!body) throw new Error(tr("Chapter has no body."));
   const index = Array.from(body.parentElement?.children || []).indexOf(body);
   for (const node of body.querySelectorAll("*")) {
     node.removeAttribute("data-cfi");
@@ -119,7 +120,7 @@ export function clean(doc: Document, spine: string, image: (path: string) => str
     ALLOWED_URI_REGEXP: /^blob:/i,
     RETURN_DOM_FRAGMENT: true,
   });
-  if (!safe) throw new Error("Could not read chapter.");
+  if (!safe) throw new Error(tr("Could not read chapter."));
   for (const img of safe.querySelectorAll("img"))
     if (!img.getAttribute("src")?.startsWith("blob:")) img.remove();
   return safe;

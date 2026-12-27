@@ -1,6 +1,7 @@
 import { GlobalWorkerOptions, getDocument, Util } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { pdfAssets, renew } from "../../api/client";
+import { tr } from "../../i18n";
 import { el, type Mark, numbered, type Pages, webLink } from "../pages";
 
 GlobalWorkerOptions.workerSrc = worker;
@@ -61,7 +62,7 @@ export async function pdf(
       page.render({ canvas, viewport }).promise,
     ]);
     const image = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Unable to draw page")))),
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(tr("Unable to draw page"))))),
     );
     canvas.width = 0;
     page.cleanup();
@@ -151,7 +152,7 @@ export async function pdf(
         link.title = link.href;
       } else if (annotation.dest) {
         link.href = "#";
-        link.title = "Go to linked page";
+        link.title = tr("Go to linked page");
         link.onclick = (event) => {
           event.preventDefault();
           void follow(annotation.dest).catch(() => {});
@@ -180,7 +181,7 @@ export async function pdf(
             if (!box.isConnected) return;
             const img = new Image();
             img.src = draw.url;
-            img.alt = `Page ${n + 1}`;
+            img.alt = `${tr("Page")} ${n + 1}`;
             box.replaceChildren(img);
             // The first render discovers the page dimensions and triggers a reflow.
             // Only expose clickable notes once that reflow has replaced the provisional page.
@@ -193,7 +194,7 @@ export async function pdf(
           })
           .catch(() => {
             if (signal.aborted) return;
-            const retry = el("button", "lost", "Try again");
+            const retry = el("button", "lost", tr("Try again"));
             retry.onclick = () => {
               drop(n);
               show();
