@@ -44,6 +44,16 @@ function pinchDirection(scale: number) {
   return scale < 0.83 ? -1 : 0;
 }
 
+function chapterEnd(entries: NonNullable<Pages["contents"]>, start: number) {
+  let end = start + 1;
+  while (entries[end]?.depth) end++;
+  return end;
+}
+function chapterState(index: number, current: number, end: number) {
+  if (index <= current && current < end) return "Here";
+  return index < current ? "Passed" : "Ahead";
+}
+
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
   const back = () => navigate();
   const controller = new AbortController();
@@ -953,15 +963,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       goPage(entry.page);
     };
     return button;
-  }
-  function chapterEnd(entries: NonNullable<Pages["contents"]>, start: number) {
-    let end = start + 1;
-    while (entries[end]?.depth) end++;
-    return end;
-  }
-  function chapterState(index: number, current: number, end: number) {
-    if (index <= current && current < end) return "Here";
-    return index < current ? "Passed" : "Ahead";
   }
   $("read-toc").onclick = () => {
     const entries = pages.contents || [];
