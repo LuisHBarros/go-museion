@@ -5,6 +5,7 @@
 //	server migrate up        apply every pending migration
 //	server migrate down [N]  roll back the last N migrations, 1 by default
 //	server migrate status    list the migrations
+//	server install           set up a server on this machine with Docker Compose
 //	server healthcheck       exit 0 if the server on this machine and its database answer, or 1
 //	server version           print the version, commit and build date
 package main
@@ -12,6 +13,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -20,9 +22,12 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
+	"go-museion/internal/installer"
+	"go-museion/internal/modules/auth"
 	"go-museion/internal/platform/config"
 	"go-museion/internal/platform/migrate"
 	"go-museion/migrations"
@@ -35,8 +40,13 @@ var (
 	date    = ""
 )
 
+// composeFiles are what the installer copies, so that the binary needs no checkout.
+//
+//go:embed compose.yaml compose.postgres.yaml compose.mysql.yaml compose.rustfs.yaml
+var composeFiles embed.FS
+
 // errUsage means the command line is wrong: main prints the usage and exits 2.
-var errUsage = errors.New("usage: server [migrate " + migrate.Usage + " | healthcheck | version]")
+var errUsage = errors.New("usage: server [migrate " + migrate.Usage + " | install | healthcheck | version]")
 
 func init() {
 	// A build from a git checkout without the flags still knows its commit.
@@ -60,6 +70,10 @@ func main() {
 		_, _ = fmt.Fprintln(os.Stderr, errUsage)
 		os.Exit(2)
 	}
+	if _, ok := errors.AsType[installError](err); ok {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if err != nil {
 		slog.Error("museion failed", "err", err)
 		os.Exit(1)
@@ -74,6 +88,8 @@ func command(args []string) error {
 	switch name, args := args[0], args[1:]; {
 	case name == "migrate":
 		return runMigrate(args)
+	case name == "install" && len(args) == 0:
+		return runInstall()
 	case name == "healthcheck" && len(args) == 0:
 		return healthcheck()
 	case name == "version" && len(args) == 0:
@@ -94,6 +110,81 @@ func runMigrate(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return migrate.Run(ctx, cfg.DBOptions(), migrations.Files, os.Stdout, args)
+}
+
+// installError is an error of the installer. It is for the person at the terminal, so
+// main prints it as it is, not as a log line.
+type installError struct{ error }
+
+func (e installError) Unwrap() error { return e.error }
+
+func runInstall() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := installer.Run(ctx, installer.Options{
+		Version:       imageTag(version),
+		Compose:       composeFiles,
+		CheckUsername: checkUsername,
+		CheckEmail:    checkEmail,
+		CheckPassword: checkPassword,
+		Out:           os.Stdout,
+	})
+	if err != nil {
+		return installError{err}
+	}
+	return nil
+}
+
+// imageTag is the tag of the image of this version. The releases have no "v", and a
+// development build takes what was built from master.
+func imageTag(version string) string {
+	if version == "dev" {
+		return "edge"
+	}
+	return strings.TrimPrefix(version, "v")
+}
+
+// The checks ask auth, which needs a whole account: the other values are good ones.
+func checkUsername(username string) error {
+	_, err := auth.NewUser(username, "someone@example.com", "hash", auth.RoleUser)
+	return accountProblem(err)
+}
+
+func checkEmail(email string) error {
+	_, err := auth.NewUser("someone", email, "hash", auth.RoleUser)
+	return accountProblem(err)
+}
+
+func checkPassword(password string) error {
+	return accountProblem(auth.CheckPassword(password))
+}
+
+// accountProblem says an error of auth in words to show under a field.
+func accountProblem(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, problem := range []struct {
+		is   error
+		text string
+	}{
+		{auth.ErrEmptyUsernameOnUser, "type a user name"},
+		{auth.ErrMinUsernameLength, "the user name needs at least 4 characters"},
+		{auth.ErrMaxUsernameLength, "the user name can have 64 characters at most"},
+		{auth.ErrUsernameHasAccent, "the user name cannot have accented letters"},
+		{auth.ErrUsernameSpecialChar, `the user name can only have letters, digits, "_", "." and "-"`},
+		{auth.ErrEmptyEmailOnUser, "type an email address"},
+		{auth.ErrMinEmailLength, "the email address needs at least 10 characters"},
+		{auth.ErrMaxEmailLength, "the email address can have 254 characters at most"},
+		{auth.ErrInvalidEmail, "this is not an email address"},
+		{auth.ErrWeakPassword, "use at least 6 characters, with a letter, a digit and a symbol"},
+		{auth.ErrPasswordTooLong, "the password can have 256 characters at most"},
+	} {
+		if errors.Is(err, problem.is) {
+			return errors.New(problem.text)
+		}
+	}
+	return err
 }
 
 // healthcheckTimeout is longer than the 2 seconds /health/db waits for the database.

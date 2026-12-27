@@ -102,7 +102,7 @@ func (s *Service) verifyAndHash(ctx context.Context, encoded, currentPassword, n
 	if !ok {
 		return "", ErrInvalidCredentials
 	}
-	if err := verifyPasswordStrength(newPassword); err != nil {
+	if err := CheckPassword(newPassword); err != nil {
 		return "", err
 	}
 	return hashPassword(newPassword)
@@ -168,7 +168,7 @@ func (s *Service) checkAccount(ctx context.Context, username, email, password st
 	if address, err = validateEmail(email); err != nil {
 		return "", "", "", err
 	}
-	if err = verifyPasswordStrength(password); err != nil {
+	if err = CheckPassword(password); err != nil {
 		return "", "", "", err
 	}
 	if hash, err = s.hash(ctx, password); err != nil { // argon2id

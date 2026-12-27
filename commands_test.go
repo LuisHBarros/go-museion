@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"go-museion/internal/modules/auth"
 	"go-museion/internal/platform/db"
 )
 
@@ -137,9 +138,66 @@ func TestVersionAndUsage(t *testing.T) {
 	if code, out := runServer(t, []string{"version"}); code != 0 || !strings.HasPrefix(out, "museion dev, commit ") {
 		t.Errorf("version: exit code %d, output %q", code, out)
 	}
-	for _, args := range [][]string{{"serve"}, {"version", "x"}, {"migrate"}, {"migrate", "sideways"}} {
+	for _, args := range [][]string{{"serve"}, {"version", "x"}, {"migrate"}, {"migrate", "sideways"}, {"install", "extra"}} {
 		if code, out := runServer(t, args); code != 2 || !strings.Contains(out, "usage: server [migrate up") {
 			t.Errorf("%v: exit code %d, want 2 and the usage; output:\n%s", args, code, out)
 		}
+	}
+}
+
+// The installer needs a terminal, and says so as plain text, not as a log line.
+func TestInstallWithoutTerminal(t *testing.T) {
+	env := []string{"TERM=dumb", "HOME=" + t.TempDir()}
+	code, out := runServer(t, []string{"install"}, env...)
+	if code != 1 || !strings.Contains(out, "\nthe installer needs a terminal") || strings.Contains(out, "museion failed") {
+		t.Errorf("install: exit code %d, want 1 and a plain line; output:\n%s", code, out)
+	}
+	// Also here, so that the coverage counts it. The input of a test is empty.
+	t.Setenv("TERM", "dumb")
+	t.Setenv("HOME", t.TempDir())
+	err := command([]string{"install"})
+	if _, ok := errors.AsType[installError](err); !ok || !strings.Contains(err.Error(), "needs a terminal") {
+		t.Errorf("command install = %v, want an installError about the terminal", err)
+	}
+}
+
+func TestImageTag(t *testing.T) {
+	for version, want := range map[string]string{"dev": "edge", "v0.1.0": "0.1.0", "0.1.0": "0.1.0", "edge": "edge"} {
+		if got := imageTag(version); got != want {
+			t.Errorf("imageTag(%q) = %q, want %q", version, got, want)
+		}
+	}
+}
+
+func TestAccountChecks(t *testing.T) {
+	tests := []struct {
+		name  string
+		check func(string) error
+		value string
+		want  string // of the error, or empty for none
+	}{
+		{"name", checkUsername, "Ana.Maria", ""},
+		{"no name", checkUsername, "", "type a user name"},
+		{"short name", checkUsername, "ana", "at least 4"},
+		{"long name", checkUsername, strings.Repeat("a", 65), "64"},
+		{"accent", checkUsername, "joão", "accented"},
+		{"space", checkUsername, "ana maria", "letters, digits"},
+		{"email", checkEmail, "ana@example.com", ""},
+		{"no email", checkEmail, "", "type an email"},
+		{"short email", checkEmail, "a@b.pt", "at least 10"},
+		{"long email", checkEmail, strings.Repeat("a", 250) + "@b.pt", "254"},
+		{"not an email", checkEmail, "ana.example.com", "not an email"},
+		{"password", checkPassword, "s3cret!", ""},
+		{"weak password", checkPassword, "password", "a digit and a symbol"},
+		{"long password", checkPassword, strings.Repeat("a1!", 100), "256"},
+	}
+	for _, tt := range tests {
+		err := tt.check(tt.value)
+		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	if err := accountProblem(auth.ErrInvalidRole); !errors.Is(err, auth.ErrInvalidRole) {
+		t.Errorf("an unknown error became %v", err)
 	}
 }

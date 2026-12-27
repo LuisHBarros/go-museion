@@ -107,7 +107,7 @@ func (s *Service) SetDisabled(ctx context.Context, by Actor, id int64, disabled 
 // ResetPassword gives the user a new password and ends all their sessions. The
 // password has to pass the same checks as in Register.
 func (s *Service) ResetPassword(ctx context.Context, by Actor, id int64, password string) error {
-	if err := verifyPasswordStrength(password); err != nil {
+	if err := CheckPassword(password); err != nil {
 		return err
 	}
 	hash, err := s.hash(ctx, password)

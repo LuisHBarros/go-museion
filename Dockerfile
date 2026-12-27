@@ -20,6 +20,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags="-s -w -X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE" -o /app/server .
 RUN mkdir /data
 
+# Only the server, for the binaries of a release, so they come from the same build as the
+# image: docker build --target binary --output type=local,dest=dist .
+FROM scratch AS binary
+COPY --from=builder /app/server /museion
+
+# Last, so it is what a build without --target makes.
 FROM gcr.io/distroless/static:nonroot
 COPY --from=builder /app/server /server
 # Owned by the user below: a new volume gets the owner of the folder it covers.

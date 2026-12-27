@@ -10,34 +10,44 @@ binary in a distroless Docker image.
 
 ## Quick start
 
-You need Docker with Compose. Download `compose.yaml` from the
-[latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into
-an empty folder, then:
+You need Linux and Docker with Compose. The installer is the server binary itself:
 
 ```sh
-docker compose up -d
-docker compose logs server | grep setup_token   # for the first account
-curl localhost:8000/health/db                   # OK, or 503 if the database is down
+url=https://github.com/LuisHBarros/go-museion/releases/latest/download
+curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS   # or museion-linux-arm64
+sha256sum -c --ignore-missing SHA256SUMS
+chmod +x museion-linux-amd64
+./museion-linux-amd64 install
 ```
 
-While the image is private, run `docker login ghcr.io` first, with a token that
-has the `read:packages` scope. See [Deployment](#deployment) for TLS, other
-databases, upgrades and backups, and [Development](#development) to run from source.
+It asks for a folder, the database (SQLite, or PostgreSQL or MySQL, new or existing), the
+data (a volume or a folder), where the books go (with that data, or in object storage with
+the S3 API: [RustFS](https://rustfs.com), which is recommended and which it can start for
+you, Amazon S3 or another service), a folder to import from, the port, whether an HTTPS
+proxy runs on this machine, and the administrator account. After you confirm, it
+writes the compose files into the folder, starts the server and creates the account. The
+server listens on this machine only: for others, see [TLS](#tls). If it stops half way,
+run it again and give the same folder to continue. It takes the keyboard and the mouse; for
+a screen reader, run it with `ACCESSIBLE=1`.
 
-The first user to register becomes the administrator (`sudo`), and needs the
-**setup token**. The server logs it at startup, as `setup_token=...`, while there
-are no users; or choose your own with `SETUP_TOKEN`:
+To do it by hand, download `compose.yaml` from the
+[latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into an empty
+folder and run `docker compose up -d`. The first user to register is the administrator
+(`sudo`) and needs the **setup token**: the server logs it as `setup_token=...` while
+there are no users, or choose it with `SETUP_TOKEN`.
 
 ```sh
+docker compose logs server | grep setup_token
 curl -X POST localhost:8000/auth/register \
   -d '{"username":"admin","email":"admin@example.com","password":"s3cret!","setup_token":"<from the log>"}'
-
 curl -X POST localhost:8000/auth/login \
   -d '{"username":"admin","password":"s3cret!"}'
 # {"token":"...","expires_at":"..."}
 ```
 
-Send the token as `Authorization: Bearer <token>` on every other request.
+Send the token as `Authorization: Bearer <token>` on every other request. See
+[Deployment](#deployment) for databases, upgrades and backups, and
+[Development](#development) to run from source.
 
 ## Architecture
 
@@ -47,12 +57,13 @@ talk to each other through a small `api` package.
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
 api/                        the OpenAPI specification, served at /openapi.yaml
-commands.go                 the subcommands: migrate, healthcheck, version
+commands.go                 the subcommands: install, migrate, healthcheck, version
 cmd/migrate/                runs the migrations of a folder, for development
 migrations/                 SQL for sqlite, postgres and mysql, built into the server
 deploy/prometheus/          alert rules
-compose.yaml                deployment with SQLite; also compose.postgres.yaml and compose.mysql.yaml
+compose.yaml                deployment with SQLite; also compose.{postgres,mysql,rustfs}.yaml
 internal/
+  installer/                sets up a Docker Compose deployment from questions in the terminal
   modules/
     auth/                   users, roles, sessions, auth middleware
       api/                  what other modules may use of auth (the current user, the audit log)
@@ -716,6 +727,25 @@ set `DB_PASSWORD` in `.env` and pass both files to every command:
 docker compose -f compose.yaml -f compose.postgres.yaml up -d   # or compose.mysql.yaml
 ```
 
+For object storage next to the server, `compose.rustfs.yaml` adds
+[RustFS](https://rustfs.com) and a container that makes the bucket `museion`. The image is
+about 1.1 GB, and no port of it is published. Set `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` in `.env`, which become its keys, add the file, and then make S3
+active in the web app, with the bucket `museion`, the endpoint `http://rustfs:9000` and
+`path_style` (see [Storage](#storage)):
+
+```sh
+docker compose -f compose.yaml -f compose.rustfs.yaml up -d
+```
+
+The containers reach the machine that runs them as `host.docker.internal`: give that name,
+not `localhost`, for a database or an object storage on the same machine. It must accept
+connections from Docker containers, not only on `127.0.0.1`.
+
+The installer writes `compose.yaml`, the files of a database and of RustFS in containers, a
+`compose.override.yaml` when your answers need one, and `.env`. `.env` holds the secrets:
+keep it private, and keep a copy with the backup.
+
 Settings go in a `.env` file next to it:
 
 | Variable          | Default     | Description                                      |
@@ -724,6 +754,8 @@ Settings go in a `.env` file next to it:
 | `MUSEION_BIND`    | `127.0.0.1` | Address to listen on                             |
 | `MUSEION_PORT`    | `8000`      | Port to listen on                                |
 | `DB_PASSWORD`     | —           | Password of the database server; not for SQLite  |
+| `MUSEION_RUSTFS_DATA` | `rustfs` | Volume or folder of the data of RustFS          |
+| `MUSEION_RUSTFS_USER` | `10001:10001` | User of RustFS; it must own that folder    |
 
 `SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`, `UPLOAD_MAX_CONCURRENT`,
 `MIN_FREE_DISK_MB`, `LIBRARY_MAX_GB`, `LIBRARY_PATHS`, `SCAN_INTERVAL`, `LOG_FORMAT`,
@@ -773,6 +805,10 @@ a version, such as `1.4.2`, never moves.
 docker compose pull && docker compose up -d
 ```
 
+In a folder that the installer made, first set `MUSEION_VERSION` in `.env` and replace
+`compose.yaml` (and those of the database and of RustFS) by those of the new release, but
+not `compose.override.yaml`.
+
 `migrate` runs before the new server starts. If it fails, `docker compose logs migrate`
 says why, and the new version does not serve requests.
 
@@ -799,7 +835,9 @@ whole migration, so there is nothing to restore.
 
 With PostgreSQL or MySQL, first make every command below use both compose files:
 `export COMPOSE_FILE=compose.yaml:compose.postgres.yaml`, or `compose.mysql.yaml`. Add
-your `compose.override.yaml` to the list if you have one.
+your `compose.override.yaml` to the list if you have one. A folder that the installer
+made needs no `export`: its `.env` already names the files, and the export would
+override it.
 
 Stop the server, as a copy of a SQLite file in use can be broken, and copy the `data`
 volume:
@@ -889,6 +927,30 @@ copied the files that you want to keep.
 
 With S3, also bring back the objects that were deleted since, from the backup of the
 bucket or from its versions. The rest is the same.
+
+### Backing up RustFS
+
+With `compose.rustfs.yaml`, the bucket is RustFS's volume or folder. Copy it at the same
+time as the rest of the backup, with the server stopped:
+
+```sh
+docker compose stop server rustfs
+docker run --rm --volumes-from "$(docker compose ps -aq rustfs)" -v "$PWD:/backup" \
+  alpine tar czf /backup/museion-rustfs.tar.gz -C /data .
+docker compose up -d
+```
+
+To restore it, along with the rest:
+
+```sh
+docker compose stop server rustfs
+docker compose create rustfs   # makes the volume on a new machine
+docker run --rm --volumes-from "$(docker compose ps -aq rustfs)" -v "$PWD:/backup" alpine sh -c '
+  tar tzf /backup/museion-rustfs.tar.gz > /dev/null &&
+  find /data -mindepth 1 -delete &&
+  tar xzf /backup/museion-rustfs.tar.gz -C /data'
+docker compose up -d
+```
 
 ### Monitoring
 
@@ -1006,6 +1068,7 @@ The binary has its own commands, for a server without the repository:
 | Command                                   | Does                                            |
 |-------------------------------------------|-------------------------------------------------|
 | `server`                                  | Serves the API                                  |
+| `server install`                          | Sets up a server here with Docker Compose       |
 | `server migrate up`, `down [N]`, `status` | Applies, rolls back or lists the migrations     |
 | `server healthcheck`                      | Exits 0 if the server on this machine and its database answer, or 1 |
 | `server version`                          | Prints the version, commit and build date       |
@@ -1021,6 +1084,7 @@ make migrate-down  # roll back the last one (N=3 for three)
 make loadtest      # load tests (build tag loadtest)
 make alerts        # check the Prometheus alert rules (needs Docker)
 make smoke         # build the image and check it with compose (DB=postgres or mysql)
+make install-test  # run the installer (needs Docker and an image tagged install-test)
 ```
 
 The S3 tests run against a real S3-compatible service only when
@@ -1068,13 +1132,14 @@ audit log, unless it is under `/library/`. An answer that is hard to provoke her
 CI runs `tidy-check`, `lint`, `cover-check` (with the S3 tests) and `build` on
 every push and PR, runs the tests on Postgres and MySQL and checks that none of
 the `Dialect` ones was skipped, builds the Docker image for
-`amd64` and `arm64`, runs `scripts/smoke.sh` on it with each database, and runs the load
-tests nightly.
+`amd64` and `arm64`, runs `scripts/smoke.sh` on it with each database and
+`make install-test`, and runs the load tests nightly.
 
 ### Releases
 
 A push to `master` publishes the `edge` image. A tag publishes a version, once CI has
-passed, and creates its GitHub release with the compose files:
+passed, and creates its GitHub release with the compose files, the binaries
+`museion-linux-amd64` and `museion-linux-arm64`, and their `SHA256SUMS`:
 
 ```sh
 git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
@@ -1089,3 +1154,7 @@ docker build --pull -t museion .
 docker run --rm -v museion-data:/data museion migrate up
 docker run -p 127.0.0.1:8000:8000 -v museion-data:/data museion
 ```
+
+## License
+
+[MIT](LICENSE).
