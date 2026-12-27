@@ -32,7 +32,7 @@ There is no tested number to promise. Your disk or bucket is the first limit, an
 
 ## Which languages does it speak?
 
-The app speaks English, Português and Español. It follows your browser, and you can change it in the menu under your name. This manual is in English.
+The app speaks English, Português and Español. It follows your browser, and you can change it in the menu under your name. This manual is in the same three languages.
 
 ## I come from Calibre. What happens?
 

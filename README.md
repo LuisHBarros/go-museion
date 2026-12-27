@@ -43,7 +43,7 @@ To read on other devices, the library needs HTTPS: see [TLS](docs/reference/depl
 
 | You want to | Read |
 |---|---|
-| Use Museion, or run a library | the manual, in [`manual/`](manual/content/en/manual/index.md) |
+| Use Museion, or run a library | the manual, in [English](manual/content/en/manual/index.md), [Português](manual/content/pt/manual/index.md) or [Español](manual/content/es/manual/index.md) |
 | Write a program that talks to it | [the API part of the manual](manual/content/en/api/index.md) and [`api/openapi.yaml`](api/openapi.yaml) |
 | Change Museion itself | [the workshop part of the manual](manual/content/en/workshop/index.md) |
 | Look something up | [the reference](docs/reference/README.md) |

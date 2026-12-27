@@ -72,3 +72,11 @@ make lint
 ```
 
 Break the rule on purpose once and see it complain. A rule that never fired may never fire. If a pattern cannot express the mistake, write a test or a script in `scripts/` instead.
+
+## Translate a chapter
+
+The manual is in English, Portuguese and Spanish. A translation is a file with the same name in the folder of its language, such as `manual/content/pt/manual/install.md`. Without one, the site shows the English chapter and says so. The reference is in English only.
+
+`make manual` compares each translation with the English chapter. The code, the sections, the pictures and the addresses of the links must be the same, so a command cannot be right in one language and old in another. When you change one of these in English, change it in the other languages too.
+
+Use the words that the app shows. They are in `web/src/messages.ts`.

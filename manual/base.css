@@ -135,6 +135,36 @@ h3 {
   fill: currentColor;
 }
 
+#languages {
+  position: absolute;
+  inset: 62px var(--side) auto auto;
+  min-width: 170px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 20px 60px -10px rgb(20 22 21 / 0.34);
+}
+#languages a {
+  display: block;
+  padding: 9px 14px;
+  border-radius: 11px;
+  font-size: 15px;
+  text-decoration: none;
+}
+#languages a:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+#languages [aria-current]::after {
+  content: "✓";
+  float: right;
+}
+.only {
+  margin-top: 18px;
+  color: var(--soft);
+}
+
 .desk {
   display: grid;
   grid-template-columns: 230px minmax(0, 720px) 190px;
