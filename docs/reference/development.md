@@ -20,6 +20,7 @@ image it is `/server`; `make build` writes it to `bin/museion`.
 | Command                                   | Does                                            |
 |-------------------------------------------|-------------------------------------------------|
 | `server`                                  | Serves the API and the web app                  |
+| `server install`                          | Sets up a server here with Docker Compose       |
 | `server migrate up`, `down [N]`, `status` | Applies, rolls back or lists the migrations     |
 | `server healthcheck`                      | Exits 0 if the server on this machine and its database answer, or 1 |
 | `server version`                          | Prints the version, commit and build date       |
@@ -45,6 +46,7 @@ make migrate-down  # roll back the last one (N=3 for three)
 make loadtest      # load tests (build tag loadtest)
 make alerts        # check the Prometheus alert rules (needs Docker)
 make smoke         # build the image and check it with compose (DB=postgres or mysql)
+make install-test  # run the installer (needs Docker and an image tagged install-test)
 ```
 
 `make lint` skips golangci-lint, with only a message, if it is not installed. To build
@@ -116,7 +118,7 @@ Some things must change together:
 
 - A new or changed route: [`api/openapi.yaml`](../../api/openapi.yaml), the tests above,
   the [route tables](routes.md) and the Bruno collection in [`bruno/`](../../bruno).
-- A new package: the [project tree](architecture.md#project-tree) (`make lint-readme`).
+- A new package: the [project tree](architecture.md#project-tree) (`make lint-tree`).
 - A new environment variable: [`.env.example`](../../.env.example), the compose files
   (`make lint-deploy`) and [Configuration](configuration.md).
 - A new direct dependency: the `depguard` allow list in [`.golangci.yml`](../../.golangci.yml).
@@ -132,15 +134,17 @@ on version tags and nightly. It:
 - runs `tidy-check`, `lint`, `alerts`, `cover-check` (with the S3 tests) and `build`;
 - runs the tests on Postgres and MySQL and checks that none of the `Dialect` ones was skipped;
 - builds the Docker image for `amd64` and `arm64`;
-- runs `scripts/smoke.sh` on the image with each database, and checks that it starts on `arm64`.
+- runs `scripts/smoke.sh` on the image with each database, and checks that it starts on `arm64`;
+- runs `make install-test`, the installer against Docker.
 
 The load tests run only in the nightly run, or when the workflow is started by hand.
 
 ## Releases
 
 A push to `master` publishes the `edge` image. A tag publishes a version, once CI has
-passed, and creates its GitHub release with the compose files and upgrade notes, which
-list the new migrations:
+passed, and creates its GitHub release with the compose files, the binaries `museion-linux-amd64`
+and `museion-linux-arm64`, their `SHA256SUMS` and upgrade notes, which list the new
+migrations:
 
 ```sh
 git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0

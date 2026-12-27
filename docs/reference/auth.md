@@ -51,6 +51,9 @@ The answers that show books (book lists and books, collections, favorites and "C
 
 ## First account
 
+`museion install` creates this account itself, from your answers: see
+[Compose](deployment.md#compose). By hand:
+
 - The first account needs the setup token, so a stranger who finds a new server first can't become its `sudo`. Without it, `POST /auth/register` answers `403`.
 - If `SETUP_TOKEN` is empty, the server makes a token and writes it to the log. That token is only in memory: each restart logs a new one. Set `SETUP_TOKEN` (at least 16 characters) when several instances share a database.
 - Once an account exists, the token does nothing.

@@ -10,7 +10,9 @@ on SQLite, PostgreSQL and MySQL.
 
 With PostgreSQL or MySQL, first make every command below use both compose files:
 `export COMPOSE_FILE=compose.yaml:compose.postgres.yaml`, or `compose.mysql.yaml`. Add
-your `compose.override.yaml` to the list if you have one.
+your `compose.override.yaml` to the list if you have one. A folder that the installer
+made needs no `export`: its `.env` already names the files, and the export would
+override it.
 
 Stop the server, as a copy of a SQLite file in use can be broken, and copy the `data`
 volume:
@@ -100,3 +102,27 @@ copied the files that you want to keep.
 
 With S3, also bring back the objects that were deleted since, from the backup of the
 bucket or from its versions. The rest is the same.
+
+## Backing up RustFS
+
+With `compose.rustfs.yaml`, the bucket is RustFS's volume or folder. Copy it at the same
+time as the rest of the backup, with the server stopped:
+
+```sh
+docker compose stop server rustfs
+docker run --rm --volumes-from "$(docker compose ps -aq rustfs)" -v "$PWD:/backup" \
+  alpine tar czf /backup/museion-rustfs.tar.gz -C /data .
+docker compose up -d
+```
+
+To restore it, along with the rest:
+
+```sh
+docker compose stop server rustfs
+docker compose create rustfs   # makes the volume on a new machine
+docker run --rm --volumes-from "$(docker compose ps -aq rustfs)" -v "$PWD:/backup" alpine sh -c '
+  tar tzf /backup/museion-rustfs.tar.gz > /dev/null &&
+  find /data -mindepth 1 -delete &&
+  tar xzf /backup/museion-rustfs.tar.gz -C /data'
+docker compose up -d
+```

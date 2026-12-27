@@ -156,8 +156,8 @@ func TestVerifyPasswordStrength(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := verifyPasswordStrength(tt.password); !errors.Is(err, tt.want) {
-				t.Errorf("verifyPasswordStrength(%q) = %v, want %v", tt.password, err, tt.want)
+			if err := CheckPassword(tt.password); !errors.Is(err, tt.want) {
+				t.Errorf("CheckPassword(%q) = %v, want %v", tt.password, err, tt.want)
 			}
 		})
 	}

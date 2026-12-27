@@ -11,13 +11,14 @@ talk to each other through a small `api` package.
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
 api/                        the OpenAPI specification, served at /openapi.yaml
-commands.go                 the subcommands: migrate, healthcheck, version
+commands.go                 the subcommands: install, migrate, healthcheck, version
 cmd/migrate/                runs the migrations of a folder, for development
 migrations/                 SQL for sqlite, postgres and mysql, built into the server
 deploy/prometheus/          alert rules
-compose.yaml                deployment with SQLite; also compose.postgres.yaml and compose.mysql.yaml
+compose.yaml                deployment with SQLite; also compose.{postgres,mysql,rustfs}.yaml
 Dockerfile                  builds the web app and the binary into a distroless image
 internal/
+  installer/                sets up a Docker Compose deployment from questions in the terminal
   modules/
     auth/                   users, roles, sessions, signed links, audit log, auth middleware
       api/                  what other modules may use of auth (the current user, the audit log, signed links)

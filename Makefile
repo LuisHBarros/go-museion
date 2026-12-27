@@ -5,7 +5,7 @@ DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/g
 PROMETHEUS := prom/prometheus:v3.17.0
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules lint-tree lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
+.PHONY: help start build lint lint-modules lint-tree lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke install-test migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -74,6 +74,10 @@ alerts: ## Check the Prometheus alert rules and run their tests
 smoke: ## Build the image and check it with the compose files (DB=postgres or mysql)
 	docker build --pull -t museion:smoke .
 	./scripts/smoke.sh museion:smoke $(or $(DB),sqlite)
+
+# The image is built by whoever runs this, as CI does.
+install-test: ## Run the installer against Docker; needs the image ghcr.io/luishbarros/go-museion:install-test
+	go test ./internal/installer -tags=installtest -run TestInstall -count=1 -parallel 3 -timeout 15m -v
 
 migrate-up: ## Apply all pending migrations to the .env database
 	go run ./cmd/migrate up

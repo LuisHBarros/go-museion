@@ -1,0 +1,65 @@
+# Adds RustFS, an object storage with the S3 API, next to the server. Set
+# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in .env, then:
+#
+#   docker compose -f compose.yaml -f compose.rustfs.yaml up -d
+#
+# and pick S3 in Settings in the web app, with the bucket museion, the endpoint
+# http://rustfs:9000 and path-style addresses. RustFS publishes no port: only the
+# containers of this project reach it.
+services:
+  server:
+    depends_on:
+      bucket: {condition: service_completed_successfully}
+
+  rustfs:
+    image: &rustfs rustfs/rustfs:1.1.0
+    environment: &keys
+      RUSTFS_ACCESS_KEY: ${AWS_ACCESS_KEY_ID:?set it in .env}
+      RUSTFS_SECRET_KEY: ${AWS_SECRET_ACCESS_KEY:?set it in .env}
+      RUSTFS_CONSOLE_ENABLE: "false"
+    # A Docker volume, or a folder of this machine that its user can write in.
+    user: "${MUSEION_RUSTFS_USER:-10001:10001}"
+    volumes: ["${MUSEION_RUSTFS_DATA:-rustfs}:/data"]
+    tmpfs: ["/tmp:mode=1777", "/logs:mode=1777"]
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, http://127.0.0.1:9000/health/ready]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 30s
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: local}
+
+  # Makes the bucket of the books, once. Running it again changes nothing.
+  bucket:
+    image: *rustfs
+    environment: *keys
+    # The keys reach curl on its input: an argument is visible to every process.
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        status=$$(printf '%s:%s' "$$RUSTFS_ACCESS_KEY" "$$RUSTFS_SECRET_KEY" |
+          sed 's/[\\"]/\\&/g; s/.*/user = "&"/' |
+          curl -sS --config - --aws-sigv4 aws:amz:us-east-1:s3 -X PUT \
+            --retry 5 --retry-connrefused -o /dev/null -w '%{http_code}' http://rustfs:9000/museion)
+        # 409: it is there already.
+        case $$status in
+          200 | 409) ;;
+          *) echo "could not make the bucket: RustFS answered $$status" >&2; exit 1 ;;
+        esac
+    # The image declares a volume there: without this, each new container leaves one behind.
+    tmpfs: [/data]
+    depends_on:
+      rustfs: {condition: service_healthy}
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: local}
+
+volumes:
+  rustfs:

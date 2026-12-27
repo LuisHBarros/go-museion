@@ -17,6 +17,21 @@ Before 1.0 there is no `0` tag, and a minor version may break the API.
 
 ## Compose
 
+`museion install`, the binary of a release run on the server's machine (Linux), sets this
+up from questions in the terminal. It asks for a folder, the database (SQLite, or
+PostgreSQL or MySQL, new or existing), the data (a volume or a folder), where the books go
+(with that data, or in object storage with the S3 API: [RustFS](https://rustfs.com), which
+is recommended and which it can start for you, Amazon S3 or another service), a folder to
+import from, the port, whether an HTTPS proxy runs on this machine, and the administrator
+account. After you confirm, it writes the files, starts the server and creates the account.
+If it stops half way, run it again and give the same folder to continue. It takes the
+keyboard and the mouse; for a screen reader, run it with `ACCESSIBLE=1`.
+
+It writes `compose.yaml`, the files of a database and of RustFS in containers, a
+`compose.override.yaml` when your answers need one, and `.env`. `.env` holds the secrets:
+keep it private, and keep a copy with the backup. The rest of this section does the same by
+hand.
+
 [`compose.yaml`](../../compose.yaml) runs SQLite. Each release has the compose files
 attached. Start the server with:
 
@@ -38,6 +53,21 @@ both files to every command:
 docker compose -f compose.yaml -f compose.postgres.yaml up -d   # or compose.mysql.yaml
 ```
 
+For object storage next to the server,
+[`compose.rustfs.yaml`](../../compose.rustfs.yaml) adds [RustFS](https://rustfs.com) and a
+container that makes the bucket `museion`. The image is about 1.1 GB, and no port of it is
+published. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `.env`, which become its
+keys, add the file, and then make S3 active in the web app, with the bucket `museion`, the
+endpoint `http://rustfs:9000` and `path_style` (see [Storage](storage.md)):
+
+```sh
+docker compose -f compose.yaml -f compose.rustfs.yaml up -d
+```
+
+The containers reach the machine that runs them as `host.docker.internal`: give that name,
+not `localhost`, for a database or an object storage on the same machine. It must accept
+connections from Docker containers, not only on `127.0.0.1`.
+
 Settings go in a `.env` file next to it:
 
 | Variable          | Default     | Description                                      |
@@ -46,6 +76,8 @@ Settings go in a `.env` file next to it:
 | `MUSEION_BIND`    | `127.0.0.1` | Address to listen on                             |
 | `MUSEION_PORT`    | `8000`      | Port to listen on                                |
 | `DB_PASSWORD`     | —           | Password of the database server; not for SQLite  |
+| `MUSEION_RUSTFS_DATA` | `rustfs` | Volume or folder of the data of RustFS          |
+| `MUSEION_RUSTFS_USER` | `10001:10001` | User of RustFS; it must own that folder    |
 
 `SETUP_TOKEN`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `UPLOAD_MAX_MB`, `UPLOAD_MAX_CONCURRENT`,
 `MIN_FREE_DISK_MB`, `LIBRARY_MAX_GB`, `LIBRARY_PATHS`, `SCAN_INTERVAL`, `LOG_FORMAT`,
@@ -105,6 +137,10 @@ a version, such as `1.4.2`, never moves.
 ```sh
 docker compose pull && docker compose up -d
 ```
+
+In a folder that the installer made, first set `MUSEION_VERSION` in `.env` and replace
+`compose.yaml` (and those of the database and of RustFS) by those of the new release, but
+not `compose.override.yaml`.
 
 `migrate` runs before the new server starts. If it fails, `docker compose logs migrate`
 says why, and the new version does not serve requests. The server never migrates by

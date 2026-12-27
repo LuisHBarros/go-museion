@@ -23,18 +23,32 @@ machine of yours, and opens them in the browser of any other.
 
 ## Quick start
 
-You need [Docker with Compose](https://docs.docker.com/compose/install/). Download
-`compose.yaml` from the
-[latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into an
-empty folder. While the image is private, run `docker login ghcr.io` first, with a token
-that has the `read:packages` scope. Then:
+You need Linux and [Docker with Compose](https://docs.docker.com/compose/install/). The
+installer is the server binary itself:
+
+```sh
+url=https://github.com/LuisHBarros/go-museion/releases/latest/download
+curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS   # or museion-linux-arm64
+sha256sum -c --ignore-missing SHA256SUMS
+chmod +x museion-linux-amd64
+./museion-linux-amd64 install
+```
+
+While the image is private, run `docker login ghcr.io` first, with a token that has the
+`read:packages` scope. The installer asks where the books and the database go, writes the
+compose files, starts the server and creates your account. See
+[Compose](docs/reference/deployment.md#compose) for what it asks and writes.
+
+To do it by hand instead, download `compose.yaml` from the
+[latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into an empty
+folder. Then:
 
 ```sh
 docker compose up -d
 docker compose logs server | grep setup_token   # for the first account
 ```
 
-Open `http://localhost:8000` on the same machine, choose *Set up this library* and paste
+Then open `http://localhost:8000` on the same machine, choose *Set up this library* and paste
 the token. That first account owns the library: it adds the books and the other people.
 
 To read on other devices, the library needs HTTPS: see [TLS](docs/reference/deployment.md#tls).
@@ -68,3 +82,7 @@ To see the manual as a site, with Node 26:
 ```sh
 make manual manual-serve   # http://localhost:8080
 ```
+
+## License
+
+[MIT](LICENSE).

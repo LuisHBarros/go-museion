@@ -2,6 +2,8 @@
 
 Three commands, and your library is running. You need [Docker with Compose](https://docs.docker.com/compose/install/), and an empty folder.
 
+On Linux, the installer can do all of this for you, account included: see [Compose](../../../../docs/reference/deployment.md#compose). To do it by hand:
+
 ## Start the server
 
 Download `compose.yaml` from the [latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into the folder. Then, in that folder:
