@@ -127,9 +127,23 @@ in it. The app has `/` and everything under `/app/`, which all answer `index.htm
 route for each of its other files, such as `/assets/main-1a2b.js`. Any other path belongs
 to the API, so a wrong one still answers `404`, or `405` for a wrong method.
 
-The app is not in this repository yet, and the server works without it: with no
-`index.html` in `web/dist`, it has the API only. Its build will write to `web/dist`,
-which git ignores, and has to run before `make build`.
+Use Node 26 for development. Run `make web build` to embed the browser app in
+`bin/museion`. The Docker build includes this step automatically. The server needs
+no Node runtime. With a clean checkout, `make build` alone produces an API-only binary.
+
+For an existing installation, apply migrations 0018 and 0019 before starting the
+new binary. Previously issued signed links need to be refreshed.
+
+For local development, run `make migrate-up` and `make start`, then
+`cd web && npm ci && npm run dev` in another terminal. Open the localhost URL
+printed by Vite. It proxies the API to port 8000. Use HTTPS outside localhost
+because the browser session uses a secure cookie. WebKit may also need HTTPS
+on localhost. The browser tests use a temporary certificate generated with OpenSSL.
+
+Run `make web-check` for generated API types, Biome, unit tests and compressed
+size limits. After changing the schema, run `cd web && npm ci --prefix tools && npm run types`.
+For browser tests, run `make web build`, then `cd web && npx playwright install --with-deps && npx playwright test`.
+The tests start the binary on port 38764 with a temporary SQLite database.
 
 ### Layers inside a module
 
@@ -183,7 +197,8 @@ Started by `main.go` and stopped cleanly on `SIGINT`/`SIGTERM`:
   argon2id (tuned for small machines).
 - Login returns a random opaque token, valid for the session length in the
   [server options](#server-options) (**3 hours** by default). Only its SHA-256
-  is stored. Changing the length affects new sessions only.
+  is stored. New sessions renew when less than half their lifetime remains,
+  up to 30 days after login. Changing the length affects new sessions only.
 - A browser can ask for the token in a **cookie** instead, with `"cookie": true` in the
   login. The cookie is `HttpOnly`, `Secure` and `SameSite=Strict`, so scripts cannot read
   it and other sites cannot use it. Requests with it that are not a `GET` also need the
@@ -446,7 +461,7 @@ Errors: `400` invalid input, `404` not found, `409` duplicate or still in use.
 ### Reader
 
 Book list and detail
-responses include relative `file_url` and `cover_url` links valid for one hour.
+responses include relative `file_url` and `cover_url` links valid for one to two hours.
 `cover_url` is left out while the book has no cover: it is made shortly after the import,
 and some files have none.
 Use these as returned, including `uid`, `exp` and `sig`, or use a Bearer token.
@@ -507,9 +522,10 @@ of 500. Metadata edits update it in the same transaction.
 | PUT    | `/collections/{id}/order`         | 🔑   | `{book_ids}`          | `204`; the ids must be exactly the books of the collection |
 
 A collection is `{id, name, description, book_count, created_at, updated_at}`.
+Collection lists also return up to four signed covers in `cover_urls`.
 With `GET /collections?contains={bookId}` each one also has `contains`, whether it
 holds that book. Books are summaries: `{id, title, slug, format, authors, cover_url}`, with
-the names of the authors. `cover_url` is a signed link valid for one hour, left out
+the names of the authors. `cover_url` is a signed link valid for one to two hours, left out
 if the book has no cover.
 
 Errors: `400` invalid input, `404` no such collection or book, `409` name taken,
@@ -545,13 +561,16 @@ Errors: `400` invalid percent or locator, `404` no such book, `429` too many sav
 | Method | Path                                          | Auth | Body                       | Response             |
 |--------|-----------------------------------------------|------|----------------------------|----------------------|
 | GET    | `/library/books/{id}/bookmarks`               | 🔑   | —                          | `200 {items, total}`, from the start of the book to its end (`?limit=100&offset=0`) |
-| POST   | `/library/books/{id}/bookmarks`               | 🔑   | `{locator, percent, note}` | `201` bookmark       |
-| PUT    | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | `{note}`, required; `""` erases it | `200` bookmark |
+| POST   | `/library/books/{id}/bookmarks`               | 🔑   | `{locator, percent, note, quote}` | `201` bookmark       |
+| PUT    | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | `{note, quote}` with `note` required | `200` bookmark |
 | DELETE | `/library/books/{id}/bookmarks/{bookmarkId}`  | 🔑   | —                          | `204`                |
 
-A bookmark is `{id, book_id, locator, percent, note, created_at, updated_at}`.
+A bookmark is `{id, book_id, locator, percent, note, quote, created_at, updated_at}`.
+The optional `quote` stores the selected passage. Both it and the note allow up
+to 1,000 characters. Omitting `quote` on update preserves the passage. Send
+an empty string to clear either field.
 
-Errors: `400` invalid percent, locator or note, `404` no such book, or no such
+Errors: `400` invalid percent, locator, note or quote, `404` no such book, or no such
 bookmark of yours in it, `422` the limit is reached.
 
 ### Ingest
