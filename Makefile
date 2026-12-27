@@ -5,7 +5,7 @@ DEADCODE := golang.org/x/tools/cmd/deadcode@v0.53.0 # same version as in tools/g
 PROMETHEUS := prom/prometheus:v3.17.0
 
 .DEFAULT_GOAL := help
-.PHONY: help start build lint lint-modules lint-readme lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke migrate-up migrate-down
+.PHONY: help start build lint lint-modules lint-tree lint-deploy test-scripts deadcode vuln tidy-check test cover-check loadtest alerts smoke install-test migrate-up migrate-down
 
 help: ## Show the available targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-14s %s\n", $$1, $$2}'
@@ -16,7 +16,7 @@ start: ## Run the server (reads .env)
 build: ## Build the server binary into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) .
 
-lint: lint-modules lint-readme lint-deploy test-scripts deadcode vuln ## gofmt, go vet, module boundaries, README tree, deploy files, scripts, dead code, govulncheck and golangci-lint, like CI
+lint: lint-modules lint-tree lint-deploy test-scripts deadcode vuln ## gofmt, go vet, module boundaries, project tree, deploy files, scripts, dead code, govulncheck and golangci-lint, like CI
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
 	go vet ./...
 	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; \
@@ -25,8 +25,8 @@ lint: lint-modules lint-readme lint-deploy test-scripts deadcode vuln ## gofmt, 
 lint-modules: ## Fail if a module imports another module outside its api package
 	@./scripts/check-modules.sh
 
-lint-readme: ## Fail if the project tree in the README does not match the packages
-	@./scripts/check-readme.sh
+lint-tree: ## Fail if the project tree in docs/reference/architecture.md does not match the packages
+	@./scripts/check-tree.sh
 
 lint-deploy: ## Check the compose files, the Dockerfile and the workflows
 	@./scripts/check-deploy.sh
@@ -75,6 +75,10 @@ smoke: ## Build the image and check it with the compose files (DB=postgres or my
 	docker build --pull -t museion:smoke .
 	./scripts/smoke.sh museion:smoke $(or $(DB),sqlite)
 
+# The image is built by whoever runs this, as CI does.
+install-test: ## Run the installer against Docker; needs the image ghcr.io/luishbarros/go-museion:install-test
+	go test ./internal/installer -tags=installtest -run TestInstall -count=1 -parallel 3 -timeout 15m -v
+
 migrate-up: ## Apply all pending migrations to the .env database
 	go run ./cmd/migrate up
 
@@ -88,7 +92,21 @@ web: ## Build browser assets before make build
 web-dev: ## Run Vite with an API proxy to localhost:8000
 	cd web && npm run dev
 
-web-check: ## Verify API types, lint, tests and compressed bundle sizes
+web-check: ## Verify API types, lint (also of the manual), tests and compressed bundle sizes
 	cd web && npm ci && npm ci --prefix tools && npm run types
 	git diff --exit-code -- web/src/api/schema.d.ts
 	cd web && npm run check
+	cd manual && ../web/node_modules/.bin/biome check .
+
+.PHONY: manual manual-check manual-serve manual-shots
+manual: ## Build the manual into manual/dist; fails on a broken link or a missing picture
+	cd manual && npm ci --ignore-scripts && npm run build
+
+manual-check: ## Fail if a page of the manual or the reference names a route that does not exist
+	node manual/check.mjs
+
+manual-serve: ## Show the built manual on http://localhost:8080
+	cd manual && npm run serve
+
+manual-shots: ## Take the pictures of the manual again (needs make web build, and Playwright's Chromium)
+	node manual/shots.mjs

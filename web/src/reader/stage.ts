@@ -854,10 +854,21 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     redraw();
     preview();
   }
+  // Drawing the pages again between the press and the release would lose a click on a link.
+  let pressed = false;
+  for (const event of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const)
+    window.addEventListener(
+      event,
+      (e) => {
+        pressed = e.buttons === 1;
+      },
+      { signal, capture: true },
+    );
   function reflow() {
     if (signal.aborted) return;
     clearTimeout(layoutTimer);
-    layoutTimer = window.setTimeout(() => (turning && !turning.idle ? reflow() : rebuild()), 100);
+    const busy = () => pressed || (turning && !turning.idle);
+    layoutTimer = window.setTimeout(() => (busy() ? reflow() : rebuild()), 100);
   }
   function theEnd() {
     if (ended || !count) return;

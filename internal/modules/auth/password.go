@@ -83,7 +83,9 @@ func verifyPassword(password, encoded string) (bool, error) {
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
-func verifyPasswordStrength(password string) error {
+// CheckPassword returns why password cannot be that of an account: ErrWeakPassword or
+// ErrPasswordTooLong, or nil. The installer asks it while the password is typed.
+func CheckPassword(password string) error {
 	var letter, digit, symbol bool
 	for _, l := range password {
 		switch {

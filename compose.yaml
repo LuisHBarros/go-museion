@@ -3,8 +3,9 @@
 #   docker compose up -d
 #   docker compose logs server    # has the setup token for the first account
 #
-# Settings go in a .env file next to this one; the README lists them. For a database
-# server, add compose.postgres.yaml or compose.mysql.yaml.
+# Settings go in a .env file next to this one; docs/reference/configuration.md in the
+# repository lists them. For a database server, add compose.postgres.yaml or
+# compose.mysql.yaml.
 services:
   migrate:
     image: &image ghcr.io/luishbarros/go-museion:${MUSEION_VERSION:-latest}
@@ -32,6 +33,9 @@ services:
       AWS_SECRET_ACCESS_KEY:
       AWS_REGION:
     volumes: [data:/data]
+    # So that a database or an object storage on this machine can be reached from the
+    # containers, as host.docker.internal.
+    extra_hosts: &host ["host.docker.internal:host-gateway"]
     # On MySQL a migration that has started runs to its end: cut in half, it needs the
     # backup. The other databases stop at once.
     stop_grace_period: 10m
@@ -48,6 +52,7 @@ services:
       - data:/data
       # To import a folder, mount it read-only and set LIBRARY_PATHS=/library in .env.
       # - /path/to/books:/library:ro
+    extra_hosts: *host
     # Only this machine can connect: put a reverse proxy with TLS in front.
     ports: ["${MUSEION_BIND:-127.0.0.1}:${MUSEION_PORT:-8000}:8000"]
     depends_on:
