@@ -27,10 +27,10 @@ async function choices(kind: Kind) {
     if (!page.items.length || items.length >= page.total) return items;
   }
 }
-function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
+function Names({ kind, ids }: Readonly<{ kind: Kind; ids: number[] }>) {
   const path = "/library/" + kind;
-  const [picked, set] = useState(ids);
-  const [text, write] = useState("");
+  const [picked, setPicked] = useState(ids);
+  const [text, setText] = useState("");
   const [creating, setCreating] = useState(false);
   const name = text.trim();
   const search = name.toLowerCase();
@@ -39,8 +39,8 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
   const available =
     options.data?.filter((x) => !picked.includes(x.id) && x.name.toLowerCase().includes(search)) ?? [];
   const take = (item: Named) => {
-    set((current) => (kind === "series" || kind === "publishers" ? [item.id] : [...current, item.id]));
-    write("");
+    setPicked((current) => (kind === "series" || kind === "publishers" ? [item.id] : [...current, item.id]));
+    setText("");
   };
   async function create() {
     if (!name || exact || creating) return;
@@ -62,7 +62,11 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
         {picked.map((id) => (
           <span key={id}>
             <input type="hidden" name={kind} value={id} />
-            <button type="button" className="name-in" onClick={() => set(picked.filter((i) => i !== id))}>
+            <button
+              type="button"
+              className="name-in"
+              onClick={() => setPicked(picked.filter((i) => i !== id))}
+            >
               {options.data?.find((o) => o.id === id)?.name ?? id} ×
             </button>
           </span>
@@ -73,7 +77,7 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
           readOnly={creating}
           placeholder={tr("Type a name")}
           id={kind}
-          onChange={(e) => write(e.target.value)}
+          onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter") {
@@ -83,7 +87,7 @@ function Names({ kind, ids }: { kind: Kind; ids: number[] }) {
               if (!match) void create();
               else if (!picked.includes(match.id)) take(match);
             }
-            if (e.key === "Escape") write("");
+            if (e.key === "Escape") setText("");
           }}
         />
       </div>
@@ -176,7 +180,8 @@ export default function Edit() {
         <div className="pair">
           <div className="f">
             <label>
-              {tr("Language")} <input name="language" defaultValue={book.language} maxLength={35} />
+              {tr("Language")}
+              <input name="language" defaultValue={book.language} maxLength={35} />
             </label>
           </div>
           <div className="f">

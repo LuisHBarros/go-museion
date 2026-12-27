@@ -1,0 +1,11 @@
+language js(typescript, jsx)
+
+or {
+  `$react.useEffect($arguments)`,
+  `$react.useLayoutEffect($arguments)`
+} as $call where {
+  register_diagnostic(
+    span = $call,
+    message = "Use an event handler, callback ref, or external store subscription instead of a React effect."
+  )
+}

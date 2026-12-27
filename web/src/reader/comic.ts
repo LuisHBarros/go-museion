@@ -34,7 +34,7 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
     const promise = new Promise<HTMLImageElement>((resolve, reject) => {
       queue.push(() => {
         active++;
-        load(n)
+        void load(n)
           .then(resolve, reject)
           .finally(() => {
             active--;
@@ -44,7 +44,7 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
       next();
     });
     cache.set(n, promise);
-    promise.catch(() => cache.delete(n));
+    void promise.catch(() => cache.delete(n));
     return promise;
   }
   return {
@@ -69,11 +69,11 @@ export async function comic(path: string, signal: AbortSignal, resize: () => voi
       return box;
     },
     preview(indices) {
-      for (const n of indices) get(n);
+      for (const n of indices) void get(n);
       for (const [n, img] of cache)
         if (!indices.includes(n)) {
           cache.delete(n);
-          img.then(
+          void img.then(
             (i) => {
               URL.revokeObjectURL(i.src);
               urls.delete(i.src);

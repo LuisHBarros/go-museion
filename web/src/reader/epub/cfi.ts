@@ -8,7 +8,7 @@ export function numberTree(root: Element, path: string) {
       numberTree(child as Element, `${path}/${step}`);
     } else if (child.nodeType === 3 && child.textContent) {
       const span = root.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "span");
-      span.setAttribute("data-cfi", `${path}/${step + 1}`);
+      span.dataset.cfi = `${path}/${step + 1}`;
       child.replaceWith(span);
       span.append(child);
     }
@@ -46,8 +46,22 @@ function point(step: string) {
   const m = /^(\/\d+\/\d+!(?:\/\d+)+)(?::(\d+))?$/.exec(step);
   if (m) return { path: m[1], offset: Number(m[2] || 0) };
 }
+function withoutAssertions(cfi: string) {
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < cfi.length) {
+    const open = cfi.indexOf("[", cursor);
+    if (open === -1) break;
+    const close = cfi.indexOf("]", open + 1);
+    if (close === -1) break;
+    parts.push(cfi.slice(cursor, open));
+    cursor = close + 1;
+  }
+  parts.push(cfi.slice(cursor));
+  return parts.join("");
+}
 export function parse(cfi: string) {
-  const content = /^(?:cfi:)?epubcfi\(([^)]+)\)$/.exec(cfi.replace(/\[[^\]]*\]/g, ""))?.[1];
+  const content = /^(?:cfi:)?epubcfi\(([^)]+)\)$/.exec(withoutAssertions(cfi))?.[1];
   if (!content) return;
   const [base, start, end, extra] = content.split(",");
   if (extra !== undefined || !!start !== !!end) return;

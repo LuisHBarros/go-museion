@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Auth } from "../Auth";
 import { setupQuery } from "../api/client";
@@ -13,8 +13,8 @@ export default function Intro() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = params.get("next");
-  const [mode, set] = useState(next ? "login" : "");
-  useEffect(animateIntro, []);
+  const [mode, setMode] = useState(next ? "login" : "");
+  const intro = useCallback((node: HTMLDivElement | null) => (node ? animateIntro() : undefined), []);
   const setup = data?.needs_setup;
   const entryLabel = setup ? tr("Set up this library") : tr("Sign in");
   function button(float = false) {
@@ -25,7 +25,10 @@ export default function Intro() {
         className={float ? "pill float" : "pill"}
         disabled={!data && !error}
         data-open
-        onClick={() => (error ? refetch() : set(setup ? "register" : "login"))}
+        onClick={() => {
+          if (error) void refetch();
+          else setMode(setup ? "register" : "login");
+        }}
       >
         <span>{error ? tr("Try again") : entryLabel}</span>
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -39,7 +42,7 @@ export default function Intro() {
     if (setup) return tr("This library is new and has no accounts yet.");
     if (data?.registration_open) {
       return (
-        <button type="button" className="under" data-open onClick={() => set("register")}>
+        <button type="button" className="under" data-open onClick={() => setMode("register")}>
           {tr("New here? Create an account")}
         </button>
       );
@@ -48,7 +51,7 @@ export default function Intro() {
   }
   const foot = <p className="foot">{accountHint()}</p>;
   return (
-    <div id="intro">
+    <div id="intro" ref={intro}>
       <header>
         <a className="brand" href="#top">
           {data?.server_name || "Museion"}
@@ -61,7 +64,7 @@ export default function Intro() {
             className="under"
             id="top-in"
             data-open
-            onClick={() => set("login")}
+            onClick={() => setMode("login")}
           >
             {tr("Sign in")}
           </button>
@@ -85,7 +88,7 @@ export default function Intro() {
         <Auth
           setup={data}
           creating={setup || mode === "register"}
-          cancel={() => set("")}
+          cancel={() => setMode("")}
           done={() => navigate(next?.startsWith("/app/") ? next : "/app/", { replace: true })}
         />
       )}

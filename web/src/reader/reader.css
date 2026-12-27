@@ -38,9 +38,11 @@
   left: 0;
   right: 0;
   z-index: 4;
-  transition:
-    opacity 0.3s,
-    transform 0.45s cubic-bezier(0.2, 0.8, 0.3, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      opacity 0.3s,
+      transform 0.45s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
 }
 .rd-top {
   top: 0;
@@ -88,7 +90,9 @@
   width: 22px;
   height: 22px;
   flex: none;
-  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.3, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
 }
 #read-back:hover svg {
   transform: translateX(-4px);
@@ -99,7 +103,9 @@
   white-space: nowrap;
 }
 #read-mark path {
-  transition: fill 0.25s;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: fill 0.25s;
+  }
 }
 #read-mark[aria-pressed="true"] path {
   fill: #f2b93b;
@@ -148,7 +154,9 @@
   stroke-width: 3;
   stroke-dasharray: 1 2;
   stroke-dashoffset: 1;
-  transition: stroke-dashoffset 0.45s cubic-bezier(0.3, 0.8, 0.3, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: stroke-dashoffset 0.45s cubic-bezier(0.3, 0.8, 0.3, 1);
+  }
 }
 .rd-line[data-dir="rtl"] svg {
   transform: scaleX(-1);
@@ -169,7 +177,9 @@
   height: 16px;
   border-radius: 50%;
   background: var(--ink);
-  transition: transform 0.2s cubic-bezier(0.2, 1.4, 0.4, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.2s cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
 }
 .rd-line input::-moz-range-thumb {
   width: 16px;
@@ -239,7 +249,9 @@
   width: 100%;
   height: 100%;
   -webkit-user-drag: none;
-  transition: opacity 0.25s;
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity 0.25s;
+  }
 }
 .pg.l img,
 .pg.r img {
@@ -259,7 +271,9 @@
   place-items: center;
   font: 40px var(--serif);
   color: #b9b19d;
-  animation: breathe 1.4s infinite alternate ease-in-out;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: breathe 1.4s infinite alternate ease-in-out;
+  }
 }
 @keyframes breathe {
   from {
@@ -442,7 +456,9 @@
 }
 #read-lens,
 #read-strip {
-  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
 }
 .over .rd-foot {
   opacity: 0;
@@ -747,7 +763,9 @@
   cursor: pointer;
   background: linear-gradient(#f2b93b, #f2b93b) 0 92% / 100% 2px no-repeat;
   outline-offset: 2px;
-  transition: background-size 0.36s cubic-bezier(0.5, 0, 0.3, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-size 0.36s cubic-bezier(0.5, 0, 0.3, 1);
+  }
 }
 .noted.lit {
   background-size: 100% 4px;
@@ -767,7 +785,9 @@
 }
 button.ribbon {
   padding: 0;
-  transition: height 0.3s cubic-bezier(0.2, 1.4, 0.4, 1);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: height 0.3s cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
 }
 button.ribbon:hover {
   height: 84px;

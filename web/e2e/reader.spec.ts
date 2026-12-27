@@ -289,8 +289,10 @@ test("publisher styles, image zoom and wheel navigation", async ({ page }) => {
   await expect(where).toHaveText("Page 1 of 5");
   await page.mouse.wheel(0, 120);
   await expect(where).toHaveText("Page 2 of 5");
-  await page.waitForTimeout(400);
-  await page.mouse.wheel(0, -120);
+  await expect(async () => {
+    await page.mouse.wheel(0, -120);
+    await expect(where).toHaveText("Page 1 of 5", { timeout: 200 });
+  }).toPass({ timeout: 3000 });
   await expect(where).toHaveText("Page 1 of 5");
   await page.keyboard.press("c");
   await expect(page.locator("#toc-list .chapter")).toHaveCount(5);

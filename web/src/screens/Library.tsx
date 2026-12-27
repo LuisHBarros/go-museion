@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { Schema } from "../api/client";
 import { bookCount, tr } from "../i18n";
@@ -28,11 +28,13 @@ const sorts: Record<string, string> = {
   newest: tr("newest first"),
   series: tr("in reading order"),
 };
-function Filter({ field, update }: { field: Field; update: (name: string, value: string) => void }) {
+function Filter({
+  field,
+  update,
+}: Readonly<{ field: Field; update: (name: string, value: string) => void }>) {
   const [params] = useSearchParams();
-  const [open, set] = useState(false);
-  const [search, find] = useState("");
-  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const simple = field === "format" || field === "sort";
   const value = params.getAll(field).join(",") || (field === "sort" && params.has("series") ? "series" : "");
   const path = simple ? "" : "/library/" + filters[field];
@@ -45,36 +47,37 @@ function Filter({ field, update }: { field: Field; update: (name: string, value:
   const choices = field === "format" ? formats : filterChoices;
   const label = Object.hasOwn(choices, value) ? choices[value] : (current.data?.name ?? defaults[field]);
   const close = () => {
-    set(false);
-    find("");
+    setOpen(false);
+    setSearch("");
   };
-  useEffect(() => {
-    if (!open) return;
-    const box = anchor.current!.getBoundingClientRect();
-    const picker = document.getElementById("picker")!;
-    picker.style.left = Math.max(16, Math.min(box.left - 26, innerWidth - 346)) + "px";
-    picker.style.top = Math.max(16, Math.min(box.bottom + 6, innerHeight - 456)) + "px";
-  }, [open]);
+  const [position, setPosition] = useState({ left: 16, top: 16 });
+  function openPicker(button: HTMLButtonElement) {
+    const box = button.getBoundingClientRect();
+    setPosition({
+      left: Math.max(16, Math.min(box.left - 26, innerWidth - 346)),
+      top: Math.max(16, Math.min(box.bottom + 6, innerHeight - 456)),
+    });
+    setOpen(true);
+  }
   return (
     <span>
       <button
         type="button"
         aria-label={tr(field) + " · " + label}
         aria-haspopup="dialog"
-        ref={anchor}
-        onClick={() => set(true)}
+        onClick={(e) => openPicker(e.currentTarget)}
       >
         {label}
       </button>
       {open && (
-        <Dialog id="picker" title={tr(field)} close={close}>
+        <Dialog id="picker" title={tr(field)} close={close} style={position}>
           {!simple && (
             <input
               id="picker-q"
               aria-label={tr("Find ") + tr(field)}
               placeholder={tr("Find ") + tr(field)}
               value={search}
-              onChange={(e) => find(e.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
             />
           )}
           <div id="picker-list">

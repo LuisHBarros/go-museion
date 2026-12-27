@@ -74,17 +74,17 @@ describe("bookmarks", () => {
       close() {},
     };
     const notify = vi.fn();
-    const { edit } = notes(
+    const { edit } = notes({
       root,
-      "/book",
-      () => pages,
+      path: "/book",
+      get: () => pages,
       marks,
-      () => 0,
-      () => [0],
-      vi.fn(),
+      first: () => 0,
+      shown: () => [0],
+      redraw: vi.fn(),
       notify,
-      ctrl.signal,
-    );
+      signal: ctrl.signal,
+    });
     return {
       toggle: () => root.querySelector("button")?.click(),
       dispose: () => ctrl.abort(),

@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import "../styles/collections.css";
-export function Fan({ urls = [] }: { urls?: (string | undefined)[] }) {
+export function Fan({ urls = [] }: Readonly<{ urls?: (string | undefined)[] }>) {
   const list = urls.length ? urls : [undefined, undefined, undefined];
   return (
     <span className={urls.length ? "fan" : "fan blank"} aria-hidden="true">

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 import { tr } from "../i18n";
 import "../styles/admin.css";
-export function Rooms({ children }: { children: ReactNode }) {
+export function Rooms({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <main id="screen-admin">
       <h1 className="only-read">{tr("Manage the library")}</h1>

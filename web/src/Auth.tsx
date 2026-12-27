@@ -1,4 +1,4 @@
-import { type SubmitEvent, useEffect, useRef, useState } from "react";
+import { type SubmitEvent, useCallback, useState } from "react";
 import { ApiError, login, meQuery, queryClient, register, type Schema } from "./api/client";
 import { tr } from "./i18n";
 import { formText } from "./ui/forms";
@@ -46,21 +46,18 @@ export function Auth({
   done,
   cancel,
   user,
-}: {
+}: Readonly<{
   setup?: Schema["Setup"];
   creating?: boolean;
   done: () => void;
   cancel: () => void;
   user?: Schema["User"];
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
+}>) {
+  const dialog = useCallback((node: HTMLDialogElement | null) => node?.showModal(), []);
   const [fresh, setFresh] = useState(creating);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const first = setup?.needs_setup && fresh;
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
   async function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -181,23 +178,29 @@ export function Auth({
 
 type Renewal = { resolve: () => void; reject: (error: Error) => void };
 export function SessionDialog() {
-  const [pending, set] = useState<Renewal>();
-  useEffect(() => {
-    const handle = (e: Event) => set((e as CustomEvent).detail);
+  const [pending, setPending] = useState<Renewal>();
+  const listen = useCallback((node: HTMLSpanElement | null) => {
+    if (!node) return;
+    const handle = (e: Event) => setPending((e as CustomEvent<Renewal>).detail);
     window.addEventListener("signin", handle);
     return () => window.removeEventListener("signin", handle);
   }, []);
-  return pending ? (
-    <Auth
-      user={queryClient.getQueryData(meQuery.queryKey)}
-      done={() => {
-        pending.resolve();
-        set(undefined);
-      }}
-      cancel={() => {
-        pending.reject(new ApiError(401, tr("Please sign in to continue.")));
-        set(undefined);
-      }}
-    />
-  ) : null;
+  return (
+    <>
+      <span hidden ref={listen} />
+      {pending && (
+        <Auth
+          user={queryClient.getQueryData(meQuery.queryKey)}
+          done={() => {
+            pending.resolve();
+            setPending(undefined);
+          }}
+          cancel={() => {
+            pending.reject(new ApiError(401, tr("Please sign in to continue.")));
+            setPending(undefined);
+          }}
+        />
+      )}
+    </>
+  );
 }

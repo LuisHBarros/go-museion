@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { meQuery, type Schema } from "../api/client";
 import { locale, tr } from "../i18n";
-import { refresh, report, send, toast, useDelayed, usePages } from "../ui/data";
+import { refresh, report, send, toast, useDelayedSearch, usePages } from "../ui/data";
 import { Dialog, More, State } from "../ui/parts";
 import { Rooms } from "../ui/Rooms";
 
@@ -13,12 +13,12 @@ function activity(user: Schema["AdminUser"]) {
 }
 export default function People() {
   const me = useQuery(meQuery);
-  const [q, set] = useState("");
-  const [dialog, open] = useState<Schema["AdminUser"] | "new">();
+  const { text: q, query, input, change } = useDelayedSearch();
+  const [dialog, setDialog] = useState<Schema["AdminUser"] | "new">();
   const [error, setError] = useState("");
-  const list = usePages<Schema["AdminUser"]>("/admin/users?limit=60&q=" + encodeURIComponent(useDelayed(q)));
+  const list = usePages<Schema["AdminUser"]>("/admin/users?limit=60&q=" + encodeURIComponent(query));
   const close = () => {
-    open(undefined);
+    setDialog(undefined);
     setError("");
   };
   async function update(user: Schema["AdminUser"], field: string, value?: boolean | string) {
@@ -46,9 +46,10 @@ export default function People() {
           aria-label={tr("Find a person")}
           placeholder={tr("Name or email")}
           value={q}
-          onChange={(e) => set(e.target.value)}
+          ref={input}
+          onChange={(e) => change(e.target.value)}
         />
-        <button type="button" className="pill" onClick={() => open("new")}>
+        <button type="button" className="pill" onClick={() => setDialog("new")}>
           {tr("Add a person")}
         </button>
       </div>
@@ -78,7 +79,7 @@ export default function People() {
                   <span>{tr("You")}</span>
                 ) : (
                   <div className="actions">
-                    <button type="button" className="under" onClick={() => open(user)}>
+                    <button type="button" className="under" onClick={() => setDialog(user)}>
                       {tr("Reset password")}
                     </button>
                     <button

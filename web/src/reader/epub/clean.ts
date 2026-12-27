@@ -7,37 +7,42 @@ export function xml(data: string) {
   if (doc.querySelector("parsererror")) throw new Error(tr("Invalid EPUB document."));
   return doc;
 }
+function prepareElement(node: Element) {
+  // Generic XML nodes do not expose dataset. Strip reader-owned attributes there too.
+  if (!(node instanceof HTMLElement || node instanceof SVGElement)) {
+    for (const attribute of ["data-cfi", "data-ref", "data-anchor"]) node.removeAttribute(attribute);
+    return;
+  }
+  delete node.dataset.cfi;
+  delete node.dataset.ref;
+  delete node.dataset.anchor;
+  const anchor = node.getAttribute("id") || node.getAttribute("name");
+  if (anchor) node.dataset.anchor = anchor;
+  if (node.localName !== "a") return;
+  const href = node.getAttribute("href")?.trim();
+  if (href) node.dataset.ref = href;
+}
+
+function replaceImage(node: Element, asset: (path: string) => string | undefined) {
+  const path = node.getAttribute("src") || node.getAttribute("href") || node.getAttribute("xlink:href") || "";
+  const url = asset(path);
+  if (!url) {
+    node.removeAttribute("src");
+    return;
+  }
+  const img = node.ownerDocument.createElementNS("http://www.w3.org/1999/xhtml", "img");
+  img.setAttribute("src", url);
+  img.setAttribute("alt", node.getAttribute("alt") || "");
+  const target = node.parentElement?.localName === "svg" ? node.parentElement : node;
+  target.replaceWith(img);
+}
 export function clean(doc: Document, spine: string, image: (path: string) => string | undefined) {
   const body = doc.querySelector("body");
   if (!body) throw new Error(tr("Chapter has no body."));
   const index = Array.from(body.parentElement?.children || []).indexOf(body);
   for (const node of body.querySelectorAll("*")) {
-    if (node instanceof HTMLElement || node instanceof SVGElement) {
-      delete node.dataset.cfi;
-      delete node.dataset.ref;
-      delete node.dataset.anchor;
-    } else {
-      // Generic XML elements do not expose dataset.
-      for (const attribute of ["data-cfi", "data-ref", "data-anchor"]) node.removeAttribute(attribute);
-    }
-    const anchor = node.getAttribute("id") || node.getAttribute("name");
-    if (anchor) node.setAttribute("data-anchor", anchor);
-    const href = node.localName === "a" && node.getAttribute("href")?.trim();
-    if (href) node.setAttribute("data-ref", href);
-    if (node.localName === "image" || node.localName === "img") {
-      const link = image(
-        node.getAttribute("src") || node.getAttribute("href") || node.getAttribute("xlink:href") || "",
-      );
-      if (!link) {
-        node.removeAttribute("src");
-        continue;
-      }
-      const img = doc.createElementNS("http://www.w3.org/1999/xhtml", "img");
-      img.setAttribute("src", link);
-      img.setAttribute("alt", node.getAttribute("alt") || "");
-      if (node.parentElement?.localName === "svg") node.parentElement.replaceWith(img);
-      else node.replaceWith(img);
-    }
+    prepareElement(node);
+    if (node.localName === "image" || node.localName === "img") replaceImage(node, image);
   }
   numberTree(body, `${spine}!/${2 * (index + 1)}`);
   const safe = purify.sanitize(body.innerHTML, {

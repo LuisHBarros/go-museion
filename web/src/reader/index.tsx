@@ -1,20 +1,23 @@
-import { useEffect, useRef } from "react";
+import { useCallback } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { tr } from "../i18n";
 import { mount } from "./stage";
 import "./reader.css";
 
 export default function Reader() {
-  const root = useRef<HTMLElement>(null);
   const id = Number(useParams().id);
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  useEffect(() => {
-    if (root.current)
-      return mount(root.current, id, search.get("at"), (next) =>
-        navigate(next ? `/app/books/${next}/read` : `/app/books/${id}`),
-      );
-  }, [id, search, navigate]);
+  const goal = search.get("at");
+  const root = useCallback(
+    (node: HTMLElement | null) => {
+      if (node)
+        return mount(node, id, goal, (next) =>
+          navigate(next ? `/app/books/${next}/read` : `/app/books/${id}`),
+        );
+    },
+    [id, goal, navigate],
+  );
   return (
     <main id="screen-read" key={id} ref={root}>
       <div className="rd-bar rd-top">

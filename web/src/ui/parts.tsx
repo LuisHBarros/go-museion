@@ -1,8 +1,8 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState, ViewTransition } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useRef, useState, ViewTransition } from "react";
 import { Link } from "react-router";
 import { api, queryClient, type Schema } from "../api/client";
 import { tr } from "../i18n";
-import { useData, useDelayed } from "./data";
+import { useData, useDelayedSearch } from "./data";
 export type Volume = Schema["BookSummary"] | Schema["Book"];
 export const by = (book: Volume) => book.authors?.join(", ") ?? "";
 export function Cover({
@@ -10,34 +10,34 @@ export function Cover({
   large = false,
   lazy = false,
   fly = true,
-}: {
+}: Readonly<{
   book: Volume;
   large?: boolean;
   lazy?: boolean;
   fly?: boolean;
-}) {
-  const [retry, set] = useState<string | null>();
+}>) {
+  const [retry, setRetry] = useState<string | null>();
   const src = retry === undefined ? book.cover_url : retry;
+  const separator = src?.includes("?") ? "&" : "?";
+  const srcSet = large && src ? `${src} 300w, ${src}${separator}size=600 600w` : undefined;
   const content = (
     <span className="cover">
       {src ? (
         <img
           src={src}
-          srcSet={
-            large ? src + " 300w, " + src + (src.includes("?") ? "&" : "?") + "size=600 600w" : undefined
-          }
+          srcSet={srcSet}
           sizes={large ? "(max-width:700px) 70vw, 430px" : undefined}
           width="300"
           height="450"
           loading={lazy ? "lazy" : "eager"}
           alt=""
           onError={async () => {
-            if (retry !== undefined) return set(null);
+            if (retry !== undefined) return setRetry(null);
             try {
               const b = await api<Volume>("/library/books/" + book.id);
-              set(b.cover_url && b.cover_url !== src ? b.cover_url : null);
+              setRetry(b.cover_url && b.cover_url !== src ? b.cover_url : null);
             } catch {
-              set(null);
+              setRetry(null);
             }
           }}
         />
@@ -125,20 +125,23 @@ export function Dialog({
   title,
   children,
   close,
+  style,
 }: Readonly<{
   id?: string;
   title: string;
   children: ReactNode;
   close: () => void;
+  style?: CSSProperties;
 }>) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
+  const ref = useCallback((node: HTMLDialogElement | null) => {
+    if (!node) return;
+    node.showModal();
   }, []);
   return (
     <dialog
       ref={ref}
       id={id}
+      style={style}
       aria-label={title}
       onCancel={close}
       onPointerDown={(e) => {
@@ -159,29 +162,26 @@ export function Search({
   close,
   select,
 }: Readonly<{ close: () => void; select?: (b: Schema["Book"]) => void }>) {
-  const [text, set] = useState("");
-  const q = useDelayed(text);
+  const { text, query: q, input, change } = useDelayedSearch();
   const valid = [...q].length >= 2;
   const results = useData<Schema["BookList"]>("/library/books?limit=15&q=" + encodeURIComponent(q), valid);
+  const summary = results.data ? results.data.total + tr(" results") : tr("Searching…");
+  const status = results.error?.message ?? summary;
   return (
     <Dialog title={tr("Search the library")} close={close} id="find">
       <div id="find-form">
         <input
           id="find-q"
+          ref={input}
           aria-label={tr("Search the library")}
           type="search"
           placeholder={tr("Search the library")}
           maxLength={100}
           value={text}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => change(e.target.value)}
         />
       </div>
-      <output id="find-note">
-        {!valid
-          ? tr("Type at least two letters.")
-          : (results.error?.message ??
-            (results.data ? results.data.total + tr(" results") : tr("Searching…")))}
-      </output>
+      <output id="find-note">{valid ? status : tr("Type at least two letters.")}</output>
       <ul id="found">
         {results.data?.items.map((b) => {
           const row = (
@@ -214,7 +214,7 @@ export function Search({
     </Dialog>
   );
 }
-export function State({ query }: { query: { error: Error | null; refetch: () => unknown } }) {
+export function State({ query }: Readonly<{ query: { error: Error | null; refetch: () => unknown } }>) {
   return (
     <section className="none">
       {query.error ? (
@@ -234,9 +234,9 @@ export function State({ query }: { query: { error: Error | null; refetch: () => 
 }
 export function More({
   query,
-}: {
+}: Readonly<{
   query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown };
-}) {
+}>) {
   return query.hasNextPage ? (
     <div className="all">
       <button

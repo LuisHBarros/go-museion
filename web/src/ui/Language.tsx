@@ -1,12 +1,12 @@
 import brazil from "flag-icons/flags/4x3/br.svg?no-inline";
 import spain from "flag-icons/flags/4x3/es.svg?no-inline";
 import unitedStates from "flag-icons/flags/4x3/us.svg?no-inline";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { language, languages, switchLanguage, tr } from "../i18n";
 
 const flags = { en: unitedStates, pt: brazil, es: spain } satisfies Record<keyof typeof languages, string>;
 
-function Flag({ code }: { code: keyof typeof languages }) {
+function Flag({ code }: Readonly<{ code: keyof typeof languages }>) {
   return <img className="language-flag" src={flags[code]} alt="" width="24" height="18" />;
 }
 
@@ -15,17 +15,20 @@ export function Language() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLFieldSetElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const id = useId();
-  useEffect(() => {
-    if (!open) return;
-    list.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
-    function outside(e: PointerEvent) {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
-  }, [open]);
+  const attachMenu = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    node.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    const controller = new AbortController();
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (!root.current?.contains(event.target as Node)) setOpen(false);
+      },
+      { signal: controller.signal },
+    );
+    return () => controller.abort();
+  }, []);
   function close() {
     setOpen(false);
     trigger.current?.focus();
@@ -68,7 +71,7 @@ export function Language() {
       </button>
       <div
         id={id}
-        ref={list}
+        ref={open ? attachMenu : undefined}
         className="language-list"
         role="menu"
         aria-label={tr("Language")}
@@ -90,7 +93,7 @@ export function Language() {
               }
               if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
               event.preventDefault();
-              const items = Array.from(list.current?.querySelectorAll("button") ?? []);
+              const items = Array.from(event.currentTarget.parentElement?.querySelectorAll("button") ?? []);
               const index = items.indexOf(event.currentTarget);
               let next = index + (event.key === "ArrowUp" ? -1 : 1);
               if (event.key === "Home") next = 0;

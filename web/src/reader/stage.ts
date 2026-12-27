@@ -39,6 +39,11 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
 const papers = ["white", "cream", "black", "publisher"];
 
+function pinchDirection(scale: number) {
+  if (scale > 1.2) return 1;
+  return scale < 0.83 ? -1 : 0;
+}
+
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
   const back = () => navigate();
   const controller = new AbortController();
@@ -91,36 +96,37 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     desk.addEventListener(event, listener, { signal, passive: false });
   }
   const save = progress(path, notify, signal);
-  const { edit, closeNote } = notes(
+  const { edit, closeNote } = notes({
     root,
     path,
-    () => pages,
+    get: () => pages,
     marks,
-    () => first(),
-    () => shown(),
+    first: () => first(),
+    shown: () => shown(),
     redraw,
     notify,
     signal,
-  );
+  });
   function plan() {
-    const wide = (n: number) => !text && pages.ratio(n) > 1.15;
-    const list: Spread[] = [],
-      put = (a: Side | null, b: Side | null) =>
-        list.push(look.rtl ? { left: b, right: a } : { left: a, right: b });
     const side = (n: number, half = "") => ({ n, half });
-    if (view() !== "two")
-      for (let n = 0; n < count; n++)
-        list.push(look.rtl ? { left: side(n), right: null } : { left: null, right: side(n) });
-    else
-      for (let n = 0; n < count; n++) {
-        if (wide(n)) list.push({ left: side(n, "l"), right: side(n, "r") });
-        else if (n === 0)
-          put(null, side(0)); // the cover is alone
-        else if (n + 1 < count && !wide(n + 1)) {
-          put(side(n), side(n + 1));
-          n++;
-        } else put(side(n), null);
-      }
+    const pair = (a: Side | null, b: Side | null) =>
+      look.rtl ? { left: b, right: a } : { left: a, right: b };
+    if (view() !== "two") {
+      spreads = Array.from({ length: count }, (_, n) => pair(null, side(n)));
+      return;
+    }
+    const wide = (n: number) => !text && pages.ratio(n) > 1.15;
+    const list: Spread[] = [];
+    for (let n = 0; n < count; n++) {
+      if (wide(n)) {
+        list.push({ left: side(n, "l"), right: side(n, "r") });
+      } else if (n === 0) {
+        list.push(pair(null, side(0)));
+      } else if (n + 1 < count && !wide(n + 1)) {
+        list.push(pair(side(n), side(n + 1)));
+        n++;
+      } else list.push(pair(side(n), null));
+    }
     spreads = list;
   }
   const shown = (s = spreads[at]) =>
@@ -268,7 +274,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
           const u = clamp(t * (1 + lag) - lag * (1 - (i + 1) / strips), 0, 1),
             a = 180 * u * u * (3 - 2 * u),
             dark = 1 - Math.abs(Math.cos((a * Math.PI) / 180));
-          bit.style.transform = `rotateY(${before - a}deg)${i ? "" : ` translateZ(${lift}px)`}`;
+          const elevation = i ? "" : ` translateZ(${lift}px)`;
+          bit.style.transform = `rotateY(${before - a}deg)${elevation}`;
           sa.style.opacity = String(dark * 0.34);
           sz.style.opacity = String(dark * 0.26);
           before = a;
@@ -298,15 +305,16 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       ...sheets.map((s) => s.root),
     );
     const move: [number, number] = [shift(A), shift(B)];
+    const home = ltr ? 0 : 1;
     turning = {
       idle: false,
       frame: 0,
       late: 0,
       to,
       from,
-      t: ltr ? 0 : 1,
-      home: ltr ? 0 : 1,
-      goal: ltr ? 1 : 0,
+      t: home,
+      home,
+      goal: 1 - home,
       many,
       set(t) {
         this.t = t;
@@ -375,12 +383,10 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (turning?.idle && turning.to === to) return arrive(turning); // its corner was up already
     settle();
     if (to < 0 || to === at) return;
-    if (calm.matches) {
-      at = to;
-      rest();
-      return moved();
-    }
-    arrive(begin(to));
+    if (!calm.matches) return arrive(begin(to));
+    at = to;
+    rest();
+    moved();
   }
   const step = (d: number) => go(at + d);
   const toRight = () => (look.rtl ? -1 : 1); // what the right-hand side means
@@ -508,48 +514,48 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     }
     down.set(e.pointerId, e);
     if (!grab) return;
-    if (grab.pinch) {
-      if (down.size < 2) return;
-      const [a, b] = [...down.values()];
-      if (text) {
-        grab.wider = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / grab.pinch;
-        return;
-      }
-      return zoom(
-        (grab.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) / grab.pinch,
-        (a.clientX + b.clientX) / 2,
-        (a.clientY + b.clientY) / 2,
-        false,
-      );
-    }
-    const dx = e.clientX - grab.x,
-      dy = e.clientY - grab.y;
-    if (!grab.moving && Math.hypot(dx, dy) < 8) return;
-    grab.moving = true;
+    if (grab.pinch) return movePinch(grab, grab.pinch);
+    moveDrag(e, grab);
+  });
+  function movePinch(gesture: Grab, initialDistance: number) {
+    if (down.size < 2) return;
+    const [a, b] = [...down.values()];
+    const scale = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / initialDistance;
+    if (text) gesture.wider = scale;
+    else zoom(gesture.z * scale, (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2, false);
+  }
+  function moveDrag(e: PointerEvent, gesture: Grab) {
+    const dx = e.clientX - gesture.x,
+      dy = e.clientY - gesture.y;
+    if (!gesture.moving && Math.hypot(dx, dy) < 8) return;
+    gesture.moving = true;
     if (lens.z > 1) {
-      lens.x = grab.lx + dx;
-      lens.y = grab.ly + dy;
+      lens.x = gesture.lx + dx;
+      lens.y = gesture.ly + dy;
       return aim(false);
     }
-    if (!grab.turn && !grab.none) {
+    if (!gesture.turn && !gesture.none) {
       const to = at + (dx < 0 ? toRight() : -toRight());
-      if (Math.abs(dy) > Math.abs(dx) || to < 0 || to >= spreads.length || calm.matches || ended)
-        grab.none = { to };
-      else {
-        if (!(turning?.idle && turning.to === to)) {
-          settle();
-          turning = begin(to);
-        }
-        cancelAnimationFrame(turning.frame);
-        clearTimeout(turning.late);
-        grab.turn = turning;
-        turning.idle = false;
-        grab.x = e.clientX;
-        grab.t = turning.t;
-      }
+      prepareDrag(e, gesture, to, Math.abs(dy) > Math.abs(dx));
     }
-    if (grab.turn) grab.turn.set(clamp(grab.t - (e.clientX - grab.x) / reach(), 0, 1));
-  });
+    if (gesture.turn) gesture.turn.set(clamp(gesture.t - (e.clientX - gesture.x) / reach(), 0, 1));
+  }
+  function prepareDrag(e: PointerEvent, gesture: Grab, to: number, vertical: boolean) {
+    if (vertical || to < 0 || to >= spreads.length || calm.matches || ended) {
+      gesture.none = { to };
+      return;
+    }
+    if (!(turning?.idle && turning.to === to)) {
+      settle();
+      turning = begin(to);
+    }
+    cancelAnimationFrame(turning.frame);
+    clearTimeout(turning.late);
+    gesture.turn = turning;
+    turning.idle = false;
+    gesture.x = e.clientX;
+    gesture.t = turning.t;
+  }
   function up(e: PointerEvent) {
     if (!down.delete(e.pointerId)) return;
     const g = grab;
@@ -561,10 +567,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (g.turn) return finishDrag(e, g, g.turn);
     if (g.none) return finishSwipe(e, g, g.none.to);
     tap(e, g);
-  }
-  function pinchDirection(scale: number) {
-    if (scale > 1.2) return 1;
-    return scale < 0.83 ? -1 : 0;
   }
   function releaseZoom() {
     if (lens.z < 1.08) zoom(1);
@@ -596,15 +598,20 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   onDesk("pointerup", up);
   onDesk("pointercancel", up);
   // The corner of the page comes up a little when you point at a side.
+  function previewSide(x: number) {
+    const selecting = !getSelection()?.isCollapsed;
+    const inactive = lens.z > 1 || ended || calm.matches || !$("read-note").hidden || selecting;
+    return inactive ? 0 : zone(x, true);
+  }
+  function showCursor(side: number) {
+    const resting = wordy ? "" : "zoom-in";
+    const cursor = side ? "pointer" : resting;
+    desk.style.cursor = lens.z > 1 ? "grab" : cursor;
+  }
   function peek(x: number) {
-    const side =
-        lens.z > 1 || ended || calm.matches || !$("read-note").hidden || !getSelection()?.isCollapsed
-          ? 0
-          : zone(x, true),
-      to = at + side * toRight();
-    const restingCursor = wordy ? "" : "zoom-in";
-    const pageCursor = side ? "pointer" : restingCursor;
-    desk.style.cursor = lens.z > 1 ? "grab" : pageCursor;
+    const side = previewSide(x);
+    const to = at + side * toRight();
+    showCursor(side);
     if (turning && !turning.idle) return;
     if (!side || to < 0 || to >= spreads.length) {
       if (turning) letGo(turning);
@@ -799,6 +806,14 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (view() === "strip") unroll();
     else rest();
   }
+  function paperSize(long: boolean): Size {
+    const h = Math.max(80, long ? innerHeight - 120 : desk.clientHeight);
+    const availableWidth = long ? innerWidth : desk.clientWidth / (view() === "two" ? 2 : 1);
+    return {
+      w: Math.max(80, Math.floor(Math.min(availableWidth, h * 0.84, 760))),
+      h,
+    };
+  }
   function rebuild() {
     if (!pages || signal.aborted) return;
     zoom(1);
@@ -810,16 +825,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     root.classList.toggle("texts", text);
     $("read-toc").hidden = !text;
     if (text) root.dataset.paper = papers[look.paper];
-    const h = Math.max(80, long ? innerHeight - 120 : desk.clientHeight);
-    paper = {
-      w: Math.max(
-        80,
-        Math.floor(
-          Math.min(long ? innerWidth : desk.clientWidth / (view() === "two" ? 2 : 1), h * 0.84, 760),
-        ),
-      ),
-      h,
-    };
+    paper = paperSize(long);
     const families = ["Literata,Georgia,serif", "system-ui", "Atkinson,Georgia,serif", "Georgia,serif"];
     const face = families[look.face];
     pages.layout(paper, `${[16, 19, 23, 28][look.size]}px/1.5 ${face}`, anchor, {
@@ -909,53 +915,73 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   };
   const toc = $("toc") as HTMLDialogElement;
   $("toc-close").onclick = () => toc.close();
+  function addChapterProgress(
+    button: HTMLButtonElement,
+    sections: number,
+    pageCount: number,
+    page: number,
+    state: string,
+  ) {
+    const length = Math.max(1, pageCount);
+    const meter = el("progress");
+    meter.max = length;
+    meter.value = Math.min(length, Math.max(0, first() - page + 1));
+    meter.setAttribute("aria-label", tr("Chapter progress"));
+    const sectionLabel = tr(sections === 1 ? "section" : "sections");
+    const progressLabel = state ? " · " + state : "";
+    const label = sections ? `${sections} ${sectionLabel}${progressLabel}` : `${tr("Page")} ${page + 1}`;
+    button.append(meter, el("small", "", label));
+  }
+  function mapButton(
+    entry: NonNullable<Pages["contents"]>[number],
+    chapter: boolean,
+    state: "Here" | "Passed" | "Ahead",
+    selected: boolean,
+  ) {
+    const button = el(
+      "button",
+      chapter ? "chapter" : "section",
+      el("span", "", entry.name),
+      el("small", "", state === "Here" ? tr("Here") : `p. ${entry.page + 1}`),
+    );
+    button.dataset.state = state;
+    if (selected) button.setAttribute("aria-current", "location");
+    button.onclick = () => {
+      toc.close();
+      goPage(entry.page);
+    };
+    return button;
+  }
+  function chapterEnd(entries: NonNullable<Pages["contents"]>, start: number) {
+    let end = start + 1;
+    while (entries[end]?.depth) end++;
+    return end;
+  }
   $("read-toc").onclick = () => {
     const entries = pages.contents || [];
     const current = entries.findLastIndex((entry) => entry.page <= last());
     const list = $("toc-list");
     list.replaceChildren();
     let group = el("li");
-    entries.forEach((entry, i) => {
-      const chapter = !entry.depth || !i;
-      let end = i + 1;
-      if (chapter) while (end < entries.length && entries[end].depth) end++;
-      const here = i <= current && current < end;
-      const relativeState = i < current ? "Passed" : "Ahead";
+    for (const [index, entry] of entries.entries()) {
+      const chapter = !entry.depth || index === 0;
+      const end = chapter ? chapterEnd(entries, index) : index + 1;
+      const here = index <= current && current < end;
+      const relativeState = index < current ? "Passed" : "Ahead";
       const state = here ? "Here" : relativeState;
-      const button = el(
-        "button",
-        chapter ? "chapter" : "section",
-        el("span", "", entry.name),
-        el("small", "", here ? tr("Here") : `p. ${entry.page + 1}`),
-      );
-      button.dataset.state = state;
-      if (i === current) button.setAttribute("aria-current", "location");
-      button.onclick = () => {
-        toc.close();
-        goPage(entry.page);
-      };
       if (chapter) {
         group = el("li");
         list.append(group);
-        const sections = end - i - 1;
-        const length = Math.max(1, (entries[end]?.page ?? count) - entry.page);
-        const meter = el("progress");
-        meter.max = length;
-        meter.value = Math.min(length, Math.max(0, first() - entry.page + 1));
-        meter.setAttribute("aria-label", tr("Chapter progress"));
-        const sectionLabel = tr(sections === 1 ? "section" : "sections");
-        const progressLabel = here ? "" : " · " + tr(state);
-        button.append(
-          meter,
-          el(
-            "small",
-            "",
-            sections ? `${sections} ${sectionLabel}${progressLabel}` : `${tr("Page")} ${entry.page + 1}`,
-          ),
-        );
-      } else button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
+      }
+      const button = mapButton(entry, chapter, state, index === current);
+      if (chapter) {
+        const pageCount = (entries[end]?.page ?? count) - entry.page;
+        addChapterProgress(button, end - index - 1, pageCount, entry.page, here ? "" : tr(state));
+      } else {
+        button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
+      }
       group.append(button);
-    });
+    }
     toc.showModal();
     list.querySelector("[aria-current]")?.scrollIntoView({ block: "center" });
   };
@@ -1011,6 +1037,29 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     },
     { signal },
   );
+  async function openPages(format: string) {
+    const file = `${path}/file`;
+    if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage);
+    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage);
+    return comic(`${path}/pages`, signal, reflow);
+  }
+
+  function restoreLook() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(key) || "{}");
+      for (const k of ["view", "size", "paper", "face"] as const)
+        if (Number.isInteger(stored[k]) && stored[k] >= 0 && stored[k] < (k === "view" ? 3 : 4))
+          look[k] = stored[k];
+      look.rtl = !text && stored.rtl === true;
+    } catch {}
+  }
+  function initializeView(format: string) {
+    text = !!pages.text;
+    wordy = text || format === "pdf";
+    if (goal && /^\d+$/.test(goal)) anchor = pages.locate(clamp(Number(goal) - 1, 0, pages.count - 1));
+    key = text ? "museion-look-text" : `museion-look-${id}`;
+    restoreLook();
+  }
   async function start() {
     root.classList.add("empty");
     $("read-toc").hidden = true;
@@ -1032,26 +1081,12 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       $("read-title").textContent = book.title;
       marks.splice(0, marks.length, ...list.items);
       anchor = goal || place?.locator || "";
-      const file = `${path}/file`;
-      if (book.format === "epub")
-        pages = await (await import("./epub")).epub(file, signal, anchor, reflow, goPage);
-      else if (book.format === "pdf") pages = await (await import("./pdf")).pdf(file, signal, reflow, goPage);
-      else pages = await comic(`${path}/pages`, signal, reflow);
+      pages = await openPages(book.format);
       if (signal.aborted) {
         pages.close();
         return;
       }
-      text = !!pages.text;
-      wordy = text || book.format === "pdf";
-      if (goal && /^\d+$/.test(goal)) anchor = pages.locate(clamp(Number(goal) - 1, 0, pages.count - 1));
-      key = text ? "museion-look-text" : `museion-look-${id}`;
-      try {
-        const stored = JSON.parse(localStorage.getItem(key) || "{}");
-        for (const k of ["view", "size", "paper", "face"] as const)
-          if (Number.isInteger(stored[k]) && stored[k] >= 0 && stored[k] < (k === "view" ? 3 : 4))
-            look[k] = stored[k];
-        look.rtl = !text && stored.rtl === true;
-      } catch {}
+      initializeView(book.format);
       root.classList.remove("empty");
       rebuild();
       bars(true);

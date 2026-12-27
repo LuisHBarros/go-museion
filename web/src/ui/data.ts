@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { api, meQuery, queryClient } from "../api/client";
 import { tr } from "../i18n";
 export const useOwner = () => useQuery(meQuery).data?.role === "sudo";
@@ -30,11 +30,17 @@ export function send<T>(path: string, method: string, body?: unknown) {
 export function report(e: unknown) {
   toast(e instanceof Error ? e.message : tr("Something went wrong. Please try again."));
 }
-export function useDelayed(text: string) {
-  const [value, set] = useState(text);
-  useEffect(() => {
-    const timer = setTimeout(() => set(text.trim()), 220);
-    return () => clearTimeout(timer);
-  }, [text]);
-  return value;
+export function useDelayedSearch() {
+  const [text, setText] = useState("");
+  const [query, setQuery] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const input = useCallback((node: HTMLInputElement | null) => {
+    if (node) return () => clearTimeout(timer.current);
+  }, []);
+  function change(value: string) {
+    setText(value);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setQuery(value.trim()), 220);
+  }
+  return { text, query, input, change };
 }

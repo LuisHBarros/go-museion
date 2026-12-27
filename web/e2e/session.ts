@@ -1,7 +1,11 @@
 import type { Page } from "@playwright/test";
+
+const password = process.env.MUSEION_E2E_PASSWORD;
+if (!password) throw new Error("Playwright configuration must initialize the test password.");
+
 export const owner = {
   username: "bookowner",
-  password: "Reading!42",
+  password,
   email: "owner@example.test",
   setup_token: "browser-test-token",
 };

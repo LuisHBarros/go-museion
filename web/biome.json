@@ -28,7 +28,18 @@
       "style": {
         "noNestedTernary": "error",
         "useConsistentBuiltinInstantiation": "error",
-        "useReadonlyClassProperties": "error"
+        "useReadonlyClassProperties": "error",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "react": {
+                "importNames": ["useEffect", "useLayoutEffect"],
+                "message": "Use an event handler, callback ref, or external store subscription instead of a React effect."
+              }
+            }
+          }
+        }
       },
       "complexity": {
         "noExcessiveCognitiveComplexity": {
@@ -48,9 +59,10 @@
       "nursery": {
         "useRegexpExec": "error",
         "noBaseToString": "error",
-        "useNullishCoalescing": "warn"
+        "useNullishCoalescing": "warn",
+        "noFloatingPromises": "error"
       }
     }
   },
-  "plugins": ["./lint/form-text.grit", "./lint/react-state.grit"]
+  "plugins": ["./lint/form-text.grit", "./lint/react-state.grit", "./lint/no-react-effects.grit"]
 }

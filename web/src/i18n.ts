@@ -24,7 +24,8 @@ export const locale = language === "pt" ? "pt-BR" : language;
 if (typeof document !== "undefined") document.documentElement.lang = locale;
 
 export function tr(message: keyof typeof messages): string {
-  return language === "en" ? message : messages[message][language === "pt" ? 0 : 1];
+  if (language === "en") return message;
+  return messages[message][language === "pt" ? 0 : 1];
 }
 export function bookCount(count: number) {
   return count + " " + tr(count === 1 ? "book" : "books");

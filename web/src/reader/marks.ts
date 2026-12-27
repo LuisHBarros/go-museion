@@ -35,36 +35,79 @@ export function progress(path: string, notify: Notify, signal: AbortSignal) {
       if (due) void flush();
     }
   }
-  window.addEventListener("pagehide", flush, { signal });
+  const flushOnExit = () => {
+    void flush();
+  };
+  window.addEventListener("pagehide", flushOnExit, { signal });
   document.addEventListener(
     "visibilitychange",
     () => {
-      if (document.hidden) flush();
+      if (document.hidden) void flush();
     },
     { signal },
   );
-  signal.addEventListener("abort", flush);
+  signal.addEventListener("abort", flushOnExit);
   return {
     schedule(locator: string, percent: number) {
       pending = { locator, percent };
       due = false;
       clearTimeout(timer);
-      timer = window.setTimeout(flush, Math.max(2000, 5000 - (performance.now() - sent)));
+      timer = window.setTimeout(flushOnExit, Math.max(2000, 5000 - (performance.now() - sent)));
     },
   };
 }
 
-export function notes(
-  root: HTMLElement,
-  path: string,
-  get: () => Pages,
-  marks: Mark[],
-  first: () => number,
-  shown: () => number[],
-  redraw: () => void,
-  notify: Notify,
-  signal: AbortSignal,
-) {
+function selectedRange(root: HTMLElement, selection: Selection) {
+  const roots = Array.from(root.querySelectorAll(".pg")).flatMap((pg) =>
+    pg.shadowRoot ? [pg.shadowRoot] : [],
+  );
+  let range: Range;
+  if (selection.getComposedRanges) {
+    const r = selection.getComposedRanges({ shadowRoots: roots })[0];
+    if (!r || r.startContainer.getRootNode() !== r.endContainer.getRootNode()) return;
+    range = new Range();
+    range.setStart(r.startContainer, r.startOffset);
+    range.setEnd(r.endContainer, r.endOffset);
+  } else if (selection.rangeCount) {
+    range = selection.getRangeAt(0);
+  } else {
+    return;
+  }
+  return range;
+}
+
+async function writeBookmark(url: string, old?: Mark, next?: Mark) {
+  if (old && !old.id) throw new Error(tr("Bookmark was not created"));
+  const existingMethod = next ? "PUT" : "DELETE";
+  const method = old ? existingMethod : "POST";
+  const data = old && next ? { note: next.note, quote: next.quote } : next;
+  const body = data ? JSON.stringify(data) : undefined;
+  const result = await api<Schema["Bookmark"]>(old ? `${url}/${old.id}` : url, { method, body });
+  if (next) Object.assign(next, result);
+  await queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith(url) });
+}
+type NoteOptions = {
+  root: HTMLElement;
+  path: string;
+  get: () => Pages;
+  marks: Mark[];
+  first: () => number;
+  shown: () => number[];
+  redraw: () => void;
+  notify: Notify;
+  signal: AbortSignal;
+};
+export function notes({
+  root,
+  path,
+  get,
+  marks,
+  first,
+  shown,
+  redraw,
+  notify,
+  signal,
+}: Readonly<NoteOptions>) {
   const url = `${path}/bookmarks`;
   const form = element<HTMLFormElement>(root, "#read-note");
   const drop = element<HTMLButtonElement>(form, ".drop");
@@ -96,23 +139,19 @@ export function notes(
     if (old) marks.splice(index, 1);
     if (next) marks.splice(index, 0, next);
     redraw();
-    queue = queue.then(async () => {
-      try {
-        if (old && !old.id) throw new Error(tr("Bookmark was not created"));
-        const existingMethod = next ? "PUT" : "DELETE";
-        const method = old ? existingMethod : "POST";
-        const body = next ? JSON.stringify(old ? { note: next.note, quote: next.quote } : next) : undefined;
-        const result = await api<Schema["Bookmark"]>(old ? `${url}/${old.id}` : url, { method, body });
-        if (next) Object.assign(next, result);
-        await queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith(url) });
-      } catch {
-        const i = next ? marks.indexOf(next) : -1;
-        if (i >= 0) marks.splice(i, 1);
-        if (old?.id) marks.splice(index, 0, old);
-        notify(tr("Couldn’t save this bookmark. Your change was undone."));
-        redraw();
-      }
-    });
+    queue = queue.then(() => persist(index, old, next));
+  }
+
+  async function persist(index: number, old?: Mark, next?: Mark) {
+    try {
+      await writeBookmark(url, old, next);
+    } catch {
+      const existing = next ? marks.indexOf(next) : -1;
+      if (existing >= 0) marks.splice(existing, 1);
+      if (old?.id) marks.splice(index, 0, old);
+      notify(tr("Couldn’t save this bookmark. Your change was undone."));
+      redraw();
+    }
   }
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -147,22 +186,8 @@ export function notes(
     pick.hidden = true;
     const selection = getSelection();
     if (!selection || !form.hidden || !get()) return;
-    const roots = Array.from(root.querySelectorAll(".pg")).flatMap((pg) =>
-      pg.shadowRoot ? [pg.shadowRoot] : [],
-    );
-    let range: Range;
-    if (selection.getComposedRanges) {
-      const r = selection.getComposedRanges({ shadowRoots: roots })[0];
-      if (!r || r.startContainer.getRootNode() !== r.endContainer.getRootNode()) return;
-      range = new Range();
-      range.setStart(r.startContainer, r.startOffset);
-      range.setEnd(r.endContainer, r.endOffset);
-    } else if (selection.rangeCount) {
-      range = selection.getRangeAt(0);
-    } else {
-      return;
-    }
-    if (range.collapsed) return;
+    const range = selectedRange(root, selection);
+    if (!range || range.collapsed) return;
     const pg = range.startContainer.parentElement?.closest<HTMLElement>(".pg");
     const locator =
       get().select?.(range) ?? (pg?.dataset.pdf ? get().locate(Number(pg.dataset.pdf)) : undefined);

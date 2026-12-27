@@ -28,6 +28,29 @@ export function renew() {
   return renewal;
 }
 
+function canRenew(status: number, path: string) {
+  return (
+    status === 401 &&
+    !["/auth/login", "/auth/password", "/auth/register", "/auth/me", "/auth/logout"].includes(path)
+  );
+}
+
+async function fetchLibrary(path: string, init: RequestInit) {
+  try {
+    return await fetch(path, init);
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new ApiError(0, tr("Cannot reach the library. Try again."));
+  }
+}
+
+function requestError(status: number, path: string, said: unknown, delay: number) {
+  const message =
+    typeof said === "string" && said ? serverMessage(said) : tr("The request failed. Try again.");
+  const ownerOnly = status === 403 && !path.startsWith("/auth/");
+  return new ApiError(status, ownerOnly ? tr("Only the owner can do this") : message, delay);
+}
+
 export async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   const method = init.method?.toUpperCase() ?? "GET";
@@ -37,22 +60,12 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
   let retried = false,
     renewed = false;
   for (;;) {
-    let response: Response;
-    try {
-      response = await fetch(path, { ...init, headers, mode: "same-origin" });
-    } catch (error) {
-      if (init.signal?.aborted) throw error;
-      throw new ApiError(0, tr("Cannot reach the library. Try again."));
-    }
+    const response = await fetchLibrary(path, { ...init, headers, mode: "same-origin" });
     if (response.ok) return response;
     const { status } = response;
     const delay = Number(response.headers.get("Retry-After") ?? 1);
     const said = (await response.json().catch(() => null))?.error;
-    if (
-      status === 401 &&
-      !renewed &&
-      !["/auth/login", "/auth/password", "/auth/register", "/auth/me", "/auth/logout"].includes(path)
-    ) {
+    if (!renewed && canRenew(status, path)) {
       renewed = true;
       await renew();
       init.signal?.throwIfAborted();
@@ -63,9 +76,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<Res
       await new Promise((resolve) => setTimeout(resolve, 1000 * delay));
       continue;
     }
-    const message = said ? serverMessage(said) : tr("The request failed. Try again.");
-    const ownerOnly = status === 403 && !path.startsWith("/auth/");
-    throw new ApiError(status, ownerOnly ? tr("Only the owner can do this") : message, delay);
+    throw requestError(status, path, said, delay);
   }
 }
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
