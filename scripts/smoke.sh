@@ -57,15 +57,15 @@ request() {
   got=$(curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' "$@") || fail "curl $*"
   [[ $got == "$want" ]] || fail "status $got, want $want: $(head -c 500 "$work/body")"
 }
-# guide <section>: runs the commands of the README, except those for another database, in
+# guide <section>: runs the commands of docs/reference/backup.md, except those for another database, in
 # $work, and with the compose project of this run.
 guide() (
-  commands=$(awk -v section="### $1" -v database="$database" '
+  commands=$(awk -v section="## $1" -v database="$database" '
     /^```/ {code = !code; skip = 0; next}
     !code && /^#/ {found = $0 == section}
     code && /^# (PostgreSQL|MySQL)$/ {skip = index(tolower($2), database) != 1}
-    code && found && !skip' "$root/README.md")
-  [[ -n $commands ]] || fail "no commands under $1 in the README"
+    code && found && !skip' "$root/docs/reference/backup.md")
+  [[ -n $commands ]] || fail "no commands under $1 in docs/reference/backup.md"
   # shellcheck disable=SC2329 # called by the commands
   docker() {
     if [[ $1 == compose ]]; then shift; set -- "${compose[@]:1}" "$@"; fi

@@ -9,3 +9,8 @@ bin/
 /web/dist/*
 !/web/dist/.gitkeep
 node_modules/
+
+# The built manual
+/manual/dist*/
+# The books in its pictures, which manual/shots.mjs downloads.
+/manual/shots/.cache/
