@@ -3,6 +3,16 @@ import { signIn } from "./session";
 
 test.use({ locale: "pt-BR", viewport: { width: 375, height: 800 } });
 test("language follows the browser and persists across navigation and login", async ({ page }) => {
+  async function expectFlags() {
+    const flags = page.locator(".language-list img");
+    await expect(flags).toHaveCount(3);
+    for (const [index, country] of ["us", "br", "es"].entries()) {
+      await expect(flags.nth(index)).toHaveAttribute("src", new RegExp(`/${country}-`));
+      await expect
+        .poll(() => flags.nth(index).evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBeGreaterThan(0);
+    }
+  }
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
   await expect(page.locator("h1")).toHaveText("Um lugar tranquilo para todos os seus livros.");
@@ -11,6 +21,7 @@ test("language follows the browser and persists across navigation and login", as
     "aria-checked",
     "true",
   );
+  await expectFlags();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
@@ -25,6 +36,7 @@ test("language follows the browser and persists across navigation and login", as
   await page.locator(".who").click();
   const languages = page.getByRole("button", { name: "Idioma: Español" });
   await languages.click();
+  await expectFlags();
   await page.keyboard.press("Escape");
   await expect(languages).toBeFocused();
   await languages.click();

@@ -1,47 +1,16 @@
+import brazil from "flag-icons/flags/4x3/br.svg?no-inline";
+import spain from "flag-icons/flags/4x3/es.svg?no-inline";
+import unitedStates from "flag-icons/flags/4x3/us.svg?no-inline";
 import { useEffect, useId, useRef, useState } from "react";
 import { language, languages, switchLanguage, tr } from "../i18n";
 
-function Flag({ code }: { code: string }) {
-  return (
-    <svg className="language-flag" aria-hidden="true" viewBox="0 0 30 20" width="24" height="16">
-      {code === "pt" ? (
-        <>
-          <path fill="#009c3b" d="M0 0h30v20H0z" />
-          <path fill="#ffdf00" d="M2 10 15 2 28 10 15 18Z" />
-          <circle cx="15" cy="10" r="5" fill="#002776" />
-          <path d="M10.2 8.6Q15 8 19.6 12" stroke="white" strokeWidth="1" fill="none" />
-          <path fill="white" d="M13 11h.7v.7H13zm2 2h.7v.7H15zm2-6h.7v.7H17z" />
-        </>
-      ) : code === "es" ? (
-        <>
-          <path fill="#aa151b" d="M0 0h30v20H0z" />
-          <path fill="#f1bf00" d="M0 5h30v10H0z" />
-          <path fill="#aa151b" d="M6 9h4v2a2 2 0 0 1-4 0zm0-2 1 .6 1-1 1 1L10 7l-.4 1.5H6.4z" />
-          <path stroke="#fff" d="M5 9v4m6-4v4M8 9v3M6 10h4" />
-        </>
-      ) : (
-        <>
-          <path fill="white" d="M0 0h30v20H0z" />
-          <path
-            stroke="#b22234"
-            strokeWidth="1.54"
-            d="M0 .77h30M0 3.85h30M0 6.92h30M0 10h30M0 13.08h30M0 16.15h30M0 19.23h30"
-          />
-          <path fill="#3c3b6e" d="M0 0h13v10.77H0z" />
-          <path
-            stroke="white"
-            strokeWidth=".85"
-            strokeLinecap="round"
-            strokeDasharray=".1 1.9"
-            d="M1.4 1.4h11M2.4 3.4h9M1.4 5.4h11M2.4 7.4h9M1.4 9.4h11"
-          />
-        </>
-      )}
-    </svg>
-  );
+const flags = { en: unitedStates, pt: brazil, es: spain } satisfies Record<keyof typeof languages, string>;
+
+function Flag({ code }: { code: keyof typeof languages }) {
+  return <img className="language-flag" src={flags[code]} alt="" width="24" height="18" />;
 }
 
-const choices = Object.entries(languages);
+const choices = Object.keys(languages) as (keyof typeof languages)[];
 export function Language() {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLFieldSetElement>(null);
@@ -118,7 +87,7 @@ export function Language() {
         aria-label={tr("Language")}
         hidden={!open}
       >
-        {choices.map(([code, label]) => (
+        {choices.map((code) => (
           <button
             key={code}
             type="button"
@@ -129,7 +98,7 @@ export function Language() {
             onClick={() => (code === language ? close() : switchLanguage(code))}
           >
             <Flag code={code} />
-            {label}
+            {languages[code]}
             {code === language && (
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
                 <path
