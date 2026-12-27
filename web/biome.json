@@ -72,6 +72,7 @@
     "./lint/react-state.grit",
     "./lint/no-react-effects.grit",
     "./lint/readonly-props.grit",
-    "./lint/nested-ternary.grit"
+    "./lint/nested-ternary.grit",
+    "./lint/sort-in-place.grit"
   ]
 }

@@ -471,10 +471,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         .some(
           (el) =>
             el instanceof Element &&
-            el.matches(e.pointerType === "mouse" ? ".flow,.line,.noted,a,.flow img" : ".noted,a,.flow img"),
+            el.matches(
+              e.pointerType === "mouse" ? ".flow,.line,.noted,a,button" : ".noted,a,button,.flow img",
+            ),
         ) ||
-      e.button ||
-      (e.target as Element).closest("button")
+      e.button
     )
       return;
     closeNote();
@@ -1042,8 +1043,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   );
   async function openPages(format: string) {
     const file = `${path}/file`;
-    if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage);
-    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage);
+    if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage, notify);
+    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage, notify);
     return comic(`${path}/pages`, signal, reflow);
   }
 

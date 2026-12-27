@@ -2,7 +2,9 @@ import { GlobalWorkerOptions, getDocument, Util } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { pdfAssets, renew } from "../../api/client";
 import { tr } from "../../i18n";
-import { el, type Mark, numbered, type Pages, webLink } from "../pages";
+import { copyButton, copyStyle } from "../copy";
+import { el, type Mark, type Notify, numbered, type Pages, webLink } from "../pages";
+import { findCode, type Run } from "./code";
 
 GlobalWorkerOptions.workerSrc = worker;
 export async function pdf(
@@ -10,6 +12,7 @@ export async function pdf(
   signal: AbortSignal,
   resize: () => void,
   goPage: (n: number) => void,
+  notify: Notify,
 ): Promise<Pages> {
   const base = new URL(pdfAssets, location.href).href;
   const open = () =>
@@ -97,6 +100,27 @@ export async function pdf(
     const n = typeof dest[0] === "number" ? dest[0] : await doc.getPageIndex(dest[0]);
     if (!signal.aborted && Number.isInteger(n) && n >= 0 && n < doc.numPages) goPage(n);
   }
+  function copyButtons({ natural, content }: Render, width: number) {
+    const runs: Run[] = [];
+    for (const item of content.items) {
+      if (!("str" in item)) continue;
+      const [a, b, c, d, x, y] = Util.transform(natural.transform, item.transform);
+      const size = Math.hypot(c, d);
+      // Only upright text: letters along a margin or a diagram are never code.
+      if (a > 0 && Math.abs(b) < 0.01 * size)
+        runs.push({ str: item.str, font: item.fontName, x, y, width: item.width, size });
+    }
+    const codes = findCode(runs, (font) => content.styles[font]?.fontFamily === "monospace");
+    const buttons = codes.map((code) => {
+      const button = copyButton(() => code.text, notify);
+      // The layer is scaled with the page, the button keeps its size: beside the code if there is room.
+      const scale = natural.width / width;
+      const right = Math.min(natural.width, code.x + code.width + 44 * scale);
+      button.style.cssText = `left:${right}px;top:${code.y}px;transform-origin:100% 0;transform:translateX(-100%) scale(${scale})`;
+      return button;
+    });
+    return buttons.length ? [el("style", "", copyStyle), ...buttons] : [];
+  }
   function layer(draw: Render, width: number, marks: Mark[], n: number) {
     const box = el("div", "layer");
     const { natural, content } = draw;
@@ -164,6 +188,7 @@ export async function pdf(
       link.style.cssText = `position:absolute;left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;
       box.append(link);
     }
+    box.append(...copyButtons(draw, width));
     return box;
   }
   return {

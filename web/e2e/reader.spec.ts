@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { strToU8, type Zippable, zipSync } from "fflate";
+import { chromium, expect, type Page, test } from "@playwright/test";
+import { strToU8, unzipSync, type Zippable, zipSync } from "fflate";
 import { owner, signIn } from "./session";
 
 const chapters = [1, 2, 3, 4, 5];
@@ -325,3 +325,71 @@ test("Portuguese controls leave EPUB content intact", async ({ page }) => {
   await expect(page.locator("#toc-title")).toHaveText("Mapa do livro");
   await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 1");
 });
+
+const snippet = `const (
+    Ldate = 1 << iota      //  1 : Shift 1 to the left 0.  0000 0001
+    Ltime                  //  2 : Shift 1 to the left 1.  0000 0010
+    LUTC                   // 32 : Shift 1 to the left 5.  0010 0000
+)
+
+fmt.Println(Ldate, Ltime, LUTC)`;
+
+// A browser prints a real PDF: subset fonts, separate runs and no literal indentation.
+// Only Chromium can print, so it makes the file for the other browsers too.
+async function printed() {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent(
+    `<style>body{font:14px serif}pre,code{font-family:monospace;font-size:11px}</style>
+     <p>Shifting with <code>iota</code> sets one bit for each constant, as the <code>log</code> package does.</p>
+     <pre>${snippet.replaceAll("<", "&lt;")}</pre><p>Each flag is a power of two. ${crypto.randomUUID()}</p>`,
+  );
+  const file = await page.pdf();
+  await browser.close();
+  return file;
+}
+function codeEpub() {
+  const files = unzipSync(epub());
+  const code = snippet.replaceAll("<", "&lt;").replaceAll("    ", "\u00a0\u00a0\u00a0 ");
+  files["1.xhtml"] = strToU8(
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Bits</title></head><body><p>Lantern flags.</p><pre><code>${code}</code></pre></body></html>`,
+  );
+  return Buffer.from(zipSync(files));
+}
+for (const [extension, mimeType] of [
+  ["epub", "application/epub+zip"],
+  ["pdf", "application/pdf"],
+] as const) {
+  test(`${extension} code is copied with its lines and indentation`, async ({ page }) => {
+    await signIn(page);
+    // Clipboard permissions differ by browser, so only the last step is replaced.
+    await page.addInitScript(() => {
+      navigator.clipboard.writeText = async (text) => {
+        document.documentElement.dataset.copied = text;
+      };
+    });
+    const buffer = extension === "pdf" ? await printed() : codeEpub();
+    const upload = await page.request.post("/library/books/upload", {
+      headers: { "X-Museion-Client": "web" },
+      multipart: { file: { name: `Bits.${extension}`, mimeType, buffer } },
+    });
+    await expect(upload).toBeOK();
+    const { book_id: id } = (await upload.json()).results[0];
+    await page.goto(`/app/books/${id}/read`);
+    const copy = page.locator("#read-stage").getByRole("button", { name: "Copy code" });
+    await expect(copy).toHaveCount(1);
+    const where = await page.locator("#read-where").innerText();
+    // The reader draws the page again when its fonts and chapters are measured, which can lose a click.
+    await expect(async () => {
+      await copy.click({ timeout: 1000 });
+      await expect(page.locator("#read-status")).toHaveText("Code copied.", { timeout: 1000 });
+      const frame = await page.locator("#read-stage .pg").boundingBox({ timeout: 1000 });
+      const box = await copy.boundingBox({ timeout: 1000 });
+      if (!frame || !box) throw new Error("The page was drawn again");
+      expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+      expect(box.y).toBeGreaterThanOrEqual(frame.y);
+    }).toPass({ timeout: 10000 });
+    await expect(page.locator("html")).toHaveAttribute("data-copied", snippet);
+    await expect(page.locator("#read-where")).toHaveText(where);
+  });
+}

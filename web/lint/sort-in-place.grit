@@ -1,0 +1,20 @@
+language js(typescript, jsx)
+
+// Sonar S4043: sort() and reverse() change the array they are called on, which is
+// easy to miss when their result is used as a new one. Copies such as
+// `[...list].sort()` are fine. It does not see results passed as an argument.
+or {
+  or {
+    `$array.$method($arguments)[$index]`,
+    `$array.$method($arguments).$member`,
+    `const $name = $array.$method($arguments)`
+  } as $use where {
+    $method <: r"^(?:sort|reverse)$",
+    $array <: r"^[a-zA-Z_$][a-zA-Z0-9_$.]*$",
+    register_diagnostic(span = $use, message = "This changes the original array. Use toSorted() or toReversed().", severity = "error")
+  },
+  JsReturnStatement() as $use where {
+    $use <: r"return [a-zA-Z_$][a-zA-Z0-9_$.]*\.(?:sort|reverse)\([\s\S]*",
+    register_diagnostic(span = $use, message = "This changes the original array. Use toSorted() or toReversed().", severity = "error")
+  }
+}
