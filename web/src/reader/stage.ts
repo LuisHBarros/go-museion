@@ -808,7 +808,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   }
   function paperSize(long: boolean): Size {
     const h = Math.max(80, long ? innerHeight - 120 : desk.clientHeight);
-    const availableWidth = long ? innerWidth : desk.clientWidth / (view() === "two" ? 2 : 1);
+    const columns = view() === "two" ? 2 : 1;
+    const availableWidth = long ? innerWidth : desk.clientWidth / columns;
     return {
       w: Math.max(80, Math.floor(Math.min(availableWidth, h * 0.84, 760))),
       h,
@@ -957,6 +958,10 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     while (entries[end]?.depth) end++;
     return end;
   }
+  function chapterState(index: number, current: number, end: number) {
+    if (index <= current && current < end) return "Here";
+    return index < current ? "Passed" : "Ahead";
+  }
   $("read-toc").onclick = () => {
     const entries = pages.contents || [];
     const current = entries.findLastIndex((entry) => entry.page <= last());
@@ -966,9 +971,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     for (const [index, entry] of entries.entries()) {
       const chapter = !entry.depth || index === 0;
       const end = chapter ? chapterEnd(entries, index) : index + 1;
-      const here = index <= current && current < end;
-      const relativeState = index < current ? "Passed" : "Ahead";
-      const state = here ? "Here" : relativeState;
+      const state = chapterState(index, current, end);
       if (chapter) {
         group = el("li");
         list.append(group);
@@ -976,7 +979,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       const button = mapButton(entry, chapter, state, index === current);
       if (chapter) {
         const pageCount = (entries[end]?.page ?? count) - entry.page;
-        addChapterProgress(button, end - index - 1, pageCount, entry.page, here ? "" : tr(state));
+        addChapterProgress(button, end - index - 1, pageCount, entry.page, state === "Here" ? "" : tr(state));
       } else {
         button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
       }

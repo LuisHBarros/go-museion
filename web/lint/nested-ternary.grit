@@ -1,0 +1,10 @@
+language js(typescript, jsx)
+
+// Sonar S3358: noNestedTernary does not see a ternary in parentheses inside
+// another one, such as `a ? b : c / (d ? 2 : 1)`. This sees only that shape: a
+// branch that is arithmetic with a ternary as its last operand.
+`$test ? $yes : $no` as $outer where {
+  $branches = [$yes, $no],
+  $branches <: some r"[^<{?]*\s[-+*/]\s\((?:[^()?]|\([^()]*\))*\s\?\s[^()<{]*\)",
+  register_diagnostic(span = $outer, message = "Move the inner ternary to its own statement.", severity = "error")
+}

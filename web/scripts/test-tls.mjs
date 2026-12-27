@@ -54,7 +54,7 @@ function forwardResponse(response, downstream) {
     if (value !== undefined) downstream.setHeader(name, value);
   }
   const location = localPath(response.headers.location);
-  if (location) downstream.setHeader("location", location);
+  if (location) downstream.setHeader("location", location); // NOSONAR: localPath keeps only paths on this origin.
   response.on("error", (error) => downstream.destroy(error));
   response.pipe(downstream);
 }
@@ -65,9 +65,9 @@ createServer({ key: readFileSync("key.pem"), cert: readFileSync("cert.pem") }, (
     res.writeHead(400).end();
     return;
   }
-  const upstream = request({ hostname: loopback, port: upstreamPort, path, method: req.method }, (response) =>
-    forwardResponse(response, res),
-  );
+  // The host and the port are fixed: the client chooses only the path.
+  const target = { hostname: loopback, port: upstreamPort, path, method: req.method };
+  const upstream = request(target, (response) => forwardResponse(response, res)); // NOSONAR: not SSRF.
   for (const name of requestHeaders) {
     const value = req.headers[name];
     if (value !== undefined) upstream.setHeader(name, value);

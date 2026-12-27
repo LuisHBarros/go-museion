@@ -186,7 +186,7 @@ export default function Edit() {
           </div>
           <div className="f">
             <label>
-              ISBN
+              {"ISBN"}
               <input name="isbn" defaultValue={book.isbn} maxLength={32} />
             </label>
           </div>

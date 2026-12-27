@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useCallback, useRef, useState, ViewTransition } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useState, ViewTransition } from "react";
 import { Link } from "react-router";
 import { api, queryClient, type Schema } from "../api/client";
 import { tr } from "../i18n";
@@ -75,11 +75,11 @@ export function Shelf({
   books,
   wide = true,
   exclude = [],
-}: {
+}: Readonly<{
   books: Volume[];
   wide?: boolean;
   exclude?: number[];
-}) {
+}>) {
   return (
     <ul className={wide ? "shelf wide" : "shelf"}>
       {books.map((book, i) => (
@@ -90,7 +90,7 @@ export function Shelf({
     </ul>
   );
 }
-export function Progress({ percent, label }: { percent: number; label?: string }) {
+export function Progress({ percent, label }: Readonly<{ percent: number; label?: string }>) {
   const d = "M2 5.4C40 3.2 78 6.8 118 5c42-1.8 80 1.9 120-.3";
   return (
     <div className="along">

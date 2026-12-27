@@ -93,7 +93,7 @@ function Keep({ id, close }: Readonly<{ id: number; close: () => void }>) {
 }
 const heart =
   "M12 20.2C7.4 16.7 3.6 13.4 3.5 9.2c0-2.9 2-5 4.5-5 1.7 0 3.1 1 4 2.7.9-1.7 2.4-2.7 4.1-2.7 2.5 0 4.4 2.1 4.4 5-.1 4.2-3.9 7.5-8.5 11z";
-function Fact({ kind, id }: { kind: string; id: number }) {
+function Fact({ kind, id }: Readonly<{ kind: string; id: number }>) {
   const item = useData<Schema["Series"]>(
     "/library/" + (kind === "series" ? kind : kind + "s") + "/" + id,
     true,
@@ -108,7 +108,7 @@ function Fact({ kind, id }: { kind: string; id: number }) {
     </>
   ) : null;
 }
-function Related({ book }: { book: Schema["Book"] }) {
+function Related({ book }: Readonly<{ book: Schema["Book"] }>) {
   const series = book.series_id;
   const author = book.author_ids[0];
   const others = useData<Schema["BookList"]>(

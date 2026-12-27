@@ -22,6 +22,9 @@
   "linter": {
     "rules": {
       "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error"
+      },
       "suspicious": {
         "noDuplicateSelectors": "error"
       },
@@ -64,5 +67,11 @@
       }
     }
   },
-  "plugins": ["./lint/form-text.grit", "./lint/react-state.grit", "./lint/no-react-effects.grit"]
+  "plugins": [
+    "./lint/form-text.grit",
+    "./lint/react-state.grit",
+    "./lint/no-react-effects.grit",
+    "./lint/readonly-props.grit",
+    "./lint/nested-ternary.grit"
+  ]
 }
