@@ -69,6 +69,28 @@ describe("code in a PDF", () => {
     const words = [80, 95, 60, 120].map((width, i) => prose("Some words here", 40, 200 + 12 * i, width));
     expect(texts([...code, ...words], () => false)).toEqual(["if ok {\nreturn nil\nillicit()\nWMWMWM()"]);
   });
+  it("keeps highlighted tokens that share the surrounding code's character grid", () => {
+    const key = (str: string, y: number) => ({ ...mono(str, 52, y), font: "bold" });
+    const runs = [
+      mono("{", 40, 100),
+      key('"ready"', 112),
+      mono(": true,", 94, 112),
+      key('"tries"', 124),
+      mono(": 2", 94, 124),
+      mono("}", 40, 136),
+    ];
+    expect(texts(runs)).toEqual(['{\n  "ready": true,\n  "tries": 2\n}']);
+  });
+  it("copies isolated commands and queries while leaving inline commands and fragments alone", () => {
+    const runs = [
+      mono("go run ./demo", 52, 100),
+      prose("Use", 40, 124),
+      mono("go run ./example", 62, 124),
+      mono("SELECT name FROM packages;", 52, 148),
+      mono("result", 40, 200),
+    ];
+    expect(texts(runs)).toEqual(["go run ./demo", "SELECT name FROM packages;"]);
+  });
   it("does not take full-width Japanese text for code", () => {
     const runs = [0, 1, 2, 3].map((i) => ({ ...mono("吾輩は猫である", 40, 100 + 14 * i), width: 70 }));
     expect(texts(runs)).toEqual([]);

@@ -19,14 +19,19 @@ function isMonospaced(ratios: number[], flagged: boolean) {
 }
 
 function monospaced(runs: Run[], flagged: (font: string) => boolean) {
-  const fonts = new Map<string, number[]>();
+  const fonts = new Map<string, Map<string, number>>();
   for (const run of runs) {
-    const ratios = fonts.get(run.font) ?? [];
-    fonts.set(run.font, ratios);
-    if (run.str.length > 3) ratios.push(advance(run) / run.size);
+    const samples = fonts.get(run.font) ?? new Map<string, number>();
+    fonts.set(run.font, samples);
+    if (run.str.trim().length > 1) samples.set(run.str.trim(), advance(run) / run.size);
   }
   return new Set(
-    [...fonts].filter(([font, ratios]) => isMonospaced(ratios, flagged(font))).map(([font]) => font),
+    [...fonts]
+      .filter(([font, samples]) => {
+        const long = [...samples].filter(([text]) => text.length > 3).map(([, ratio]) => ratio);
+        return isMonospaced(long.length > 3 ? long : [...samples.values()], flagged(font));
+      })
+      .map(([font]) => font),
   );
 }
 
@@ -39,6 +44,18 @@ function group(runs: Run[]) {
   }
   for (const line of lines) line.runs.sort((a, b) => a.x - b.x);
   return lines;
+}
+
+function sharesGrid(run: Run, other: Run) {
+  const cell = advance(other);
+  const offset = (run.x - other.x) / cell;
+  const gap = Math.max(run.x - end(other), other.x - end(run));
+  return (
+    gap < cell * 3 &&
+    Math.abs(run.size / other.size - 1) < 0.05 &&
+    Math.abs(advance(run) / cell - 1) < 0.025 &&
+    Math.abs(offset - Math.round(offset)) < 0.2
+  );
 }
 
 // Code named inside a sentence touches the words around it.
@@ -58,35 +75,71 @@ function continues(previous: Line, line: Line, prose: Run[]) {
   return !prose.some((run) => run.y > previous.y && run.y < line.y && run.x < right && end(run) > left);
 }
 
+function rightEdge(line: Line) {
+  return Math.max(...line.runs.map(end));
+}
+
+function centered(lines: Line[], cell: number) {
+  if (lines.length < 3) return false;
+  const starts = lines.map((line) => line.runs[0].x);
+  const centers = lines.map((line, i) => (starts[i] + rightEdge(line)) / 2);
+  return (
+    Math.max(...starts) - Math.min(...starts) > cell * 2 && Math.max(...centers) - Math.min(...centers) < cell
+  );
+}
+
 function write(lines: Line[]): Code {
   const x = Math.min(...lines.map((line) => line.runs[0].x));
   const cell = median(lines.flatMap((line) => line.runs.map(advance)));
+  const center = centered(lines, cell);
   const gaps = lines.slice(1).map((line, i) => line.y - lines[i].y);
   const pitch = Math.min(lines[0].size * 1.6, ...gaps);
   let text = "";
   lines.forEach((line, i) => {
     if (i) text += "\n".repeat(Math.max(1, Math.round(gaps[i - 1] / pitch)));
+    const left = center ? line.runs[0].x : x;
     let row = "";
-    for (const run of line.runs) row = row.padEnd(Math.round((run.x - x) / cell)) + run.str;
+    for (const run of line.runs) row = row.padEnd(Math.round((run.x - left) / cell)) + run.str;
     text += row.trimEnd();
   });
-  const right = Math.max(...lines.flatMap((line) => line.runs.map(end)));
+  const right = Math.max(...lines.map(rightEdge));
   return { text, x, y: lines[0].y - lines[0].size, width: right - x };
+}
+
+function standalone(text: string) {
+  return (
+    /^(?:\$\s+\S|go\s+(?:run|build|test|install|mod|fmt|vet|get)\s+\S)/.test(text) ||
+    /^(?:SELECT\b.+\bFROM\s+\S|INSERT\s+INTO\s+\S|UPDATE\b.+\bSET\s+\S|DELETE\s+FROM\s+\S|CREATE\s+(?:TABLE|INDEX|VIEW)\s+\S)/i.test(
+      text,
+    )
+  );
 }
 
 export function findCode(all: Run[], flagged: (font: string) => boolean): Code[] {
   const runs = all.filter((run) => run.str.trim() && run.width > 0);
   const fonts = monospaced(runs, flagged);
-  // Line numbers and callouts beside the code are not prose.
-  const prose = runs.filter((run) => !fonts.has(run.font) && /\p{L}/u.test(run.str));
+  const prose: Run[] = [];
+  const lines: Line[] = [];
+  for (const line of group(runs)) {
+    const known = line.runs.filter((run) => fonts.has(run.font));
+    const code = line.runs.filter(
+      (run) => fonts.has(run.font) || known.some((other) => sharesGrid(run, other)),
+    );
+    if (code.length) lines.push({ ...line, size: code[0].size, y: code[0].y, runs: code });
+    // Line numbers and callouts beside the code are not prose.
+    for (const run of line.runs) if (!code.includes(run) && /\p{L}/u.test(run.str)) prose.push(run);
+  }
   const blocks: Line[][] = [];
-  for (const line of group(runs.filter((run) => fonts.has(run.font)))) {
+  for (const line of lines) {
     if (inSentence(line, prose)) continue;
     const block = blocks.at(-1);
     const previous = block?.at(-1);
     if (block && previous && continues(previous, line, prose)) block.push(line);
     else blocks.push([line]);
   }
-  // A single line is as often the end of a sentence as it is code.
-  return blocks.filter((block) => block.length > 1).map(write);
+  // An isolated expression can be a wrapped sentence. Single lines need recognizable syntax.
+  return blocks.flatMap((block) => {
+    const code = write(block);
+    return block.length > 1 || standalone(code.text.trim()) ? [code] : [];
+  });
 }

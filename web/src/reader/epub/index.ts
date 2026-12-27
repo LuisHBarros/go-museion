@@ -1,6 +1,7 @@
 import { copyButton, copyStyle } from "../copy";
 import { el, type Mark, type Notify, type Pages, type Size } from "../pages";
 import { fromCfi, parse, toCfi } from "./cfi";
+import { codeBlocks } from "./code";
 import { bookColors } from "./colors";
 import { readPackage } from "./package";
 
@@ -52,8 +53,8 @@ export async function epub(
   const byId = new Map(chapters.map((c) => [c.id, c]));
   const locateChapter = (locator: string) => byId.get(parse(locator)?.[0].path.split("!")[0] || "");
   const cache = new Map<string, number>();
-  // Where each <pre> is, by chapter: one place for every column it runs through.
-  const codes = new Map<Chapter, { pre: number; column: number; top: number; right: number }[]>();
+  // Where each listing is, by chapter: one place for every column it runs through.
+  const codes = new Map<Chapter, { block: number; column: number; top: number; right: number }[]>();
   let size: Size,
     font = "",
     pad = 0,
@@ -112,12 +113,14 @@ export async function epub(
     measureCode(c);
   }
   function measureCode(c: Chapter) {
-    const places = Array.from(c.flow.querySelectorAll("pre")).flatMap((node, pre) =>
-      Array.from(node.getClientRects(), (rect) => {
+    for (const node of c.flow.querySelectorAll("[data-copy-block]")) node.removeAttribute("data-copy-block");
+    const places = codeBlocks(c.flow).flatMap((node, block) => {
+      node.dataset.copyBlock = "";
+      return Array.from(node.getClientRects(), (rect) => {
         const column = Math.max(0, Math.floor((rect.left + 0.5) / width));
-        return { pre, column, top: rect.top, right: Math.max(0, (column + 1) * width - rect.right) };
-      }),
-    );
+        return { block, column, top: rect.top, right: Math.max(0, (column + 1) * width - rect.right) };
+      });
+    });
     codes.set(c, places);
   }
   function measureAnchors(c: Chapter) {
@@ -264,11 +267,11 @@ export async function epub(
       underline(flow, marks);
       flow.addEventListener("click", follow);
       const view = el("div", "window", flow);
-      const blocks = flow.querySelectorAll("pre");
-      for (const { pre, column, top, right } of codes.get(c) ?? []) {
+      const blocks = flow.querySelectorAll<HTMLElement>("[data-copy-block]");
+      for (const { block, column, top, right } of codes.get(c) ?? []) {
         if (column !== n - c.offset) continue;
         // biome-ignore lint/performance/useDomNodeTextContent: only innerText keeps the lines of <br> and block elements.
-        const button = copyButton(() => blocks[pre].innerText.replace(/^\n+/, "").trimEnd(), notify);
+        const button = copyButton(() => blocks[block].innerText.replace(/^\n+/, "").trimEnd(), notify);
         button.style.cssText = `top:${top}px;right:${right}px`;
         view.append(button);
       }
