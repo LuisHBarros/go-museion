@@ -414,7 +414,7 @@ async function takeAll(list) {
 }
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-const textLook = (paper) => ["museion-look-text", JSON.stringify({ view: -1, size: 1, paper, face: 0 })];
+const textLook = (paper) => ["museion-look-text", JSON.stringify({ view: -1, size: 17, paper, face: 0 })];
 const comicLook = (id, view) => [`museion-look-${id}`, JSON.stringify({ view, rtl: false })];
 
 /* ---------- The story ---------- */

@@ -24,10 +24,10 @@ En un EPUB, pulsa *Índice*, arriba, o <kbd>c</kbd>. Se abre el *Mapa del libro*
 
 ## Ajusta el texto
 
-Al pie de un EPUB hay una frase como *Dos páginas · mediana · Editorial · editorial.* Pulsa una palabra subrayada para cambiarla.
+Al pie de un EPUB hay una frase como *Dos páginas · 17px · Editorial · editorial.* Pulsa una palabra subrayada para cambiarla.
 
 - **Diseño:** *Dos páginas*, *Una página* o *Desplazamiento continuo*.
-- **Tamaño de letra:** *pequeña*, *mediana*, *grande* o *muy grande*. <kbd>+</kbd> y <kbd>-</kbd> hacen lo mismo, igual que pellizcar.
+- **Tamaño de letra:** de *10px* a *32px*. Con letras más pequeñas cabe más texto en cada página. <kbd>+</kbd> y <kbd>-</kbd> la cambian de uno en uno, y pellizcar, de dos en dos.
 - **Fuente:** *Literata*, *Sistema*, *Atkinson* (hecha para leerse con facilidad) o la propia del libro, *Editorial*.
 - **Papel:** *blanco*, *crema*, *negro* o *editorial*, que conserva los colores del libro.
 

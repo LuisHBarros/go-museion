@@ -24,10 +24,10 @@ In an EPUB, press *Contents* at the top, or <kbd>c</kbd>. The *Book map* opens, 
 
 ## Set the text
 
-At the bottom of an EPUB is a sentence such as *Two pages in medium Publisher, on publisher paper.* Press an underlined word to change it.
+At the bottom of an EPUB is a sentence such as *Two pages in 17px Publisher, on publisher paper.* Press an underlined word to change it.
 
 - **Layout:** *Two pages*, *One page* or *One long strip*.
-- **Font size:** *small*, *medium*, *large* or *very large*. <kbd>+</kbd> and <kbd>-</kbd> do the same, as does pinching.
+- **Font size:** from *10px* to *32px*. Smaller letters put more text on a page. <kbd>+</kbd> and <kbd>-</kbd> change it by one, and pinching by two.
 - **Font:** *Literata*, *System*, *Atkinson* (made to be easy to read) or the *Publisher*'s own.
 - **Paper:** *white*, *cream*, *black* or *publisher*, which keeps the book's own colors.
 

@@ -173,7 +173,7 @@ for (const [extension, mimeType, generate] of [
         const size = page.locator("#read-how button").nth(1);
         const original = await size.innerText();
         await size.hover();
-        await page.getByRole("menuitemradio", { name: "large", exact: true }).click();
+        await page.getByRole("menuitemradio", { name: "23px" }).click();
         await expect(size).not.toHaveText(original);
         await expect(underline).toHaveText("Lantern");
         await expect(
@@ -434,3 +434,27 @@ for (const [extension, mimeType] of [
     await expect(page.locator("#read-where")).toHaveText(where);
   });
 }
+
+test("the font size is chosen by the pixel and kept, also from the four older sizes", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Sizes.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto("/app/");
+  await page.evaluate(() => localStorage.setItem("museion-look-text", '{"size":2}'));
+  await page.goto(`/app/books/${id}/read`);
+  const button = page.getByRole("button", { name: "Font size" });
+  const letters = page.locator("#read-stage .flow").first();
+  await expect(button).toHaveText("23px");
+  await button.click();
+  await expect(page.getByRole("menuitemradio", { name: "23px" })).toBeInViewport();
+  await page.getByRole("menuitemradio", { name: "13px" }).click();
+  await expect(letters).toHaveCSS("font-size", "13px");
+  await page.keyboard.press("-");
+  await expect(letters).toHaveCSS("font-size", "12px");
+  await page.reload();
+  await expect(button).toHaveText("12px");
+  await expect(letters).toHaveCSS("font-size", "12px");
+});

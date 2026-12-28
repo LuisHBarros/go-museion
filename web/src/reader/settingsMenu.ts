@@ -97,12 +97,14 @@ export function settingsMenu(how: HTMLElement, signal: AbortSignal) {
           menu.append(option);
         });
         menu.hidden = false;
+        const chosen = menu.children[index] as HTMLElement;
+        menu.scrollTop = chosen.offsetTop - (menu.clientHeight - chosen.offsetHeight) / 2;
         const rect = b.getBoundingClientRect();
         const foot = how.parentElement!.getBoundingClientRect();
         menu.style.bottom = `${foot.bottom - rect.top}px`;
         menu.style.left = `${Math.max(8, Math.min(rect.left + rect.width / 2 - menu.offsetWidth / 2, innerWidth - menu.offsetWidth - 8)) - foot.left}px`;
       }
-      if (focus) (menu.children[index] as HTMLElement).focus();
+      if (focus) (menu.children[index] as HTMLElement).focus({ preventScroll: true });
     }
     b.onpointerenter = (e) => {
       if (e.pointerType === "mouse") open(false);
