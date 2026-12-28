@@ -458,3 +458,111 @@ test("the font size is chosen by the pixel and kept, also from the four older si
   await expect(button).toHaveText("12px");
   await expect(letters).toHaveCSS("font-size", "12px");
 });
+
+// Every word is different, so a word that is lost, moved or shown twice is found.
+function longEpub(picture: Buffer<ArrayBuffer>) {
+  const files = unzipSync(epub());
+  let next = 0;
+  const words = (many: number) => Array.from({ length: many }, () => `w${next++}`).join(" ");
+  const p = (many = 60) => `<p>${words(many)}</p>`;
+  const part =
+    () => `<section class="part"><h2>${words(3)}</h2>${p()}<div><div class="box">${p()}${p(90)}</div></div>
+    <blockquote>${p(40)}</blockquote><ul><li>${words(12)}</li><li>${words(30)}</li></ul>
+    <p>\u00a0</p>${p()}<table><tr><td>${words(9)}</td></tr><tr><td>${words(9)}</td></tr></table>
+    <figure><img src="tall.png" alt=""/></figure>${p(150)}${p(20)}</section>`;
+  const lines = Array.from({ length: 70 }, (_, i) => `line ${i}`);
+  const document = (body: string) =>
+    strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Long</title><style>
+      .part{padding-top:24px;margin-top:30px} .box{padding-top:12px;border-top:2px solid #888888} .part + .part h2{margin-top:40px}
+      </style></head><body>${body}</body></html>`);
+  files["tall.png"] = picture;
+  files["1.xhtml"] = document(Array.from({ length: 8 }, part).join(""));
+  files["2.xhtml"] = document(
+    `${p()}<div class="programlisting">${lines.map((line) => `<div>${line}</div>`).join("")}</div>${p()}`,
+  );
+  files["3.xhtml"] = strToU8("<html><body><p>Not closed</body></html>");
+  files["4.xhtml"] = document(Array.from({ length: 3 }, part).join(""));
+  return { buffer: Buffer.from(zipSync(files)), count: next, lines };
+}
+
+test("a long EPUB shows every word once, and finds its places again", async ({ page }) => {
+  test.setTimeout(120000);
+  await signIn(page);
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = async (text) => {
+      document.documentElement.dataset.copied = text;
+    };
+  });
+  const picture = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 200;
+    canvas.height = 300;
+    canvas.getContext("2d")?.fillRect(0, 0, 200, 300);
+    return canvas.toDataURL("image/png");
+  });
+  const book = longEpub(Buffer.from(picture.split(",")[1], "base64"));
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Long.epub", mimeType: "application/epub+zip", buffer: book.buffer } },
+  });
+  await expect(upload).toBeOK();
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const where = page.locator("#read-where");
+  // About 30 while only the first chapter is measured, and over 40 once all of them are.
+  await expect(where).toHaveText(/^Page 1 of (3[5-9]|[4-9]\d)$/);
+  const total = Number((await where.innerText()).split(" ").at(-1));
+  const seen: string[] = [];
+  let hidden = 0;
+  let broken = 0;
+  let copied = false;
+  for (let n = 1; n <= total; n++) {
+    await expect(where).toHaveText(`Page ${n} of ${total}`);
+    const sheet = page.locator("#read-stage .side .window");
+    await expect
+      .poll(() =>
+        sheet.locator("img").evaluateAll((all) => all.every((img) => (img as HTMLImageElement).complete)),
+      )
+      .toBe(true);
+    const shown = await sheet.evaluate((view) => {
+      const frame = view.getBoundingClientRect();
+      const found: string[] = [];
+      const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+      const range = new Range();
+      for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null)
+        for (const word of node.data.matchAll(/w\d+/g)) {
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          const box = range.getClientRects()[0];
+          if (!box) continue;
+          const x = box.x + box.width / 2 - frame.x;
+          const y = box.y + box.height / 2 - frame.y;
+          if (x > 0 && x < frame.width && y > 0 && y < frame.height) found.push(word[0]);
+        }
+      return { found, hidden: view.querySelectorAll('[style*="display: none"]').length };
+    });
+    seen.push(...shown.found);
+    if (shown.hidden) hidden++;
+    if (await page.getByText("Invalid EPUB document.").count()) broken++;
+    const copy = page.locator("#read-stage").getByRole("button", { name: "Copy code" });
+    if (await copy.count()) {
+      await copy.first().click();
+      await expect(page.locator("html")).toHaveAttribute("data-copied", book.lines.join("\n"));
+      copied = true;
+    }
+    if (n < total) await page.keyboard.press("ArrowRight");
+  }
+  expect(seen).toEqual(Array.from({ length: book.count }, (_, i) => `w${i}`));
+  expect(hidden).toBeGreaterThan(total / 2);
+  expect(broken).toBe(1);
+  expect(copied).toBe(true);
+  const middle = Math.floor(total / 3);
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith(`/library/books/${id}/progress`) && r.request().method() === "PUT",
+  );
+  await page.locator("#read-slide").fill(String(middle - 1));
+  await expect(where).toHaveText(`Page ${middle} of ${total}`);
+  await saved;
+  await page.reload();
+  await expect(where).toHaveText(`Page ${middle} of ${total}`);
+});
