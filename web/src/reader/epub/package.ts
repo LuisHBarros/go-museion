@@ -73,23 +73,20 @@ function outlineDepth(tag: Element) {
   return Math.max(0, depth);
 }
 
-function connectChapterLinks(chapters: readonly { file: string; id: string; flow: HTMLElement }[]) {
-  const byFile = new Map(chapters.map((c) => [c.file, c]));
-  for (const c of chapters) {
-    for (const link of c.flow.querySelectorAll<HTMLAnchorElement>("a[data-ref]")) {
-      const href = link.dataset.ref || "";
-      delete link.dataset.ref;
-      if (webLink(link, href)) continue;
-      const target = byFile.get(relative(c.file, href));
-      if (!target) continue;
-      try {
-        link.dataset.fragment = fragmentOf(href);
-      } catch {
-        continue;
-      }
-      link.dataset.chapter = target.id;
-      link.href = "#";
+function connectLinks(flow: HTMLElement, name: string, ids: Map<string, string>) {
+  for (const link of flow.querySelectorAll<HTMLAnchorElement>("a[data-ref]")) {
+    const href = link.dataset.ref || "";
+    delete link.dataset.ref;
+    if (webLink(link, href)) continue;
+    const target = ids.get(relative(name, href));
+    if (!target) continue;
+    try {
+      link.dataset.fragment = fragmentOf(href);
+    } catch {
+      continue;
     }
+    link.dataset.chapter = target;
+    link.href = "#";
   }
 }
 
@@ -236,14 +233,9 @@ export async function readPackage(path: string, signal: AbortSignal) {
     if (!inline.size) return "";
     return styles(Array.from(inline, ([value, cls]) => `.${cls}{${value}}`).join(""), name);
   }
-  const chapters = Array.from(spine.children).map((ref, i) => {
-    const item = items.find((x) => x.getAttribute("id") === ref.getAttribute("idref"));
-    if (!item) throw new Error(tr("Missing chapter."));
-    const name = resolve(item);
-    const id = `${prefix}/${2 * (i + 1)}`;
+  const ids = new Map<string, string>();
+  function readChapter(name: string, id: string) {
     const doc = xml(decode(name));
-    const title =
-      labels.get(name) || doc.querySelector("h1,h2,title")?.textContent || `${tr("Chapter")} ${i + 1}`;
     const flow = el("div", "flow");
     const style = linkedStyles(doc, name) + inlineStyles(doc, name);
     const body = el(
@@ -255,11 +247,54 @@ export async function readPackage(path: string, signal: AbortSignal) {
     const type = doc.querySelector<HTMLElement>("body")?.dataset?.type;
     if (type) body.dataset.type = type;
     flow.append(body);
-    return { id, file: name, name: title, flow, style, offset: 0, count: 1, places: [] as string[] };
+    connectLinks(flow, name, ids);
+    return { flow, style, title: doc.querySelector("h1,h2,title")?.textContent };
+  }
+  // The book is open by the time most chapters are read, so a broken one says so in its
+  // place and the others can still be read.
+  function brokenChapter(error: unknown) {
+    const message = error instanceof Error ? error.message : tr("Could not read chapter.");
+    return {
+      flow: el("div", "flow", el("div", "book-body", el("p", "", message))),
+      style: "",
+      title: undefined,
+    };
+  }
+  const chapters = Array.from(spine.children).map((ref, i) => {
+    const item = items.find((x) => x.getAttribute("id") === ref.getAttribute("idref"));
+    if (!item) throw new Error(tr("Missing chapter."));
+    const name = resolve(item);
+    const id = `${prefix}/${2 * (i + 1)}`;
+    ids.set(name, id);
+    // Parsing is slow in a long book, so each chapter waits until it is first needed.
+    let content: ReturnType<typeof readChapter> | undefined;
+    const open = () => {
+      try {
+        content ??= readChapter(name, id);
+      } catch (error) {
+        content = brokenChapter(error);
+      }
+      return content;
+    };
+    return {
+      id,
+      file: name,
+      get name() {
+        return labels.get(name) || open().title || `${tr("Chapter")} ${i + 1}`;
+      },
+      get flow() {
+        return open().flow;
+      },
+      get style() {
+        return open().style;
+      },
+      offset: 0,
+      count: 1,
+      places: [] as string[],
+    };
   });
   if (!chapters.length) throw new Error(tr("This book has no chapters."));
-  connectChapterLinks(chapters);
   const fixed =
     opf.querySelector('meta[property="rendition:layout"]')?.textContent?.trim() === "pre-paginated";
-  return { chapters, fixed, outline };
+  return { chapters, fixed, outline, fonts };
 }

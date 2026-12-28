@@ -1,6 +1,7 @@
 import { copyButton, copyStyle } from "../copy";
 import { el, type Mark, type Notify, type Pages, type Size } from "../pages";
-import { fromCfi, parse, toCfi } from "./cfi";
+import { compare, fromCfi, parse, toCfi } from "./cfi";
+import { type Block, hideOutside, measureBlocks } from "./chunk";
 import { codeBlocks } from "./code";
 import { bookColors } from "./colors";
 import { readPackage } from "./package";
@@ -37,7 +38,7 @@ export async function epub(
   goPage: (n: number) => void,
   notify: Notify,
 ): Promise<Pages> {
-  const { chapters, fixed, outline } = await readPackage(path, signal);
+  const { chapters, fixed, outline, fonts } = await readPackage(path, signal);
   type Chapter = (typeof chapters)[number];
   const byFile = new Map(chapters.map((c) => [c.file, c]));
   const entries = outline.flatMap((entry) => {
@@ -52,7 +53,10 @@ export async function epub(
   const chapter = (n: number) => chapters.findLast((c) => c.offset <= n) ?? chapters[0];
   const byId = new Map(chapters.map((c) => [c.id, c]));
   const locateChapter = (locator: string) => byId.get(parse(locator)?.[0].path.split("!")[0] || "");
-  const cache = new Map<string, number>();
+  // Chapters whose pictures and fonts are loaded, so their measures are final.
+  const ready = new Set<Chapter>();
+  // What a page of a chapter can leave out. Only for chapters measured at the present size.
+  const blocks = new Map<Chapter, Block[]>();
   // Where each listing is, by chapter: one place for every column it runs through.
   const codes = new Map<Chapter, { block: number; column: number; top: number; right: number }[]>();
   let size: Size,
@@ -92,8 +96,23 @@ export async function epub(
   `,
     );
   }
+  // A picture has no height until it loads, and text changes its width with its font.
+  async function load(c: Chapter) {
+    await Promise.all(
+      Array.from(
+        c.flow.querySelectorAll("img"),
+        (img) =>
+          img.complete ||
+          new Promise((resolve) => {
+            img.addEventListener("load", resolve, { once: true });
+            img.addEventListener("error", resolve, { once: true });
+          }),
+      ),
+    );
+    await Promise.allSettled(fonts.map((face) => face.load()));
+    ready.add(c);
+  }
   function offsets() {
-    cache.clear();
     all = 0;
     for (const c of chapters) {
       c.offset = all;
@@ -111,6 +130,7 @@ export async function epub(
     measureAnchors(c);
     measureText(c);
     measureCode(c);
+    if (!fixed) blocks.set(c, measureBlocks(c.flow, width));
   }
   function measureCode(c: Chapter) {
     for (const node of c.flow.querySelectorAll("[data-copy-block]")) node.removeAttribute("data-copy-block");
@@ -180,11 +200,13 @@ export async function epub(
     press.style.width = `${width}px`;
     press.style.height = `${height}px`;
     const version = ++revision;
+    blocks.clear();
     const current = locateChapter(currentLocation) ?? chapters[0];
     measureChapter(current);
     offsets();
-    const pending = chapters.filter((c) => c !== current);
-    function advance() {
+    const pending = chapters.filter((c) => c !== current || !ready.has(c));
+    async function advance() {
+      if (pending[0] && !ready.has(pending[0])) await load(pending[0]);
       if (signal.aborted || version !== revision) return;
       const next = pending.shift();
       if (next) {
@@ -212,19 +234,20 @@ export async function epub(
     return c.places[n - c.offset] ?? `cfi:epubcfi(${c.id}!/4)`;
   }
   function find(locator: string) {
-    const hit = cache.get(locator);
-    if (hit !== undefined) return hit;
     const c = locateChapter(locator);
     if (!c) return 0;
-    if (c.count === 1) return c.offset;
-    measure.replaceChildren(css(c), c.flow);
-    const r = fromCfi(c.flow, locator);
-    if (!r) return c.offset;
-    if (r.collapsed && r.startContainer instanceof Text && r.startOffset < r.startContainer.length)
-      r.setEnd(r.startContainer, r.startOffset + 1);
-    const n = c.offset + Math.min(c.count - 1, column(r));
-    cache.set(locator, n);
-    return n;
+    const at = parse(locator)?.[0];
+    if (!at) return c.offset;
+    // Each page knows its first position, so a place is found without laying the chapter out.
+    let lo = 0;
+    let hi = c.places.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const first = parse(c.places[mid])?.[0];
+      if (first && compare(first, at) <= 0) lo = mid;
+      else hi = mid - 1;
+    }
+    return c.offset + lo;
   }
   function follow(event: MouseEvent) {
     const link =
@@ -242,6 +265,7 @@ export async function epub(
     goPage(target.offset + Math.min(target.count - 1, column(range)));
   }
   offsets();
+  await load(locateChapter(anchor) ?? chapters[0]);
   return {
     get count() {
       return all;
@@ -263,15 +287,17 @@ export async function epub(
       const sheet = el("div", "pg words");
       const shadow = sheet.attachShadow({ mode: "open" });
       const flow = c.flow.cloneNode(true) as HTMLElement;
-      flow.style.transform = `translateX(${-(n - c.offset) * width}px)`;
+      const drawn = blocks.get(c);
+      const start = drawn ? hideOutside(flow, drawn, n - c.offset) : 0;
+      flow.style.transform = `translateX(${-(n - c.offset - start) * width}px)`;
       underline(flow, marks);
       flow.addEventListener("click", follow);
       const view = el("div", "window", flow);
-      const blocks = flow.querySelectorAll<HTMLElement>("[data-copy-block]");
+      const listings = flow.querySelectorAll<HTMLElement>("[data-copy-block]");
       for (const { block, column, top, right } of codes.get(c) ?? []) {
         if (column !== n - c.offset) continue;
         // biome-ignore lint/performance/useDomNodeTextContent: only innerText keeps the lines of <br> and block elements.
-        const button = copyButton(() => blocks[block].innerText.replace(/^\n+/, "").trimEnd(), notify);
+        const button = copyButton(() => listings[block].innerText.replace(/^\n+/, "").trimEnd(), notify);
         button.style.cssText = `top:${top}px;right:${right}px`;
         view.append(button);
       }

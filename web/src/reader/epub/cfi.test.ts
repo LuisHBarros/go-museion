@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { fromCfi, toCfi } from "./cfi";
+import { compare, fromCfi, toCfi } from "./cfi";
 import { clean, xml } from "./clean";
 
 function sample() {
@@ -29,6 +29,18 @@ describe("EPUB locations", () => {
       if (range) expect(toCfi(range)).toEqual(locator);
     });
   }
+  it("puts places in reading order", () => {
+    const places = [
+      { path: "/6/14!/4/2/1", offset: 9 },
+      { path: "/6/14!/4/4/1", offset: 2 },
+      { path: "/6/14!/4/4/1", offset: 10 },
+      { path: "/6/14!/4/4/2/1", offset: 0 },
+      { path: "/6/14!/4/4/3", offset: 0 },
+      { path: "/6/14!/4/10/1", offset: 0 },
+    ];
+    expect(places.toReversed().sort(compare)).toEqual(places);
+    expect(compare(places[1], { ...places[1] })).toBe(0);
+  });
   it("rejects missing nodes, offsets and malformed inputs", () => {
     for (const bad of ["cfi:epubcfi(/6/14!/4/4/1:123)", "bad", "cfi:epubcfi(/6/12!/4/4/1:2)"])
       expect(fromCfi(sample(), bad)).toBeUndefined();

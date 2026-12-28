@@ -89,3 +89,14 @@ export function fromCfi(root: ParentNode, cfi: string) {
   }
   return range;
 }
+// Which of two places in the same chapter comes first.
+type Point = { path: string; offset: number };
+export function compare(a: Point, b: Point) {
+  const x = a.path.split("/"),
+    y = b.path.split("/");
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = Number.parseInt(x[i], 10) - Number.parseInt(y[i], 10);
+    if (d) return d;
+  }
+  return x.length - y.length || a.offset - b.offset;
+}
