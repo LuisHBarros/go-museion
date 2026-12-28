@@ -1,9 +1,8 @@
 import { api, queryClient, type Schema } from "../api/client";
 import { tr } from "../i18n";
-import type { Mark, Pages } from "./pages";
+import type { Mark, Notify, Pages } from "./pages";
 import { element } from "./pages";
 
-type Notify = (text: string) => void;
 export function progress(path: string, notify: Notify, signal: AbortSignal) {
   const url = `${path}/progress`;
   let timer = 0,

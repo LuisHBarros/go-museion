@@ -1,4 +1,5 @@
 import type { Schema } from "../api/client";
+export type Notify = (text: string) => void;
 export type Size = { w: number; h: number };
 export type Mark = Pick<Schema["Bookmark"], "locator" | "percent" | "note"> & { id?: number; quote?: string };
 export interface Pages {

@@ -39,14 +39,19 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
 const papers = ["white", "cream", "black", "publisher"];
 
-function chapterState(index: number, current: number, end: number) {
-  if (index <= current && current < end) return "Here";
-  return index < current ? "Passed" : "Ahead";
-}
-
 function pinchDirection(scale: number) {
   if (scale > 1.2) return 1;
   return scale < 0.83 ? -1 : 0;
+}
+
+function chapterEnd(entries: NonNullable<Pages["contents"]>, start: number) {
+  let end = start + 1;
+  while (entries[end]?.depth) end++;
+  return end;
+}
+function chapterState(index: number, current: number, end: number) {
+  if (index <= current && current < end) return "Here";
+  return index < current ? "Passed" : "Ahead";
 }
 
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
@@ -476,10 +481,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         .some(
           (el) =>
             el instanceof Element &&
-            el.matches(e.pointerType === "mouse" ? ".flow,.line,.noted,a,.flow img" : ".noted,a,.flow img"),
+            el.matches(
+              e.pointerType === "mouse" ? ".flow,.line,.noted,a,button" : ".noted,a,button,.flow img",
+            ),
         ) ||
-      e.button ||
-      (e.target as Element).closest("button")
+      e.button
     )
       return;
     closeNote();
@@ -969,11 +975,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     };
     return button;
   }
-  function chapterEnd(entries: NonNullable<Pages["contents"]>, start: number) {
-    let end = start + 1;
-    while (entries[end]?.depth) end++;
-    return end;
-  }
   $("read-toc").onclick = () => {
     const entries = pages.contents || [];
     const current = entries.findLastIndex((entry) => entry.page <= last());
@@ -1054,8 +1055,8 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   );
   async function openPages(format: string) {
     const file = `${path}/file`;
-    if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage);
-    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage);
+    if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage, notify);
+    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage, notify);
     return comic(`${path}/pages`, signal, reflow);
   }
 

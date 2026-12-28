@@ -1,5 +1,7 @@
-import { el, type Mark, type Pages, type Size } from "../pages";
+import { copyButton, copyStyle } from "../copy";
+import { el, type Mark, type Notify, type Pages, type Size } from "../pages";
 import { fromCfi, parse, toCfi } from "./cfi";
+import { codeBlocks } from "./code";
 import { bookColors } from "./colors";
 import { readPackage } from "./package";
 
@@ -33,6 +35,7 @@ export async function epub(
   anchor: string,
   resize: () => void,
   goPage: (n: number) => void,
+  notify: Notify,
 ): Promise<Pages> {
   const { chapters, fixed, outline } = await readPackage(path, signal);
   type Chapter = (typeof chapters)[number];
@@ -50,6 +53,8 @@ export async function epub(
   const byId = new Map(chapters.map((c) => [c.id, c]));
   const locateChapter = (locator: string) => byId.get(parse(locator)?.[0].path.split("!")[0] || "");
   const cache = new Map<string, number>();
+  // Where each listing is, by chapter: one place for every column it runs through.
+  const codes = new Map<Chapter, { block: number; column: number; top: number; right: number }[]>();
   let size: Size,
     font = "",
     pad = 0,
@@ -81,6 +86,7 @@ export async function epub(
     ${publisher.family ? "" : ".flow .book-body,.flow .book-body *:not(code,pre,kbd,samp){font-family:inherit!important}"}
     ${publisher.paper === "publisher" ? "" : ".flow .book-body,.flow .book-body *{background-color:transparent!important}.flow a[href]{text-decoration:underline!important}"}
     .noted{cursor:pointer;text-decoration:underline 2px #f2b93b;text-underline-offset:3px}
+    ${copyStyle}
     .folio{position:absolute;bottom:2%;text-align:center;width:100%;font:13px system-ui;color:var(--soft)}
     ${fixed ? ".flow img{width:100%;height:100%}" : ""}
   `,
@@ -104,6 +110,18 @@ export async function epub(
     c.places = [];
     measureAnchors(c);
     measureText(c);
+    measureCode(c);
+  }
+  function measureCode(c: Chapter) {
+    for (const node of c.flow.querySelectorAll("[data-copy-block]")) node.removeAttribute("data-copy-block");
+    const places = codeBlocks(c.flow).flatMap((node, block) => {
+      node.dataset.copyBlock = "";
+      return Array.from(node.getClientRects(), (rect) => {
+        const column = Math.max(0, Math.floor((rect.left + 0.5) / width));
+        return { block, column, top: rect.top, right: Math.max(0, (column + 1) * width - rect.right) };
+      });
+    });
+    codes.set(c, places);
   }
   function measureAnchors(c: Chapter) {
     const range = new Range();
@@ -248,7 +266,16 @@ export async function epub(
       flow.style.transform = `translateX(${-(n - c.offset) * width}px)`;
       underline(flow, marks);
       flow.addEventListener("click", follow);
-      shadow.append(css(c), el("div", "window", flow));
+      const view = el("div", "window", flow);
+      const blocks = flow.querySelectorAll<HTMLElement>("[data-copy-block]");
+      for (const { block, column, top, right } of codes.get(c) ?? []) {
+        if (column !== n - c.offset) continue;
+        // biome-ignore lint/performance/useDomNodeTextContent: only innerText keeps the lines of <br> and block elements.
+        const button = copyButton(() => blocks[block].innerText.replace(/^\n+/, "").trimEnd(), notify);
+        button.style.cssText = `top:${top}px;right:${right}px`;
+        view.append(button);
+      }
+      shadow.append(css(c), view);
       if (!fixed) shadow.append(el("div", "folio", String(n + 1)));
       return sheet;
     },

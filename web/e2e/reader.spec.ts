@@ -1,5 +1,5 @@
-import { expect, type Page, test } from "@playwright/test";
-import { strToU8, type Zippable, zipSync } from "fflate";
+import { chromium, expect, type Page, test } from "@playwright/test";
+import { strToU8, unzipSync, type Zippable, zipSync } from "fflate";
 import { owner, signIn } from "./session";
 
 const chapters = [1, 2, 3, 4, 5];
@@ -346,3 +346,91 @@ test("Portuguese controls leave EPUB content intact", async ({ page }) => {
   await expect(page.locator("#toc-title")).toHaveText("Mapa do livro");
   await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 1");
 });
+
+const snippet = `const (
+    Ldate = 1 << iota      //  1 : Shift 1 to the left 0.  0000 0001
+    Ltime                  //  2 : Shift 1 to the left 1.  0000 0010
+    LUTC                   // 32 : Shift 1 to the left 5.  0010 0000
+)
+
+fmt.Println(Ldate, Ltime, LUTC)`;
+const json = '{\n    "ready": true,\n    "retries": 2\n}';
+const highlightedJson = json.replace(/"\w+"/g, (key) => `<b>${key}</b>`);
+const query = "SELECT name\nFROM packages\nWHERE ready = true;";
+const transcript = "$ psql packages\npackages=> SELECT count(*) FROM packages;\n    2";
+const command = "go run ./cmd/demo";
+
+// A browser prints a real PDF: subset fonts, separate runs and no literal indentation.
+// Only Chromium can print, so it makes the file for the other browsers too.
+async function printed() {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent(
+    `<style>body{font:14px serif}pre,code{font-family:monospace;font-size:11px}.centered{text-align:center}</style>
+     <p>Shifting with <code>iota</code> sets one bit for each constant, as the <code>log</code> package does.</p>
+     <pre>${snippet.replaceAll("<", "&lt;")}</pre>
+     <p>The following options are read at startup.</p><pre>${highlightedJson}</pre>
+     <p>Read the package names from the database.</p><pre class="centered">${query}</pre>
+     <p>Open a database session to count packages.</p><pre>${transcript}</pre>
+     <p>Start the demo server from the project directory.</p><pre>${command}</pre>
+     <p>Each flag is a power of two. ${crypto.randomUUID()}</p>`,
+  );
+  const file = await page.pdf();
+  await browser.close();
+  return file;
+}
+function codeEpub() {
+  const files = unzipSync(epub());
+  const code = snippet.replaceAll("<", "&lt;").replaceAll("    ", "\u00a0\u00a0\u00a0 ");
+  files["1.xhtml"] = strToU8(
+    `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Bits</title>
+     <style>.typewriter{font-family:monospace;white-space:pre-wrap}</style></head><body>
+     <p>Lantern flags use <code>iota</code>.</p><div class="sourceCode"><pre><code>${code}</code></pre></div>
+     <div class="typewriter">${highlightedJson}</div>
+     <div data-type="programlisting"><code>${query.replaceAll("\n", "<br/>")}</code></div>
+     <div class="terminal"><samp>${transcript.replaceAll("    ", "\u00a0".repeat(4)).replaceAll("\n", "<br/>")}</samp></div>
+     <p><code>${command}</code></p><p>Use <code>go run</code> to start the demo.</p></body></html>`,
+  );
+  return Buffer.from(zipSync(files));
+}
+for (const [extension, mimeType] of [
+  ["epub", "application/epub+zip"],
+  ["pdf", "application/pdf"],
+] as const) {
+  test(`${extension} code is copied with its lines and indentation`, async ({ page }) => {
+    await signIn(page);
+    if (extension === "epub") await page.setViewportSize({ width: 680, height: 1100 });
+    // Clipboard permissions differ by browser, so only the last step is replaced.
+    await page.addInitScript(() => {
+      navigator.clipboard.writeText = async (text) => {
+        document.documentElement.dataset.copied = text;
+      };
+    });
+    const buffer = extension === "pdf" ? await printed() : codeEpub();
+    const upload = await page.request.post("/library/books/upload", {
+      headers: { "X-Museion-Client": "web" },
+      multipart: { file: { name: `Bits.${extension}`, mimeType, buffer } },
+    });
+    await expect(upload).toBeOK();
+    const { book_id: id } = (await upload.json()).results[0];
+    await page.goto(`/app/books/${id}/read`);
+    const copy = page.locator("#read-stage").getByRole("button", { name: "Copy code" });
+    const expected = [snippet, json, query, transcript, command];
+    await expect(copy).toHaveCount(expected.length);
+    const where = await page.locator("#read-where").innerText();
+    for (const [index, text] of expected.entries()) {
+      const button = copy.nth(index);
+      await expect(async () => {
+        await button.click({ timeout: 1000 });
+        await expect(page.locator("html")).toHaveAttribute("data-copied", text, { timeout: 1000 });
+        const frame = await page.locator("#read-stage .pg").boundingBox({ timeout: 1000 });
+        const box = await button.boundingBox({ timeout: 1000 });
+        if (!frame || !box) throw new Error("The page was drawn again");
+        expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
+        expect(box.y).toBeGreaterThanOrEqual(frame.y);
+      }).toPass({ timeout: 10000 });
+    }
+    await expect(page.locator("#read-status")).toHaveText("Code copied.");
+    await expect(page.locator("#read-where")).toHaveText(where);
+  });
+}

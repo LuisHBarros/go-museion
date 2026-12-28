@@ -2,6 +2,8 @@
 
 Tres comandos, y tu biblioteca está en marcha. Necesitas [Docker con Compose](https://docs.docker.com/compose/install/) y una carpeta vacía.
 
+En Linux, el instalador puede hacer todo esto por ti, incluida la cuenta: consulta [Compose](../../../../docs/reference/deployment.md#compose). Para hacerlo a mano:
+
 ## Arranca el servidor
 
 Descarga `compose.yaml` de la [última versión](https://github.com/LuisHBarros/go-museion/releases/latest) en la carpeta. Luego, en esa carpeta:
