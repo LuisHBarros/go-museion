@@ -24,10 +24,10 @@ Em um EPUB, aperte *Sumário* no topo, ou <kbd>c</kbd>. O *Mapa do livro* se abr
 
 ## Ajuste o texto
 
-Embaixo de um EPUB há uma frase como *Duas páginas · média Editora · editora.* Aperte uma palavra sublinhada para mudá-la.
+Embaixo de um EPUB há uma frase como *Duas páginas · 17px Editora · editora.* Aperte uma palavra sublinhada para mudá-la.
 
 - **Disposição:** *Duas páginas*, *Uma página* ou *Rolagem contínua*.
-- **Tamanho da fonte:** *pequena*, *média*, *grande* ou *muito grande*. <kbd>+</kbd> e <kbd>-</kbd> fazem o mesmo, assim como o gesto de pinça.
+- **Tamanho da fonte:** de *10px* a *32px*. Letras menores põem mais texto em cada página. <kbd>+</kbd> e <kbd>-</kbd> mudam de um em um, e o gesto de pinça, de dois em dois.
 - **Fonte:** *Literata*, *Sistema*, *Atkinson* (feita para ser fácil de ler) ou a da própria *Editora*.
 - **Papel:** *branco*, *creme*, *preto* ou *editora*, que mantém as cores do livro.
 

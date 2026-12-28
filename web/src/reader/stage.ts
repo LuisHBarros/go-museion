@@ -37,6 +37,12 @@ type Grab = {
 const between = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const modes = [tr("Two pages"), tr("One page"), tr("One long strip")];
+// Letters, in pixels.
+const smallest = 10;
+const largest = 32;
+const sizes = Array.from({ length: largest - smallest + 1 }, (_, i) => smallest + i);
+// Browsers may still hold one of the four sizes there were before, by its place in the list.
+const namedSizes = [16, 17, 23, 28];
 const papers = ["white", "cream", "black", "publisher"];
 
 function pinchDirection(scale: number) {
@@ -71,7 +77,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     view: -1,
     rtl: false,
     face: 3,
-    size: 1,
+    size: 17,
     paper: 3,
   };
   const view = () => ["two", "one", "strip"][look.view] || (innerWidth > innerHeight * 1.05 ? "two" : "one");
@@ -573,7 +579,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (down.size) return;
     grab = null;
     // In a text, two fingers change the letters.
-    if (g?.wider) return resize(pinchDirection(g.wider));
+    if (g?.wider) return resize(2 * pinchDirection(g.wider));
     if (!g || g.pinch) return releaseZoom();
     if (g.turn) return finishDrag(e, g, g.turn);
     if (g.none) return finishSwipe(e, g, g.none.to);
@@ -671,9 +677,14 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (text)
       how.append(
         tr(" in "),
-        word(tr("Font size"), [tr("small"), tr("medium"), tr("large"), tr("very large")], look.size, (n) => {
-          look.size = n;
-        }),
+        word(
+          tr("Font size"),
+          sizes.map((px) => `${px}px`),
+          look.size - smallest,
+          (n) => {
+            look.size = sizes[n];
+          },
+        ),
         language === "en" ? " " : " · ",
         word(tr("Font"), ["Literata", tr("System"), "Atkinson", tr("Publisher")], look.face, (n) => {
           look.face = n;
@@ -699,7 +710,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   }
   function resize(d: number) {
     if (!text || !d) return;
-    look.size = clamp(look.size + d, 0, 3);
+    look.size = clamp(look.size + d, smallest, largest);
     rebuild();
   }
   function ink() {
@@ -822,7 +833,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     const columns = view() === "two" ? 2 : 1;
     const availableWidth = long ? innerWidth : desk.clientWidth / columns;
     return {
-      w: Math.max(80, Math.floor(Math.min(availableWidth, h * 0.84, 760))),
+      w: Math.max(80, Math.floor(Math.min(availableWidth, 960))),
       h,
     };
   }
@@ -840,7 +851,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     paper = paperSize(long);
     const families = ["Literata,Georgia,serif", "system-ui", "Atkinson,Georgia,serif", "Georgia,serif"];
     const face = families[look.face];
-    pages.layout(paper, `${[16, 19, 23, 28][look.size]}px/1.5 ${face}`, anchor, {
+    pages.layout(paper, `${look.size}px/1.5 ${face}`, anchor, {
       family: look.face === 3,
       paper: papers[look.paper],
     });
@@ -1063,9 +1074,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   function restoreLook() {
     try {
       const stored = JSON.parse(localStorage.getItem(key) || "{}");
-      for (const k of ["view", "size", "paper", "face"] as const)
+      for (const k of ["view", "paper", "face"] as const)
         if (Number.isInteger(stored[k]) && stored[k] >= 0 && stored[k] < (k === "view" ? 3 : 4))
           look[k] = stored[k];
+      const letters = namedSizes[stored.size] ?? stored.size;
+      if (sizes.includes(letters)) look.size = letters;
       look.rtl = !text && stored.rtl === true;
     } catch {}
   }

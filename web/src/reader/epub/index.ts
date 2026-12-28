@@ -174,7 +174,7 @@ export async function epub(
     publisher = options;
     size = dim;
     font = face;
-    pad = fixed ? 0 : Math.round(Math.min(size.w * 0.055, size.h * 0.06));
+    pad = fixed ? 0 : Math.round(Math.min(size.w * 0.055, size.h * 0.045));
     width = Math.max(1, dim.w - 2 * pad);
     height = Math.max(1, dim.h - 2 * pad);
     press.style.width = `${width}px`;
