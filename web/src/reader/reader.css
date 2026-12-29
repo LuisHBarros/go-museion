@@ -422,7 +422,6 @@
 #read-end {
   background: var(--veil);
   backdrop-filter: blur(26px);
-  -webkit-backdrop-filter: blur(26px);
 }
 #read-end h2 {
   font-size: clamp(46px, 7vw, 84px);
@@ -513,13 +512,11 @@
 .near .rd-top {
   background: var(--veil);
   backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 .long .rd-foot,
 .near .rd-foot {
   background: var(--veil);
   backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 #read-next b,
 #read-next small {
@@ -560,7 +557,6 @@
   .rd-foot {
     background: var(--veil);
     backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
   }
   .rd-top {
     height: 48px;
