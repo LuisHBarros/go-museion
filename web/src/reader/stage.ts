@@ -3,6 +3,7 @@ import { language, tr } from "../i18n";
 import { comic } from "./comic";
 import { imageViewer } from "./imageViewer";
 import { notes, progress } from "./marks";
+import { type Option, optionsDrawer } from "./optionsDrawer";
 import { el, element, type Mark, type Pages, type Size } from "./pages";
 import { settingsMenu } from "./settingsMenu";
 
@@ -691,7 +692,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   function bars(visible: boolean, stay = false) {
     clearTimeout(idle);
     root.classList.toggle("quiet", !visible);
-    if (visible && !stay)
+    if (visible && !stay && !drawer.isOpen())
       idle = window.setTimeout(() => {
         if (root.querySelector(".rd-bar:hover,.rd-bar :focus-visible")) bars(true);
         else bars(false);
@@ -700,6 +701,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   // A background chapter or font measurement must not replace a focused
   // control between pointerdown and click.
   const options = settingsMenu($("read-how"), signal);
+  const drawer = optionsDrawer(root, () => bars(true), signal);
   let controlState = "";
   function sentence() {
     const v = ["two", "one", "strip"].indexOf(view());
@@ -708,20 +710,34 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     controlState = state;
     const how = $("read-how");
     options.close();
-    const word = (label: string, list: string[], index: number, set: (n: number) => void) =>
-      options.button(label, list, index, (n) => {
+    const rows: Option[] = [];
+    const word = (kind: string, label: string, list: string[], index: number, set: (n: number) => void) => {
+      const select = (n: number) => {
         set(n);
         rebuild();
-      });
+      };
+      rows.push({ kind, label, list, index, select });
+      return options.button(label, list, index, select);
+    };
     how.replaceChildren(
-      word(tr("Layout"), modes, v, (n) => {
+      word("layout", tr("Layout"), modes, v, (n) => {
         look.view = n;
       }),
     );
-    if (text)
+    // A phone starts with one page, so its drawer does too.
+    const order = [1, 0, 2];
+    const layout = rows[0];
+    rows[0] = {
+      ...layout,
+      list: [modes[1], modes[0], tr("Long strip")],
+      index: order[v],
+      select: (n) => layout.select(order[n]),
+    };
+    if (text) {
       how.append(
         tr(" in "),
         word(
+          "size",
           tr("Font size"),
           sizes.map((px) => `${px}px`),
           look.size - smallest,
@@ -730,16 +746,24 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
           },
         ),
         language === "en" ? " " : " · ",
-        word(tr("Font"), ["Literata", tr("System"), "Atkinson", tr("Publisher")], look.face, (n) => {
+        word("font", tr("Font"), ["Literata", tr("System"), "Atkinson", tr("Publisher")], look.face, (n) => {
           look.face = n;
         }),
       );
-    else if (v !== 2)
+      // The ruler shows bare numbers.
+      rows[1] = { ...rows[1], label: tr("Size"), list: sizes.map(String) };
+    } else if (v !== 2)
       how.append(
         tr(" at a time, "),
-        word(tr("Direction"), [tr("left to right"), tr("right to left")], Number(look.rtl), (n) => {
-          look.rtl = !!n;
-        }),
+        word(
+          "direction",
+          tr("Direction"),
+          [tr("left to right"), tr("right to left")],
+          Number(look.rtl),
+          (n) => {
+            look.rtl = !!n;
+          },
+        ),
       );
     if (wordy) {
       // White is left out for a PDF: it would look the same as its own paper.
@@ -747,12 +771,13 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       const names = [tr("white"), tr("cream"), tr("black"), tr("publisher")].slice(skipped);
       how.append(
         tr(", on "),
-        word(tr("Paper"), names, look.paper - skipped, (n) => {
+        word("paper", tr("Paper"), names, look.paper - skipped, (n) => {
           look.paper = n + skipped;
         }),
         tr(" paper."),
       );
     } else if (v !== 2) how.append(".");
+    drawer.show(how.textContent ?? "", tr("Reading options"), rows);
     slide.style.direction = $("read-line").dataset.dir = look.rtl && v !== 2 ? "rtl" : "ltr";
     try {
       localStorage.setItem(key, JSON.stringify(look));
@@ -939,6 +964,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (ended || !count) return;
     settle();
     zoom(1);
+    drawer.close();
     bars(true, true);
     ended = true;
     root.classList.add("over");

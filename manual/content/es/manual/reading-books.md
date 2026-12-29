@@ -24,14 +24,16 @@ En un EPUB, pulsa *Índice*, arriba, o <kbd>c</kbd>. Se abre el *Mapa del libro*
 
 ## Ajusta el texto
 
-Al pie de un EPUB hay una frase como *Dos páginas · 17px · Editorial · editorial.* Pulsa una palabra subrayada para cambiarla.
+Al pie de un EPUB hay una frase como *Dos páginas · 17px · Editorial · editorial.* Pulsa una palabra subrayada para cambiarla. En un teléfono, la frase es una línea: púlsala o tira de ella hacia arriba, y un cajón muestra todas las opciones. Tira del cajón hacia abajo, o toca la página, para cerrarlo.
 
 - **Diseño:** *Dos páginas*, *Una página* o *Desplazamiento continuo*.
-- **Tamaño de letra:** de *10px* a *32px*. Con letras más pequeñas cabe más texto en cada página. <kbd>+</kbd> y <kbd>-</kbd> la cambian de uno en uno, y pellizcar, de dos en dos.
+- **Tamaño de letra:** de *10px* a *32px*. En un teléfono es *Tamaño*, una regla: deslízala, o pulsa un número. Con letras más pequeñas cabe más texto en cada página. <kbd>+</kbd> y <kbd>-</kbd> la cambian de uno en uno, y pellizcar, de dos en dos.
 - **Fuente:** *Literata*, *Sistema*, *Atkinson* (hecha para leerse con facilidad) o la propia del libro, *Editorial*.
 - **Papel:** *blanco*, *crema*, *negro* o *editorial*, que conserva los colores del libro.
 
 ![El lector con la lista de colores de papel abierta sobre la frase del pie](../../../shots/reader-epub-settings.light.jpg "Cuatro papeles para elegir.")
+
+![Una página de un libro con el cajón abierto: filas para el diseño, el tamaño, la fuente y el papel](../../../shots/reader-epub-options-phone.light.jpg "En un teléfono, todas las opciones están en el cajón.")
 
 ![Una página de un libro con letras claras sobre papel negro](../../../shots/reader-epub-dark.light.jpg "Papel negro, para la noche.")
 

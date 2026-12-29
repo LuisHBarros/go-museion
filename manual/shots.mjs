@@ -570,7 +570,8 @@ async function underline(id) {
   await page.goto(`/app/books/${id}/read?at=${textAt}`);
   await settled(page);
   const lines = page.locator("#read-stage .side .flow p");
-  await lines.first().waitFor();
+  // The reader hides the paragraphs of the chapter that are on other pages.
+  await lines.filter({ visible: true }).first().waitFor();
   const found = await lines.evaluateAll((paragraphs) => {
     for (const p of paragraphs) {
       const text = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
@@ -715,6 +716,16 @@ function libraryShots(id, collections) {
       },
     },
     "reader-epub-phone": { url: read(1342, textAt), look: textLook(3) },
+    "reader-epub-options-phone": {
+      url: read(1342, textAt),
+      look: textLook(3),
+      act: async (page) => {
+        await page.locator("#read-options").click();
+        // The ruler has rolled in.
+        await page.locator("#read-drawer .ruler:not(.turning)").waitFor();
+      },
+      still: true,
+    },
     "reader-comic": { url: read("nemo1", 2), look: comicLook(id.nemo1, 1) },
     "reader-comic-two": { url: read("nemo1", 2), look: comicLook(id.nemo1, 0) },
     "reader-comic-strip": { url: read("nemo1", 2), look: comicLook(id.nemo1, 2) },

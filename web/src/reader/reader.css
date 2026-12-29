@@ -505,7 +505,7 @@
     gap: 0 12px;
   }
   #read-desk {
-    inset: 52px 10px 104px;
+    inset: 52px 10px 120px;
   }
 }
 .long .rd-top,
@@ -543,9 +543,6 @@
     font-size: 13px;
     gap: 0 8px;
     padding-inline: 10px;
-  }
-  #read-how {
-    white-space: nowrap;
   }
 }
 /* A phone on its side: the page takes the whole height, and the controls lie over it */
@@ -939,33 +936,6 @@ button.ribbon:hover {
     grid-template-columns: auto 1fr;
   }
 }
-@media (max-width: 600px) {
-  .wordy .rd-foot {
-    grid-template-columns: 1fr;
-    gap: 0;
-    text-align: center;
-    padding-bottom: max(6px, env(safe-area-inset-bottom));
-  }
-  .wordy #read-where {
-    grid-row: 1;
-    margin-bottom: -8px;
-    padding-top: 4px;
-  }
-  .wordy .rd-slide {
-    grid-row: 2;
-  }
-  .wordy #read-how {
-    justify-self: center;
-    text-align: center;
-    line-height: 34px;
-    min-height: 0;
-    white-space: nowrap;
-    font-size: 13.5px;
-  }
-  .wordy #read-desk {
-    inset: 52px 10px 112px;
-  }
-}
 .texts .cast {
   background: linear-gradient(90deg, transparent 8%, rgb(0 0 0 / 0.3) 50%, transparent 92%);
 }
@@ -1112,12 +1082,6 @@ button.ribbon:hover {
   outline: 2px solid currentColor;
 }
 @media (max-width: 420px) {
-  #screen-read .texts #read-how,
-  #screen-read #read-how {
-    white-space: normal;
-    line-height: 1.4;
-    font-size: 12px;
-  }
   #screen-read .rd-foot {
     gap: 0 4px;
   }
@@ -1278,4 +1242,277 @@ button.ribbon:hover {
 #read-how [aria-expanded="true"] {
   color: var(--ink);
   text-decoration-thickness: 2px;
+}
+/* On a phone one line opens a drawer with every option. Wider screens have the sentence. */
+#read-options,
+#read-drawer,
+#read-veil {
+  display: none;
+}
+@media (max-width: 600px) {
+  #read-how {
+    display: none;
+  }
+  #read-veil:not([hidden]) {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+  }
+  #screen-read .rd-foot {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 4px 16px max(4px, env(safe-area-inset-bottom));
+    text-align: center;
+    touch-action: none;
+  }
+  .rd-slide {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  #read-where {
+    margin-bottom: -8px;
+  }
+  #read-options {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 44px;
+    margin-inline: -16px;
+    padding-inline: 16px;
+    border-top: 1px solid var(--hair);
+    color: var(--ink);
+    font-size: 13.5px;
+  }
+  #read-options span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #read-options svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  #screen-read .rd-foot.open {
+    max-height: calc(100dvh - 56px);
+    overflow: auto;
+    padding: 0 20px max(12px, env(safe-area-inset-bottom));
+    background: var(--panel);
+    border-radius: 28px 28px 0 0;
+    box-shadow:
+      0 -10px 36px rgb(0 0 0 / 0.14),
+      0 0 0 1px var(--hair);
+    animation: drawer 0.35s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  /* The line becomes the grip of the open drawer */
+  .open #read-options {
+    order: -1;
+    min-height: 28px;
+    border: 0;
+  }
+  .open #read-options span {
+    width: 32px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--soft);
+    text-indent: 40px;
+  }
+  .open #read-options svg {
+    display: none;
+  }
+  #read-drawer:not([hidden]) {
+    display: block;
+    margin-top: 8px;
+  }
+  #read-drawer > div {
+    display: flex;
+    align-items: center;
+    min-height: 68px;
+    border-top: 1px solid var(--hair);
+  }
+  #read-drawer > div > span {
+    flex: none;
+    min-width: 72px;
+    padding-right: 5px;
+    text-align: start;
+  }
+  #read-drawer label {
+    position: relative;
+    display: grid;
+    flex: 1 1 auto;
+    justify-items: center;
+    align-content: center;
+    min-height: 48px;
+    padding-inline: 3px;
+    font: 17px / 1.2 var(--serif);
+  }
+  #read-drawer label span {
+    display: block;
+    padding-block: 4px;
+    border-bottom: 2px solid transparent;
+  }
+  #read-drawer label span::first-letter {
+    text-transform: uppercase;
+  }
+  #read-drawer input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+  }
+  #read-drawer :checked + span {
+    border-color: currentColor;
+    color: var(--ink);
+  }
+  #read-drawer label:has(:focus-visible) {
+    outline: 2px solid currentColor;
+    border-radius: 8px;
+  }
+  /* The ruler: a drum of numbers, of which the middle one is chosen */
+  #read-drawer .ruler {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+  #read-drawer .track {
+    display: flex;
+    overflow: auto hidden;
+    overscroll-behavior: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  #read-drawer .track::-webkit-scrollbar {
+    display: none;
+  }
+  /* Room for the first and the last number to reach the middle */
+  #read-drawer .track::before,
+  #read-drawer .track::after {
+    content: "";
+    flex: 0 0 calc(50% - 20.5px);
+  }
+  #read-drawer .track label {
+    flex: 0 0 41px;
+    padding: 0;
+    min-height: 66px;
+    font-size: 18px;
+    font-variant-numeric: tabular-nums;
+    scroll-snap-align: center;
+  }
+  #read-drawer .track label > * {
+    transform: var(--turn);
+  }
+  #read-drawer .track label span {
+    padding: 0 0 6px;
+    border: 0;
+    color: inherit;
+    pointer-events: none;
+  }
+  #read-drawer .ruler svg {
+    position: absolute;
+    left: calc(50% - 17px);
+    bottom: 11px;
+    width: 34px;
+    height: 8px;
+    pointer-events: none;
+  }
+  #read-drawer .ruler path {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-dasharray: 1 2;
+    transition: stroke-dashoffset 0.5s cubic-bezier(0.3, 0.8, 0.3, 1);
+  }
+  #read-drawer .turning path {
+    stroke-dashoffset: 1.1;
+    transition-duration: 0.12s;
+  }
+  #read-drawer .ruler:not(.turning) :checked + span {
+    animation: landed 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+  }
+  #read-drawer .font label {
+    font-size: 15px;
+  }
+  #read-drawer .font label:nth-of-type(1) {
+    font-family: Literata, Georgia, serif;
+  }
+  #read-drawer .font label:nth-of-type(2) {
+    font-family: system-ui;
+  }
+  #read-drawer .font label:nth-of-type(3) {
+    font-family: Atkinson, Georgia, serif;
+  }
+  #read-drawer .paper {
+    min-height: 88px;
+  }
+  #read-drawer .paper label {
+    flex-basis: 0;
+    font: inherit;
+    font-size: 12.5px;
+  }
+  /* The papers are always the same colors, whatever paper is chosen. From the last one
+     back, because a PDF has no white. */
+  #read-drawer .paper label::before {
+    content: "";
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--soft);
+    border-radius: 50%;
+    background: #fff;
+    font: 16px / 30px var(--serif);
+  }
+  #read-drawer .paper label:nth-last-of-type(3)::before {
+    background: #faf4e6;
+  }
+  #read-drawer .paper label:nth-last-of-type(2)::before {
+    background: #111212;
+  }
+  #read-drawer .paper label:nth-last-of-type(1)::before {
+    content: "P";
+    background: color-mix(in srgb, var(--ink) 8%, var(--panel));
+    color: var(--ink);
+  }
+  #read-drawer .paper label:has(:checked)::before {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+  #read-drawer .paper span {
+    border: 0;
+  }
+}
+@keyframes landed {
+  40% {
+    translate: 0 -4px;
+    scale: 1.12;
+  }
+}
+@keyframes drawer {
+  from {
+    transform: translateY(40%);
+  }
+}
+@media (max-width: 360px) {
+  #read-drawer > div > span {
+    min-width: 54px;
+    font-size: 12px;
+  }
+  #read-drawer label {
+    padding-inline: 1px;
+    font-size: 15px;
+  }
+  #read-drawer .font label {
+    font-size: 12.5px;
+  }
+  #read-drawer .paper label {
+    font-size: 11.5px;
+  }
+  #screen-read .rd-foot.open {
+    padding-inline: 14px;
+  }
 }

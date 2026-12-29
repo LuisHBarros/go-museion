@@ -88,6 +88,7 @@ export default function Reader() {
           </button>
         </div>
       </form>
+      <div id="read-veil" hidden></div>
       <div className="rd-bar rd-foot">
         <output id="read-where"></output>
         <div className="rd-slide">
@@ -115,6 +116,13 @@ export default function Reader() {
           </button>
         </div>
         <p id="read-how"></p>
+        <button type="button" id="read-options" aria-expanded="false" aria-controls="read-drawer">
+          <span></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m5.500 15 6.500-6.500L18.500 15" />
+          </svg>
+        </button>
+        <div id="read-drawer" hidden></div>
       </div>
       <section id="read-end" aria-label={tr("The end")} hidden>
         <h2 className="inkin">{tr("The end")}</h2>

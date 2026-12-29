@@ -745,3 +745,187 @@ test("a long EPUB shows every word once, and finds its places again", async ({ p
   await page.reload();
   await expect(where).toHaveText(`Page ${middle} of ${total}`);
 });
+
+test.describe("the options drawer of a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  for (const [extension, mimeType, generate, groups] of [
+    ["epub", "application/epub+zip", epub, ["Layout", "Size", "Font", "Paper"]],
+    ["pdf", "application/pdf", pdf, ["Layout", "Direction", "Paper"]],
+    ["cbz", "application/vnd.comicbook+zip", comic, ["Layout", "Direction"]],
+  ] as const)
+    test(`${extension} shows each option that it has, and applies it at once`, async ({ page }) => {
+      await signIn(page);
+      const upload = await page.request.post("/library/books/upload", {
+        headers: { "X-Museion-Client": "web" },
+        multipart: { file: { name: `Drawer.${extension}`, mimeType, buffer: await generate(page) } },
+      });
+      const { book_id: id } = (await upload.json()).results[0];
+      await page.goto(`/app/books/${id}/read`);
+      const reader = page.locator("#screen-read");
+      const line = page.getByRole("button", { name: /^Reading options/ });
+      const drawer = page.locator("#read-drawer");
+      const where = page.locator("#read-where");
+      await expect(where).toHaveText("Page 1 of 5");
+      await expect(page.locator("#read-how")).toBeHidden();
+      await expect(line).toContainText("One page");
+      await expect(drawer).toBeHidden();
+
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      const shown = drawer.getByRole("radiogroup");
+      await expect(shown).toHaveCount(groups.length);
+      await expect(shown.first().locator("label")).toHaveText(["One page", "Two pages", "Long strip"]);
+      for (const [i, name] of groups.entries()) await expect(shown.nth(i)).toHaveAccessibleName(name);
+      if (extension !== "cbz") {
+        await drawer.getByRole("radio", { name: "black" }).check();
+        await expect(reader).toHaveAttribute("data-paper", "black");
+        await expect(line).toContainText("on black paper.");
+      }
+      await drawer.getByRole("radio", { name: "Long strip" }).check();
+      await expect(page.locator("#read-strip")).toBeVisible();
+      await expect(drawer.getByRole("radio", { name: "Long strip" })).toBeFocused();
+      // A strip has no direction.
+      await expect(drawer.getByRole("radiogroup", { name: "Direction" })).toHaveCount(0);
+      await drawer.getByRole("radio", { name: "One page" }).check();
+
+      // Escape closes the drawer and not the book, and the focus is not lost.
+      await page.keyboard.press("Escape");
+      await expect(drawer).toBeHidden();
+      await expect(line).toBeFocused();
+      await expect(page).toHaveURL(new RegExp(`/books/${id}/read$`));
+
+      // A tap on the side of the page closes the drawer, and does not turn the page.
+      await line.click();
+      await expect(drawer).toBeVisible();
+      await page.touchscreen.tap(370, 200);
+      await expect(drawer).toBeHidden();
+      await expect(where).toHaveText("Page 1 of 5");
+
+      await page.setViewportSize({ width: 900, height: 844 });
+      await expect(line).toBeHidden();
+      await expect(page.locator("#read-how")).toBeVisible();
+    });
+
+  test("the names of the options fit on a small phone in each language", async ({ page }) => {
+    await signIn(page);
+    const upload = await page.request.post("/library/books/upload", {
+      headers: { "X-Museion-Client": "web" },
+      multipart: { file: { name: "Small.epub", mimeType: "application/epub+zip", buffer: epub() } },
+    });
+    const { book_id: id } = (await upload.json()).results[0];
+    await page.setViewportSize({ width: 320, height: 568 });
+    for (const language of ["en", "pt", "es"]) {
+      await page.goto("/app/");
+      await page.evaluate((code) => localStorage.setItem("museion-language", code), language);
+      await page.goto(`/app/books/${id}/read`);
+      await page.locator("#read-options").click();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const collisions = await page.locator("#read-drawer > div").evaluateAll((rows) =>
+        rows.flatMap((row) => {
+          const names = Array.from(row.querySelectorAll(":scope > span, :scope > label > span"));
+          const right = row.getBoundingClientRect().right + 1;
+          return names
+            .filter((name, i) => {
+              const next = names[i + 1]?.getBoundingClientRect().left ?? right;
+              return name.getBoundingClientRect().left + name.scrollWidth > next;
+            })
+            .map((name) => name.textContent);
+        }),
+      );
+      expect(collisions, language).toEqual([]);
+    }
+  });
+
+  for (const reducedMotion of ["reduce", "no-preference"] as const)
+    test(`the ruler sets the size of the letters, motion: ${reducedMotion}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion });
+      await signIn(page);
+      const upload = await page.request.post("/library/books/upload", {
+        headers: { "X-Museion-Client": "web" },
+        multipart: { file: { name: "Ruler.epub", mimeType: "application/epub+zip", buffer: epub() } },
+      });
+      const { book_id: id } = (await upload.json()).results[0];
+      await page.goto(`/app/books/${id}/read`);
+      const line = page.locator("#read-options");
+      const letters = page.locator("#read-stage .flow").first();
+      const size = (n: number) => page.getByRole("radio", { name: String(n), exact: true });
+      const track = page.locator("#read-drawer .track");
+      const slide = (n: number) =>
+        track.evaluate((e, left) => e.scrollTo({ left, behavior: "instant" }), (n - 10) * 41);
+      const chosen = async (n: number) => {
+        await expect(letters).toHaveCSS("font-size", `${n}px`);
+        await expect(size(n)).toBeChecked();
+        await expect.poll(() => track.evaluate((e) => Math.round(e.scrollLeft / 41) + 10)).toBe(n);
+      };
+      await expect(line).toContainText("17px");
+      await line.click();
+      await expect(page.locator("#read-drawer .turning")).toHaveCount(0);
+      // Opening turns the drum in, and changes nothing.
+      await chosen(17);
+      await size(19).click();
+      await chosen(19);
+      await expect(size(19)).toBeFocused();
+      await page.keyboard.press("ArrowLeft");
+      await chosen(18);
+      await slide(32);
+      await chosen(32);
+      await slide(10);
+      await chosen(10);
+      // Closed while the drum still turns: the number in the middle counts.
+      await slide(13);
+      await page.keyboard.press("Escape");
+      await expect(letters).toHaveCSS("font-size", "13px");
+      // So does a number that was pressed, though the drum did not reach it.
+      await line.click();
+      await size(15).click();
+      await page.keyboard.press("Escape");
+      await expect(letters).toHaveCSS("font-size", "15px");
+      // A wider screen has no ruler, and keeps the size.
+      await line.click();
+      await page.setViewportSize({ width: 900, height: 844 });
+      await expect(page.locator("#read-how")).toContainText("15px");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await page.locator("#read-back").focus();
+      await page.keyboard.press("-");
+      await expect(letters).toHaveCSS("font-size", "14px");
+      await line.click();
+      await chosen(14);
+      await page.reload();
+      await expect(line).toContainText("14px");
+    });
+
+  test("a pull opens and closes the drawer, and the bars wait for it", async ({ page }) => {
+    await signIn(page);
+    const upload = await page.request.post("/library/books/upload", {
+      headers: { "X-Museion-Client": "web" },
+      multipart: { file: { name: "Pull.epub", mimeType: "application/epub+zip", buffer: epub() } },
+    });
+    const { book_id: id } = (await upload.json()).results[0];
+    await page.clock.install();
+    await page.goto(`/app/books/${id}/read`);
+    await expect(page.locator("#read-where")).toHaveText("Page 1 of 5");
+    const drawer = page.locator("#read-drawer");
+    // As a browser sends a pull that starts and ends on the same button: with a click.
+    const pull = (selector: string, distance: number) =>
+      page.locator(selector).evaluate((target, dy) => {
+        const { y } = target.getBoundingClientRect();
+        const finger = { bubbles: true, pointerType: "touch" };
+        target.dispatchEvent(new PointerEvent("pointerdown", { ...finger, clientY: y }));
+        target.dispatchEvent(new PointerEvent("pointerup", { ...finger, clientY: y + dy }));
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      }, distance);
+    await pull("#read-options", -80);
+    await expect(drawer).toBeVisible();
+    await page.clock.runFor(10000);
+    await expect(page.locator("#screen-read")).not.toHaveClass(/quiet/);
+    await pull("#read-slide", 80);
+    await expect(drawer).toBeVisible();
+    await pull("#read-options", 80);
+    await expect(drawer).toBeHidden();
+    await page.locator("#read-back").evaluate((e) => (e as HTMLElement).focus());
+    await page.locator("#read-back").evaluate((e) => (e as HTMLElement).blur());
+    await page.clock.runFor(10000);
+    await expect(page.locator("#screen-read")).toHaveClass(/quiet/);
+  });
+});
