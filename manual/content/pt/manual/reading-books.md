@@ -39,13 +39,17 @@ Não há ajuste de margem. Essas escolhas ficam neste navegador, para todos os s
 
 ## Leia um PDF
 
-Uma página de PDF é uma imagem fixa, então não há ajustes de fonte nem de papel. Você escolhe a disposição e a direção, e dá zoom: <kbd>+</kbd> e <kbd>-</kbd>, <kbd>Ctrl</kbd> com a roda, o gesto de pinça, ou um clique ou toque duplo no meio. Arraste para se mover. <kbd>0</kbd> ou <kbd>Esc</kbd> volta ao normal. Cada PDF lembra a disposição e a direção neste navegador.
+Uma página de PDF é uma imagem fixa, então não há ajustes de fonte. Você escolhe a disposição, a direção e o papel, e dá zoom: <kbd>+</kbd> e <kbd>-</kbd>, <kbd>Ctrl</kbd> com a roda, o gesto de pinça, ou um clique ou toque duplo no meio. Arraste para se mover. <kbd>0</kbd> ou <kbd>Esc</kbd> volta ao normal. Cada PDF lembra a disposição, a direção e o papel neste navegador.
 
 ![Uma página de PDF aberta no leitor](../../../shots/reader-pdf.light.jpg "Um PDF mantém o desenho com que foi feito.")
 
+O papel pode ser *creme*, *preto* ou *editora*, que mantém as cores do arquivo. O papel preto deixa as letras claras e mantém as imagens como são. Uma página digitalizada, que é uma só imagem do texto, escurece por inteiro.
+
+![A mesma página de PDF com letras claras em papel preto](../../../shots/reader-pdf-dark.light.jpg "Um PDF em papel preto.")
+
 ## Imagens e links
 
-Em um EPUB, aperte uma imagem para abri-la em tamanho grande. Use *−*, *Ajustar* e *+*, ou a roda, e *×* para fechar. Links dentro do livro pulam para o lugar, e links da web abrem em uma nova aba. Para marcar palavras, veja [marcadores e notas](bookmarks.md).
+Aperte uma imagem para abri-la em tamanho grande. Em um PDF, uma imagem que ocupa a página inteira não abre: dê zoom na página. Arraste a linha embaixo dela, aperte *−* ou *+*, ou use a roda. O começo da linha é a imagem inteira. *×* fecha. Ao lado de um trecho de código há um botão que o copia. Links dentro do livro pulam para o lugar, e links da web abrem em uma nova aba. Para marcar palavras, veja [marcadores e notas](bookmarks.md).
 
 ## Saia e termine
 

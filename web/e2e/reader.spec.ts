@@ -65,7 +65,7 @@ function pdf() {
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   for (const n of chapters) {
-    const content = `BT /F1 18 Tf 35 345 Td (Lantern ${n} lit the narrow bridge.) Tj ET\n`;
+    const content = `BT /F1 18 Tf 35 345 Td (Lantern ${n} lit the narrow bridge.) Tj ET\nq 100 0 0 100 35 50 cm BI /W 2 /H 1 /CS /RGB /BPC 8 /F /AHx ID ff000000ff00> EI Q\n`;
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 500] /Annots [<< /Type /Annot /Subtype /Link /Rect [35 250 130 280] /Dest [6 0 R /Fit] >> << /Type /Annot /Subtype /Link /Rect [35 180 130 210] /A << /S /URI /URI (https://example.org/book) >> >>] /Resources << /Font << /F1 3 0 R >> >> /Contents ${2 * n + 3} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}endstream`,
@@ -324,6 +324,185 @@ test("publisher styles, image zoom and wheel navigation", async ({ page }) => {
   await expect(where).toHaveText("Pages 4 and 5 of 5");
   await page.keyboard.press("c");
   await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 5");
+});
+
+test("a PDF has a choice of paper, and remembers it", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Paper.pdf", mimeType: "application/pdf", buffer: pdf() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const root = page.locator("#screen-read");
+  const picture = page.locator('#read-stage img[alt="Page 1"]');
+  const paper = page.getByRole("button", { name: /^Paper:/ });
+  const choose = async (name: string) => {
+    await paper.click();
+    await page.getByRole("menuitemradio", { name, exact: true }).click();
+  };
+  await expect(paper).toHaveText("publisher");
+  await expect(root).not.toHaveAttribute("data-paper", /.*/);
+  await expect(picture).toHaveCSS("filter", "none");
+  await paper.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["cream", "black", "publisher"]);
+  await page.keyboard.press("Escape");
+
+  await choose("cream");
+  await expect(picture).toHaveCSS("mix-blend-mode", "multiply");
+  await expect(page.locator("#read-stage .pg").first()).toHaveCSS("background-color", "rgb(250, 244, 230)");
+  await choose("black");
+  await expect(picture).toHaveCSS("filter", /invert/);
+  await expect(picture).toHaveCSS("mix-blend-mode", "normal");
+  // The picture inside the page keeps its colors, also in the sharper drawing for a zoom.
+  const kept = page.locator("#read-stage .pg > .kept");
+  // pdf.js rounds the places a little.
+  const inside = /, (9\.9|10)\S* (69\.9|70)\S* 38\.5\S* (69\.9|70)\S* 38\.5\S* (89\.[89]|90)\S* /;
+  await expect(kept).toHaveCSS("filter", "none");
+  await expect(kept).toHaveCSS("clip-path", inside);
+  await page.keyboard.press("+");
+  const zoomed = page.locator("#read-stage .detail .kept");
+  await expect(zoomed).toBeVisible();
+  await expect(zoomed).toHaveCSS("filter", "none");
+  await expect(zoomed).toHaveCSS("clip-path", /^polygon/);
+  // Under a perspective, browsers stretch the page instead of drawing it sharp.
+  await expect(page.locator("#read-stage")).toHaveCSS("transform", /^matrix\(/);
+  await page.keyboard.press("0");
+
+  await page.reload();
+  await expect(paper).toHaveText("black");
+  await expect(picture).toHaveCSS("filter", /invert/);
+  await page.getByRole("button", { name: /^Layout:/ }).click();
+  await page.getByRole("menuitemradio", { name: "One long strip" }).click();
+  await expect(page.locator("#read-how")).toHaveText("One long strip, on black paper.");
+  await expect(page.locator('#read-strip img[alt="Page 1"]')).toHaveCSS("filter", /invert/);
+
+  await choose("publisher");
+  await expect(page.locator("#read-strip .kept").first()).toBeHidden();
+  await expect(root).not.toHaveAttribute("data-paper", /.*/);
+  await expect(page.locator('#read-strip img[alt="Page 1"]')).toHaveCSS("filter", "none");
+});
+
+test("a picture in a PDF opens large", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Picture.pdf", mimeType: "application/pdf", buffer: pdf() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  const picture = page.locator("#read-stage").getByRole("button", { name: "Book image" });
+  const viewer = page.locator(".image-viewer");
+  const drawn = viewer.locator("img");
+  await picture.click();
+  await expect(viewer).toBeVisible();
+  // It is the picture alone: square, red on the left and green on the right.
+  await expect
+    .poll(() =>
+      drawn.evaluate((e: HTMLImageElement) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 100;
+        const ctx = canvas.getContext("2d");
+        if (!ctx || !e.naturalWidth) return [];
+        ctx.drawImage(e, 0, 0, 100, 100);
+        const at = (x: number) => Array.from(ctx.getImageData(x, 50, 1, 1).data.slice(0, 2));
+        return [Math.round((10 * e.naturalWidth) / e.naturalHeight), at(10), at(90)];
+      }),
+    )
+    .toEqual([10, [255, 0], [0, 255]]);
+  await viewer.getByRole("button", { name: "Zoom in" }).click();
+  await expect(drawn).toHaveCSS("transform", /matrix\(1.5/);
+  // The line follows the buttons, and moves the size on its own.
+  const line = viewer.getByRole("slider", { name: "Zoom" });
+  await expect(line).toHaveAttribute("aria-valuetext", "150%");
+  const close = viewer.getByRole("button", { name: "Close image" });
+  await line.press("End");
+  await expect(drawn).toHaveCSS("transform", /matrix\(8,/);
+  // However large the picture is, the controls stay on top of it.
+  await close.click({ trial: true });
+  await viewer.getByRole("button", { name: "Zoom out" }).click({ trial: true });
+  const rail = await line.boundingBox();
+  if (!rail) throw new Error("No line");
+  await page.mouse.click(rail.x + rail.width / 2, rail.y + rail.height / 2);
+  await expect(line).toHaveAttribute("aria-valuetext", /^2[789]\d%$/);
+  // Its start is the whole picture, clear of the controls.
+  await line.press("Home");
+  await expect(drawn).toHaveCSS("transform", /matrix\(1,/);
+  const [whole, tools] = [await drawn.boundingBox(), await line.boundingBox()];
+  if (!whole || !tools) throw new Error("No picture");
+  expect(whole.y).toBeGreaterThanOrEqual(0);
+  expect(whole.y + whole.height).toBeLessThanOrEqual(tools.y);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toBeHidden();
+
+  await picture.focus();
+  await page.keyboard.press("Enter");
+  await expect(viewer).toBeVisible();
+  await viewer.getByRole("button", { name: "Close image" }).click();
+  await expect(viewer).toBeHidden();
+
+  // A drag that starts on it moves the zoomed page.
+  for (let i = 0; i < 2; i++) await page.keyboard.press("+");
+  const before = await picture.boundingBox();
+  if (!before) throw new Error("No picture");
+  // Near its top: the rest is under the controls.
+  const [x, y] = [before.x + before.width / 2, before.y + 20];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y - 60, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await picture.boundingBox())?.y).toBeLessThan(before.y - 30);
+  await expect(viewer).toBeHidden();
+});
+
+test("a zoomed PDF is as sharp as a dense screen", async ({ browser }) => {
+  const context = await browser.newContext({
+    deviceScaleFactor: 2,
+    viewport: { width: 1200, height: 800 },
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Sharp.pdf", mimeType: "application/pdf", buffer: pdf() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  // The words come only after the page has its final size.
+  await expect(page.locator("#read-stage .line").first()).toBeAttached();
+  const detail = page.locator("#read-stage .detail canvas:not(.kept)");
+  await expect(detail).toHaveCount(0);
+  for (let i = 0; i < 5; i++) await page.keyboard.press("+");
+  const density = () => detail.evaluate((e: HTMLCanvasElement) => e.width / e.getBoundingClientRect().width);
+  await expect.poll(density).toBeCloseTo(2, 1);
+  // It covers what is in the window, also after a move.
+  const covers = () =>
+    detail.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return r.top <= 0 && r.left <= 0 && r.right >= innerWidth && r.bottom >= innerHeight;
+    });
+  await expect.poll(covers).toBe(true);
+  await page.mouse.move(600, 400);
+  await page.mouse.wheel(0, 900);
+  await expect.poll(covers).toBe(true);
+  await expect.poll(density).toBeCloseTo(2, 1);
+  // Between two zooms the last sharp drawing stays until the next one is there.
+  await page.evaluate(() => {
+    const stage = document.querySelector("#read-stage");
+    if (!stage) throw new Error("No stage");
+    new MutationObserver(() => {
+      if (!stage.querySelector(".detail")) document.documentElement.dataset.soft = "yes";
+    }).observe(stage, { childList: true, subtree: true });
+  });
+  await page.keyboard.press("-");
+  await expect.poll(covers).toBe(true);
+  await page.keyboard.press("+");
+  await expect.poll(density).toBeCloseTo(2, 1);
+  await expect(page.locator("html")).not.toHaveAttribute("data-soft", "yes");
+  await page.keyboard.press("0");
+  await expect(detail).toHaveCount(0);
+  await context.close();
 });
 
 test("Portuguese controls leave EPUB content intact", async ({ page }) => {

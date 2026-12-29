@@ -49,7 +49,7 @@ La tira no tiene ampliación propia. Ahí usa la del navegador.
 
 ## Visor de imágenes
 
-Para una imagen abierta desde un EPUB.
+Para una imagen abierta desde un EPUB o un PDF.
 
 | Tecla | Qué hace |
 | --- | --- |

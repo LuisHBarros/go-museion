@@ -39,13 +39,17 @@ No hay ajuste de márgenes. Estas elecciones quedan en este navegador, para todo
 
 ## Lee un PDF
 
-Una página de PDF es una imagen fija, así que no hay ajustes de fuente ni de papel. Eliges el diseño y la dirección, y amplías: <kbd>+</kbd> y <kbd>-</kbd>, <kbd>Ctrl</kbd> con la rueda, un pellizco, o un doble clic o doble toque en el centro. Arrastra para moverte. <kbd>0</kbd> o <kbd>Esc</kbd> vuelve atrás. Cada PDF recuerda su diseño y dirección en este navegador.
+Una página de PDF es una imagen fija, así que no hay ajustes de fuente. Eliges el diseño, la dirección y el papel, y amplías: <kbd>+</kbd> y <kbd>-</kbd>, <kbd>Ctrl</kbd> con la rueda, un pellizco, o un doble clic o doble toque en el centro. Arrastra para moverte. <kbd>0</kbd> o <kbd>Esc</kbd> vuelve atrás. Cada PDF recuerda su diseño, dirección y papel en este navegador.
 
 ![Una página de PDF abierta en el lector](../../../shots/reader-pdf.light.jpg "Un PDF mantiene el diseño con que se hizo.")
 
+El papel puede ser *crema*, *negro* o *editorial*, que conserva los colores del archivo. El papel negro aclara las letras y deja las imágenes como son. Una página escaneada, que es una sola imagen de su texto, se oscurece entera.
+
+![La misma página de PDF con letras claras sobre papel negro](../../../shots/reader-pdf-dark.light.jpg "Un PDF en papel negro.")
+
 ## Imágenes y enlaces
 
-En un EPUB, pulsa una imagen para verla en grande. Usa *−*, *Ajustar* y *+*, o la rueda, y *×* para cerrar. Los enlaces dentro de un libro saltan a su destino, y los enlaces web se abren en una pestaña nueva. Para marcar palabras, consulta [marcadores y notas](bookmarks.md).
+Pulsa una imagen para verla en grande. En un PDF, una imagen que llena la página no se abre: amplía la página. Arrastra la línea de abajo, pulsa *−* o *+*, o usa la rueda. El inicio de la línea es la imagen entera. *×* la cierra. Junto a un fragmento de código hay un botón que lo copia. Los enlaces dentro de un libro saltan a su destino, y los enlaces web se abren en una pestaña nueva. Para marcar palabras, consulta [marcadores y notas](bookmarks.md).
 
 ## Salir y terminar
 

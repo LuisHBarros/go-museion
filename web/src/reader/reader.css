@@ -599,30 +599,59 @@
 .empty #read-toc {
   display: none;
 }
-.texts #read-stage .pg,
-.texts #read-stage .blank {
+[data-paper] #read-stage .pg,
+[data-paper] #read-stage .blank {
   background: var(--sheet);
   color: var(--type);
 }
-.texts .shade {
+[data-paper]:not(.texts) #read-strip .pg {
+  background: var(--sheet);
+}
+/* A PDF page is one picture, so its paper is a change of the colors of the picture. */
+[data-paper="cream"]:not(.texts) .pg :is(img, canvas) {
+  mix-blend-mode: multiply;
+}
+.pg .kept {
+  display: none;
+  position: absolute;
+  inset: 0;
+}
+[data-paper="black"] .pg .kept {
+  display: block;
+}
+.pg .detail {
+  position: absolute;
+  isolation: isolate;
+  background: var(--sheet);
+}
+.pg .detail canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+[data-paper="black"]:not(.texts) .pg :is(img, canvas):not(.kept) {
+  filter: invert(0.93) hue-rotate(180deg);
+}
+[data-paper] .shade {
   background: var(--shade);
 }
-.texts .side .pg {
+[data-paper] .side .pg {
   box-shadow:
     0 26px 50px -20px light-dark(rgb(28 30 29 / 0.4), transparent),
     0 0 0 1px light-dark(rgb(28 30 29 / 0.07), rgb(255 255 255 / 0.09));
 }
-.texts .leaf .pg {
+[data-paper] .leaf .pg {
   box-shadow: inset 0 0 0 1px light-dark(rgb(28 30 29 / 0.05), rgb(255 255 255 / 0.07));
 }
-.texts .pile {
+[data-paper] .pile {
   background: repeating-linear-gradient(
     90deg,
     var(--sheet) 0 1px,
     color-mix(in srgb, var(--sheet) 80%, var(--type)) 1px 2px
   );
 }
-.texts .spine {
+[data-paper] .spine {
   background: linear-gradient(
     90deg,
     transparent,
@@ -906,26 +935,26 @@ button.ribbon:hover {
   background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
 @media (max-width: 1000px) {
-  .texts .rd-foot {
+  .wordy .rd-foot {
     grid-template-columns: auto 1fr;
   }
 }
 @media (max-width: 600px) {
-  .texts .rd-foot {
+  .wordy .rd-foot {
     grid-template-columns: 1fr;
     gap: 0;
     text-align: center;
     padding-bottom: max(6px, env(safe-area-inset-bottom));
   }
-  .texts #read-where {
+  .wordy #read-where {
     grid-row: 1;
     margin-bottom: -8px;
     padding-top: 4px;
   }
-  .texts .rd-slide {
+  .wordy .rd-slide {
     grid-row: 2;
   }
-  .texts #read-how {
+  .wordy #read-how {
     justify-self: center;
     text-align: center;
     line-height: 34px;
@@ -933,7 +962,7 @@ button.ribbon:hover {
     white-space: nowrap;
     font-size: 13.5px;
   }
-  .texts #read-desk {
+  .wordy #read-desk {
     inset: 52px 10px 112px;
   }
 }
@@ -941,10 +970,10 @@ button.ribbon:hover {
   background: linear-gradient(90deg, transparent 8%, rgb(0 0 0 / 0.3) 50%, transparent 92%);
 }
 @media (max-height: 480px) and (min-width: 601px) {
-  .texts .rd-foot {
+  .wordy .rd-foot {
     grid-template-columns: auto minmax(100px, 1fr) auto;
   }
-  .texts #read-desk {
+  .wordy #read-desk {
     inset: 6px 18px;
   }
 }
@@ -954,6 +983,16 @@ button.ribbon:hover {
   left: 0;
   top: 0;
   transform-origin: 0 0;
+}
+.layer .picture {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.layer .picture:focus-visible {
+  outline: 2px solid #4187f0;
 }
 .layer .line {
   position: absolute;
@@ -975,6 +1014,9 @@ button.ribbon:hover {
   background-position: 0 100%;
   background-size: 100% 4px;
   mix-blend-mode: multiply;
+}
+[data-paper="black"] .layer .noted {
+  mix-blend-mode: normal;
 }
 .layer .noted.lit {
   background-size: 100% 7px;
@@ -1122,41 +1164,86 @@ button.ribbon:hover {
   margin: 0;
   padding: 0;
   border: 0;
-  background: #141414;
-  color: white;
+  border-radius: 0;
+  background: var(--veil);
+  backdrop-filter: blur(26px);
+  color: var(--ink);
   overflow: hidden;
+}
+.image-viewer::backdrop {
+  background: none;
+  backdrop-filter: none;
+}
+/* Its line takes the place of the reader's own. */
+#screen-read:has(.image-viewer[open]) .rd-bar {
+  opacity: 0;
 }
 .image-viewport {
-  display: grid;
-  place-items: center;
-  height: calc(100% - 64px);
+  position: absolute;
+  inset: 0;
+  padding: 44px 28px calc(108px + env(safe-area-inset-bottom));
   overflow: hidden;
   touch-action: none;
+  cursor: zoom-in;
 }
-.image-viewport img {
+.zoomed .image-viewport {
+  cursor: grab;
+}
+.image-room {
+  display: grid;
+  place-items: center;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  object-fit: contain;
+}
+.image-room img {
+  max-width: none;
+  border-radius: 3px;
+  box-shadow: 0 26px 50px -20px light-dark(rgb(28 30 29 / 0.45), transparent);
   user-select: none;
+  -webkit-user-select: none;
+}
+.image-close {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  border-radius: 99px;
 }
 .image-tools {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   justify-content: center;
-  gap: 12px;
-  padding: 8px;
+  gap: 6px;
+  padding: 18px 14px calc(18px + env(safe-area-inset-bottom));
 }
-.image-tools button {
-  min-width: 48px;
-  height: 44px;
-  border-radius: 24px;
-  background: #333;
-  color: white;
-  font-size: 20px;
-  cursor: pointer;
+.image-tools .rd-line {
+  max-width: 340px;
 }
-.image-tools button:hover {
-  background: #555;
+.image-tools .inked {
+  transition: none;
+}
+/* A large picture lies under the controls. */
+.zoomed :is(.image-close, .image-tools) {
+  background: var(--veil);
+  backdrop-filter: blur(18px);
+}
+.zoomed .rd-line path:not(.inked) {
+  stroke: var(--rule);
+}
+@media (max-width: 600px) {
+  .image-close {
+    right: 8px;
+  }
+}
+@media (max-height: 480px) {
+  .image-viewport {
+    padding: 12px 70px calc(68px + env(safe-area-inset-bottom));
+  }
+  .image-tools {
+    padding-block: 6px calc(6px + env(safe-area-inset-bottom));
+  }
 }
 .reading-options {
   position: absolute;

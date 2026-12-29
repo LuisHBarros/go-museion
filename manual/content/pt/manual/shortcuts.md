@@ -49,7 +49,7 @@ A tira não tem zoom próprio. Nela, use o do navegador.
 
 ## Visor de imagens
 
-Para uma imagem aberta a partir de um EPUB.
+Para uma imagem aberta a partir de um EPUB ou de um PDF.
 
 | Tecla | O que faz |
 | --- | --- |

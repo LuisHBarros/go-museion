@@ -415,7 +415,10 @@ async function takeAll(list) {
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const textLook = (paper) => ["museion-look-text", JSON.stringify({ view: -1, size: 17, paper, face: 0 })];
-const comicLook = (id, view) => [`museion-look-${id}`, JSON.stringify({ view, rtl: false })];
+const comicLook = (id, view, paper = 3) => [
+  `museion-look-${id}`,
+  JSON.stringify({ view, rtl: false, paper }),
+];
 
 /* ---------- The story ---------- */
 
@@ -717,6 +720,7 @@ function libraryShots(id, collections) {
     "reader-comic-strip": { url: read("nemo1", 2), look: comicLook(id.nemo1, 2) },
     "reader-comic-phone": { url: read("nemo1", 3), look: comicLook(id.nemo1, 1) },
     "reader-pdf": { url: read("anne", 6), look: comicLook(id.anne, 0) },
+    "reader-pdf-dark": { url: read("anne", 6), look: comicLook(id.anne, 0, 2) },
   };
 }
 
