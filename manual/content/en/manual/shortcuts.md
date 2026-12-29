@@ -49,7 +49,7 @@ The strip has no zoom of its own. There, use your browser's.
 
 ## Picture viewer
 
-For a picture opened from an EPUB.
+For a picture opened from an EPUB or a PDF.
 
 | Key | What it does |
 | --- | --- |

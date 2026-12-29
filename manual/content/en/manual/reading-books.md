@@ -39,13 +39,17 @@ There is no margin setting. These choices stay in this browser, for all your EPU
 
 ## Read a PDF
 
-A PDF page is a fixed picture, so there are no font or paper settings. You choose the layout and the direction, and you zoom: <kbd>+</kbd> and <kbd>-</kbd>, <kbd>Ctrl</kbd> with the wheel, a pinch, or a double click or tap in the middle. Drag to move around. <kbd>0</kbd> or <kbd>Esc</kbd> goes back. Each PDF remembers its layout and direction in this browser.
+A PDF page is a fixed picture, so there are no font settings. You choose the layout, the direction and the paper, and you zoom: <kbd>+</kbd> and <kbd>-</kbd>, <kbd>Ctrl</kbd> with the wheel, a pinch, or a double click or tap in the middle. Drag to move around. <kbd>0</kbd> or <kbd>Esc</kbd> goes back. Each PDF remembers its layout, direction and paper in this browser.
 
 ![A PDF page open in the reader](../../../shots/reader-pdf.light.jpg "A PDF keeps the layout it was made with.")
 
+The paper is *cream*, *black* or *publisher*, which keeps the colors of the file. Black paper makes the letters light and leaves the pictures as they are. A scanned page, which is one picture of its text, turns dark as a whole.
+
+![The same PDF page with light letters on black paper](../../../shots/reader-pdf-dark.light.jpg "A PDF on black paper.")
+
 ## Pictures and links
 
-In an EPUB, press a picture to open it large. Use *−*, *Fit* and *+*, or the wheel, and *×* to close. Links inside a book jump to their place, and web links open in a new tab. To mark words, see [bookmarks and notes](bookmarks.md).
+Press a picture to open it large. In a PDF, a picture that fills the page does not open: zoom the page instead. Drag the line under it, press *−* or *+*, or use the wheel. The start of the line is the whole picture. *×* closes it. Beside a listing of code is a button that copies it. Links inside a book jump to their place, and web links open in a new tab. To mark words, see [bookmarks and notes](bookmarks.md).
 
 ## Leave and finish
 

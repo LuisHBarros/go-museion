@@ -1,0 +1,7 @@
+language css
+
+// The build adds the prefix by itself. When both are written it keeps only the
+// prefixed one, which Chromium and Firefox do not read, and the blur is lost.
+`-webkit-backdrop-filter: $value` as $line where {
+  register_diagnostic(span = $line, message = "Write only backdrop-filter: the build adds the prefix.", severity = "error")
+}

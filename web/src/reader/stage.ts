@@ -33,6 +33,7 @@ type Grab = {
   moving?: boolean;
   none?: { to: number };
   turn?: Turn;
+  picture?: HTMLElement | null;
 };
 const between = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -70,7 +71,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     stage = $("read-stage"),
     slide = $("read-slide") as HTMLInputElement;
   const path = `/library/books/${id}`;
-  imageViewer(root, signal);
+  const viewer = imageViewer(root, signal);
   const calm = matchMedia("(prefers-reduced-motion:reduce)");
   const lens = { z: 1, x: 0, y: 0 };
   const look = {
@@ -96,8 +97,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   const lined = (m: Mark) => !!m.quote || m.locator.includes(",");
   let message = 0,
     idle = 0,
-    layoutTimer = 0,
-    zoomTimer = 0;
+    layoutTimer = 0;
   function notify(msg: string) {
     $("read-status").textContent = msg;
     clearTimeout(message);
@@ -167,7 +167,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
 
   function page(p: Side) {
     const dim = size(p);
-    const box = pages.page(p.n, dim, marks, lens.z);
+    const box = pages.page(p.n, dim, marks);
     box.classList.add("pg");
     if (p.half) box.classList.add(p.half);
     box.style.width = `${dim.w}px`;
@@ -229,7 +229,9 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       ...laid(s.right, "right"),
       ...(s.left && s.right ? [fold(s)] : []),
     );
-    stage.style.transform = `perspective(2600px) translateX(${shift(s)}px)`;
+    // Perspective is only for a turn: browsers draw what is under it at its normal size, then
+    // stretch it, so a zoomed page would be blurred.
+    stage.style.transform = `translateX(${shift(s)}px)`;
   }
   function fold(s: Spread) {
     const f = el("i", "spine"),
@@ -405,6 +407,21 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     moved();
   }
   const step = (d: number) => go(at + d);
+  const sharpen = () => pages?.sharpen?.(root);
+  // Where something on the desk will be once the zoom has moved into place.
+  function settled(rect: DOMRect) {
+    const now = new DOMMatrix(getComputedStyle($("read-lens")).transform);
+    const r = desk.getBoundingClientRect();
+    const k = lens.z / now.a;
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    return new DOMRect(
+      x + lens.x + k * (rect.x - x - now.e),
+      y + lens.y + k * (rect.y - y - now.f),
+      rect.width * k,
+      rect.height * k,
+    );
+  }
   const toRight = () => (look.rtl ? -1 : 1); // what the right-hand side means
   function zoom(z: number, cx = innerWidth / 2, cy = innerHeight / 2, soft = true) {
     z = clamp(z, 1, 5);
@@ -415,10 +432,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     lens.x = px - ((px - lens.x) * z) / lens.z;
     lens.y = py - ((py - lens.y) * z) / lens.z;
     lens.z = z;
-    if (wordy && !text) {
-      clearTimeout(zoomTimer);
-      zoomTimer = window.setTimeout(rest, 180);
-    }
     if (z > 1) settle();
     aim(soft);
   }
@@ -432,6 +445,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     $("read-lens").style.transform =
       lens.z === 1 ? "" : `translate(${lens.x}px,${lens.y}px) scale(${lens.z})`;
     $("screen-read").classList.toggle("near", lens.z > 1);
+    sharpen();
   }
   let distance = 0,
     lastWheel = -Infinity,
@@ -488,7 +502,9 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
           (el) =>
             el instanceof Element &&
             el.matches(
-              e.pointerType === "mouse" ? ".flow,.line,.noted,a,button" : ".noted,a,button,.flow img",
+              e.pointerType === "mouse"
+                ? ".flow,.line,.noted,a,button:not(.picture)"
+                : ".noted,a,button:not(.picture),.flow img",
             ),
         ) ||
       e.button
@@ -517,7 +533,16 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         z: lens.z,
       };
     } else if (down.size === 1)
-      grab = { t: 0, z: 1, x: e.clientX, y: e.clientY, at: performance.now(), lx: lens.x, ly: lens.y };
+      grab = {
+        t: 0,
+        z: 1,
+        x: e.clientX,
+        y: e.clientY,
+        at: performance.now(),
+        lx: lens.x,
+        ly: lens.y,
+        picture: (e.target as Element).closest<HTMLElement>(".picture"),
+      };
   });
   onDesk("pointermove", (e) => {
     if (!count) return;
@@ -599,8 +624,27 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     if (e.type !== "pointercancel" && (far > 0.4 || (quick && far > 0.04))) arrive(turn);
     else letGo(turn);
   }
+  async function openPicture(place: HTMLElement) {
+    try {
+      const url = await pages.picture?.(place);
+      if (url && !signal.aborted) viewer.open(url);
+    } catch {
+      if (!signal.aborted) notify(tr("Unable to draw page"));
+    }
+  }
+  // On the desk a press can also be the start of a drag, so tap() decides. Elsewhere, and from
+  // the keyboard (detail is 0), it is a click.
+  root.addEventListener(
+    "click",
+    (e) => {
+      const place = (e.target as Element).closest<HTMLElement>(".picture");
+      if (place && !(e.detail && desk.contains(place))) void openPicture(place);
+    },
+    { signal },
+  );
   function tap(e: PointerEvent, g: Grab) {
     if (g.moving || e.type === "pointercancel" || !getSelection()?.isCollapsed) return;
+    if (g.picture) return void openPicture(g.picture);
     const side = lens.z > 1 ? 0 : zone(e.clientX, e.pointerType === "mouse");
     if (side) return step(side * toRight());
     if (!text && performance.now() - tapped < 300) {
@@ -689,11 +733,6 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         word(tr("Font"), ["Literata", tr("System"), "Atkinson", tr("Publisher")], look.face, (n) => {
           look.face = n;
         }),
-        tr(", on "),
-        word(tr("Paper"), [tr("white"), tr("cream"), tr("black"), tr("publisher")], look.paper, (n) => {
-          look.paper = n;
-        }),
-        tr(" paper."),
       );
     else if (v !== 2)
       how.append(
@@ -701,8 +740,19 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         word(tr("Direction"), [tr("left to right"), tr("right to left")], Number(look.rtl), (n) => {
           look.rtl = !!n;
         }),
-        ".",
       );
+    if (wordy) {
+      // White is left out for a PDF: it would look the same as its own paper.
+      const skipped = text ? 0 : 1;
+      const names = [tr("white"), tr("cream"), tr("black"), tr("publisher")].slice(skipped);
+      how.append(
+        tr(", on "),
+        word(tr("Paper"), names, look.paper - skipped, (n) => {
+          look.paper = n + skipped;
+        }),
+        tr(" paper."),
+      );
+    } else if (v !== 2) how.append(".");
     slide.style.direction = $("read-line").dataset.dir = look.rtl && v !== 2 ? "rtl" : "ltr";
     try {
       localStorage.setItem(key, JSON.stringify(look));
@@ -781,7 +831,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       if (!painted.has(n)) {
         const place = strip.children[n] as HTMLElement;
         const dim = { w: place.clientWidth, h: place.clientHeight };
-        const box = pages.page(n, dim, marks, 1);
+        const box = pages.page(n, dim, marks);
         box.style.cssText = "width:100%;height:100%";
         place.replaceChildren(box);
         painted.add(n);
@@ -804,6 +854,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   strip.addEventListener(
     "scroll",
     () => {
+      sharpen();
       if (!count || view() !== "strip" || ended) return;
       let lo = 0,
         hi = count - 1;
@@ -846,8 +897,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     desk.hidden = long;
     strip.hidden = !long;
     root.classList.toggle("texts", text);
+    root.classList.toggle("wordy", wordy);
     $("read-toc").hidden = !text;
-    if (text) root.dataset.paper = papers[look.paper];
+    // On its own paper, a PDF keeps the colors of the app around it.
+    if (text || (wordy && look.paper !== 3)) root.dataset.paper = papers[look.paper];
+    else delete root.dataset.paper;
     paper = paperSize(long);
     const families = ["Literata,Georgia,serif", "system-ui", "Atkinson,Georgia,serif", "Georgia,serif"];
     const face = families[look.face];
@@ -1017,6 +1071,9 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   root.addEventListener("pointermove", () => bars(true), { signal });
   root.addEventListener("focusin", () => bars(true), { signal });
   window.addEventListener("resize", reflow, { signal });
+  // The strip has only the zoom of the browser: a pinch on a touchpad or a touch screen.
+  for (const event of ["resize", "scroll"])
+    window.visualViewport?.addEventListener(event, sharpen, { signal });
   window.addEventListener(
     "keydown",
     (e) => {
@@ -1067,7 +1124,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   async function openPages(format: string) {
     const file = `${path}/file`;
     if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage, notify);
-    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage, notify);
+    if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage, notify, settled);
     return comic(`${path}/pages`, signal, reflow);
   }
 
@@ -1131,7 +1188,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   return () => {
     controller.abort();
     settle();
-    for (const timer of [idle, layoutTimer, zoomTimer, message, tapTimer]) clearTimeout(timer);
+    for (const timer of [idle, layoutTimer, message, tapTimer]) clearTimeout(timer);
     pages?.close();
     stage.replaceChildren();
     strip.replaceChildren();

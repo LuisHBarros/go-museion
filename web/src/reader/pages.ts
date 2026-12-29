@@ -8,7 +8,11 @@ export interface Pages {
   contents?: { name: string; page: number; depth: number }[];
   layout(size: Size, font: string, anchor: string, publisher?: { family: boolean; paper: string }): void;
   ratio(n: number): number;
-  page(n: number, size: Size, marks: Mark[], zoom: number): HTMLElement;
+  page(n: number, size: Size, marks: Mark[]): HTMLElement;
+  // Draws what is in the window again, as sharp as the screen, after a zoom or a move.
+  sharpen?(root: HTMLElement): void;
+  // A drawing of one picture of the page, for the picture viewer.
+  picture?(place: HTMLElement): Promise<string>;
   preview?(indices: number[], nearby: number[], bounds: Size): void;
   select?(range: Range): string | undefined;
   locate(n: number): string;

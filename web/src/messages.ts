@@ -405,8 +405,7 @@ export const messages = {
   "Book map": ["Mapa do livro", "Mapa del libro"],
   "Book image": ["Imagem do livro", "Imagen del libro"],
   "Zoom out": ["Reduzir", "Alejar"],
-  Fit: ["Ajustar", "Ajustar"],
-  "Fit image": ["Ajustar imagem", "Ajustar imagen"],
+  Zoom: ["Zoom", "Zoom"],
   "Zoom in": ["Ampliar", "Acercar"],
   "Close image": ["Fechar imagem", "Cerrar imagen"],
   "Your place was not saved. We’ll try again on the next page.": [
