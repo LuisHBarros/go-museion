@@ -24,14 +24,16 @@ In an EPUB, press *Contents* at the top, or <kbd>c</kbd>. The *Book map* opens, 
 
 ## Set the text
 
-At the bottom of an EPUB is a sentence such as *Two pages in 17px Publisher, on publisher paper.* Press an underlined word to change it.
+At the bottom of an EPUB is a sentence such as *Two pages in 17px Publisher, on publisher paper.* Press an underlined word to change it. On a phone the sentence is one line: press it or pull it up, and a drawer shows every choice. Pull the drawer down, or tap the page, to close it.
 
 - **Layout:** *Two pages*, *One page* or *One long strip*.
-- **Font size:** from *10px* to *32px*. Smaller letters put more text on a page. <kbd>+</kbd> and <kbd>-</kbd> change it by one, and pinching by two.
+- **Font size:** from *10px* to *32px*. On a phone this is *Size*, a ruler: slide it, or press a number. Smaller letters put more text on a page. <kbd>+</kbd> and <kbd>-</kbd> change it by one, and pinching by two.
 - **Font:** *Literata*, *System*, *Atkinson* (made to be easy to read) or the *Publisher*'s own.
 - **Paper:** *white*, *cream*, *black* or *publisher*, which keeps the book's own colors.
 
 ![The reader with the list of paper colors open above the sentence at the bottom](../../../shots/reader-epub-settings.light.jpg "Four papers to choose from.")
+
+![A page of a book with the drawer open: rows for the layout, the size, the font and the paper](../../../shots/reader-epub-options-phone.light.jpg "On a phone, every choice is in the drawer.")
 
 ![A book page with light letters on black paper](../../../shots/reader-epub-dark.light.jpg "Black paper, for the night.")
 

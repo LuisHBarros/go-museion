@@ -24,14 +24,16 @@ Em um EPUB, aperte *Sumário* no topo, ou <kbd>c</kbd>. O *Mapa do livro* se abr
 
 ## Ajuste o texto
 
-Embaixo de um EPUB há uma frase como *Duas páginas · 17px Editora · editora.* Aperte uma palavra sublinhada para mudá-la.
+Embaixo de um EPUB há uma frase como *Duas páginas · 17px Editora · editora.* Aperte uma palavra sublinhada para mudá-la. No celular, a frase é uma linha: aperte-a ou puxe-a para cima, e uma gaveta mostra todas as opções. Puxe a gaveta para baixo, ou toque na página, para fechá-la.
 
 - **Disposição:** *Duas páginas*, *Uma página* ou *Rolagem contínua*.
-- **Tamanho da fonte:** de *10px* a *32px*. Letras menores põem mais texto em cada página. <kbd>+</kbd> e <kbd>-</kbd> mudam de um em um, e o gesto de pinça, de dois em dois.
+- **Tamanho da fonte:** de *10px* a *32px*. No celular é *Tamanho*, uma régua: deslize-a, ou aperte um número. Letras menores põem mais texto em cada página. <kbd>+</kbd> e <kbd>-</kbd> mudam de um em um, e o gesto de pinça, de dois em dois.
 - **Fonte:** *Literata*, *Sistema*, *Atkinson* (feita para ser fácil de ler) ou a da própria *Editora*.
 - **Papel:** *branco*, *creme*, *preto* ou *editora*, que mantém as cores do livro.
 
 ![O leitor com a lista de cores de papel aberta acima da frase de baixo](../../../shots/reader-epub-settings.light.jpg "Quatro papéis para escolher.")
+
+![Uma página de um livro com a gaveta aberta: linhas para a disposição, o tamanho, a fonte e o papel](../../../shots/reader-epub-options-phone.light.jpg "No celular, todas as opções ficam na gaveta.")
 
 ![Uma página de livro com letras claras em papel preto](../../../shots/reader-epub-dark.light.jpg "Papel preto, para a noite.")
 
