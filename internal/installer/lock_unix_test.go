@@ -25,24 +25,26 @@ func mustLock(t *testing.T, dir string) (unlock func()) {
 func lockFromAllSides(t *testing.T, dir string) {
 	t.Helper()
 	var holders, locked atomic.Int32
+	hold := func() {
+		unlock, err := lockDir(dir)
+		if err != nil {
+			if !errors.Is(err, errLocked) {
+				t.Errorf("lockDir = %v", err)
+			}
+			return
+		}
+		defer unlock()
+		if holders.Add(1) != 1 {
+			t.Error("the folder was locked twice")
+		}
+		locked.Add(1)
+		holders.Add(-1)
+	}
 	var all sync.WaitGroup
 	for range 8 {
 		all.Go(func() {
 			for range 500 {
-				unlock, err := lockDir(dir)
-				if errors.Is(err, errLocked) {
-					continue
-				}
-				if err != nil {
-					t.Errorf("lockDir = %v", err)
-					return
-				}
-				if holders.Add(1) != 1 {
-					t.Error("the folder was locked twice")
-				}
-				locked.Add(1)
-				holders.Add(-1)
-				unlock()
+				hold()
 			}
 		})
 	}
