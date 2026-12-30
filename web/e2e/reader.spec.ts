@@ -326,6 +326,34 @@ test("publisher styles, image zoom and wheel navigation", async ({ page }) => {
   await expect(page.locator("#toc-list [aria-current]")).toContainText("Section 5");
 });
 
+test("black paper darkens the whole reader, also in a light theme", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Night.epub", mimeType: "application/epub+zip", buffer: epub() } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  await expect(page.locator("#read-where")).toHaveText("Page 1 of 5");
+  const root = page.locator("#screen-read");
+  const choose = async (name: string) => {
+    await page.getByRole("button", { name: /^Paper:/ }).click();
+    await page.getByRole("menuitemradio", { name, exact: true }).click();
+  };
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await choose("black");
+    await expect(root).toHaveCSS("background-color", "rgb(0, 0, 0)");
+    await expect(page.locator("#read-back")).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(page.locator("#read-where")).toHaveCSS("color", "rgb(163, 167, 165)");
+    await page.locator("#read-toc").click();
+    await expect(page.locator("#toc")).toHaveCSS("color", "rgb(255, 255, 255)");
+    await page.keyboard.press("Escape");
+    await choose("cream");
+    await expect(root).toHaveCSS("background-color", "rgb(239, 230, 210)");
+  }
+});
+
 test("a PDF has a choice of paper, and remembers it", async ({ page }) => {
   await signIn(page);
   const upload = await page.request.post("/library/books/upload", {

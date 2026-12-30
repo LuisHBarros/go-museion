@@ -1,5 +1,12 @@
 :root {
   color-scheme: light dark;
+  --side: 80px;
+  --serif: Belleza, Optima, Candara, Georgia, serif;
+}
+/* Black paper sets them again: the build turns light-dark() into variables, which take
+   their color where they are set, and not where they are used. */
+:root,
+[data-paper="black"] {
   --bg: light-dark(#fff, #000);
   --ink: light-dark(#1c1e1d, #fff);
   --soft: light-dark(#666a68, #a3a7a5);
@@ -9,8 +16,6 @@
   --edge: light-dark(transparent, #2c2e2d);
   --veil: light-dark(rgb(255 255 255 / 0.72), rgb(0 0 0 / 0.72));
   --bad: light-dark(#b3261e, #ff9d92);
-  --side: 80px;
-  --serif: Belleza, Optima, Candara, Georgia, serif;
 }
 :root[data-theme="light"] {
   color-scheme: light;
