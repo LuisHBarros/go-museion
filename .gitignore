@@ -14,3 +14,4 @@ node_modules/
 /manual/dist*/
 # The books in its pictures, which manual/shots.mjs downloads.
 /manual/shots/.cache/
+coverage.out
