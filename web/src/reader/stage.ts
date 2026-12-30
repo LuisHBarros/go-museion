@@ -3,6 +3,7 @@ import { language, tr } from "../i18n";
 import { comic } from "./comic";
 import { imageViewer } from "./imageViewer";
 import { notes, progress } from "./marks";
+import { openingScreen } from "./opening";
 import { type Option, optionsDrawer } from "./optionsDrawer";
 import { el, element, type Mark, type Pages, type Size } from "./pages";
 import { settingsMenu } from "./settingsMenu";
@@ -75,16 +76,13 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   const viewer = imageViewer(root, signal);
   const calm = matchMedia("(prefers-reduced-motion:reduce)");
   const lens = { z: 1, x: 0, y: 0 };
-  const look = {
-    view: -1,
-    rtl: false,
-    face: 3,
-    size: 17,
-    paper: 3,
-  };
+  const usual = { view: -1, rtl: false, face: 3, size: 17, paper: 3 };
+  const look = { ...usual };
   const view = () => ["two", "one", "strip"][look.view] || (innerWidth > innerHeight * 1.05 ? "two" : "one");
   let count = 0,
     at = 0,
+    opened = false,
+    reflowing = false,
     ended = false,
     wordy = false,
     text = false,
@@ -95,6 +93,11 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     paper: Size,
     spreads: Spread[] = [],
     marks: Mark[] = [];
+  // Only the way back works until the saved page is there.
+  const controls = [desk, strip];
+  const opening = openingScreen(root, calm, signal);
+  // The page number in the address. A text has no pages until they are counted.
+  let goalPage = goal && /^\d+$/.test(goal) ? Number(goal) : 0;
   const lined = (m: Mark) => !!m.quote || m.locator.includes(",");
   let message = 0,
     idle = 0,
@@ -796,6 +799,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     element<SVGPathElement>(root, ".inked").style.strokeDashoffset = String(1 - n / Math.max(1, count - 1));
   }
   function tell() {
+    if (!opened) return;
     slide.max = String(count - 1);
     slide.value = String(first());
     ink();
@@ -880,7 +884,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     "scroll",
     () => {
       sharpen();
-      if (!count || view() !== "strip" || ended) return;
+      if (!opened || view() !== "strip" || ended) return;
       let lo = 0,
         hi = count - 1;
       const y = strip.scrollTop + strip.clientHeight / 2;
@@ -913,8 +917,14 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       h,
     };
   }
+  function dress() {
+    // On its own paper, a PDF keeps the colors of the app around it.
+    if (text || (wordy && look.paper !== 3)) root.dataset.paper = papers[look.paper];
+    else delete root.dataset.paper;
+  }
   function rebuild() {
     if (!pages || signal.aborted) return;
+    reflowing = false;
     zoom(1);
     settle();
     const long = view() === "strip";
@@ -924,9 +934,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     root.classList.toggle("texts", text);
     root.classList.toggle("wordy", wordy);
     $("read-toc").hidden = !text;
-    // On its own paper, a PDF keeps the colors of the app around it.
-    if (text || (wordy && look.paper !== 3)) root.dataset.paper = papers[look.paper];
-    else delete root.dataset.paper;
+    dress();
     paper = paperSize(long);
     const families = ["Literata,Georgia,serif", "system-ui", "Atkinson,Georgia,serif", "Georgia,serif"];
     const face = families[look.face];
@@ -943,7 +951,34 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     else stage.replaceChildren();
     redraw();
     preview();
+    arrived();
   }
+  const current = () => (view() === "strip" ? strip.children[at] : stage);
+  // The saved page is there when its number is final and its picture is drawn, or cannot be.
+  let leaving = false;
+  function arrived() {
+    if (leaving || !count || reflowing || signal.aborted || pages.counted === false) return;
+    if (goalPage) {
+      anchor = pages.locate(clamp(goalPage, 1, count) - 1);
+      goalPage = 0;
+      return rebuild();
+    }
+    if (current().querySelector(".coming:not(:has(.lost))")) return;
+    leaving = true;
+    drawn.disconnect();
+    opening.finish(() => {
+      opened = true;
+      for (const control of controls) control.inert = false;
+      root.classList.remove("empty");
+      $("read-title").textContent = bookInfo.title;
+      tell();
+      bars(true);
+      return [...current().querySelectorAll(".pg")].at(-1)?.getBoundingClientRect();
+    });
+  }
+  const drawn = new MutationObserver(arrived);
+  drawn.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  signal.addEventListener("abort", () => drawn.disconnect());
   // Drawing the pages again between the press and the release would lose a click on a link.
   let pressed = false;
   for (const event of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const)
@@ -957,6 +992,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   function reflow() {
     if (signal.aborted) return;
     clearTimeout(layoutTimer);
+    reflowing = true;
     const busy = () => pressed || (turning && !turning.idle);
     layoutTimer = window.setTimeout(() => (busy() ? reflow() : rebuild()), 100);
   }
@@ -1103,8 +1139,9 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   window.addEventListener(
     "keydown",
     (e) => {
+      if (!opened && e.key === "Escape" && !document.querySelector("dialog[open]")) return back();
       if (
-        !count ||
+        !opened ||
         e.ctrlKey ||
         e.altKey ||
         e.metaKey ||
@@ -1149,12 +1186,19 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
   );
   async function openPages(format: string) {
     const file = `${path}/file`;
-    if (format === "epub") return (await import("./epub")).epub(file, signal, anchor, reflow, goPage, notify);
+    if (format === "epub")
+      return (await import("./epub")).epub(file, signal, anchor, reflow, goPage, notify, {
+        loaded: opening.loaded,
+        counted: (part) => {
+          if (!opened) opening.counted(part, !!(anchor || goalPage));
+        },
+      });
     if (format === "pdf") return (await import("./pdf")).pdf(file, signal, reflow, goPage, notify, settled);
     return comic(`${path}/pages`, signal, reflow);
   }
 
   function restoreLook() {
+    Object.assign(look, usual);
     try {
       const stored = JSON.parse(localStorage.getItem(key) || "{}");
       for (const k of ["view", "paper", "face"] as const)
@@ -1165,18 +1209,18 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       look.rtl = !text && stored.rtl === true;
     } catch {}
   }
-  function initializeView(format: string) {
-    text = !!pages.text;
+  function initializeView(format: string, isText: boolean) {
+    text = isText;
     wordy = text || format === "pdf";
-    if (goal && /^\d+$/.test(goal)) anchor = pages.locate(clamp(Number(goal) - 1, 0, pages.count - 1));
     key = text ? "museion-look-text" : `museion-look-${id}`;
     restoreLook();
   }
   async function start() {
     root.classList.add("empty");
+    for (const control of controls) control.inert = true;
     $("read-toc").hidden = true;
     $("read-none").hidden = true;
-    $("read-title").textContent = tr("Opening…");
+    $("read-title").textContent = tr("Back to the book");
     try {
       const get = <T>(url: string) =>
         queryClient.fetchQuery<T>({ queryKey: [url], queryFn: () => api<T>(url) });
@@ -1190,20 +1234,22 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       ]);
       if (signal.aborted) return;
       bookInfo = book;
-      $("read-title").textContent = book.title;
+      opening.book(book.title, book.cover_url);
       marks.splice(0, marks.length, ...list.items);
-      anchor = goal || place?.locator || "";
+      anchor = goalPage ? "" : goal || place?.locator || "";
+      // The paper that was chosen, so that its color does not change on the way.
+      initializeView(book.format, book.format === "epub");
+      dress();
       pages = await openPages(book.format);
       if (signal.aborted) {
         pages.close();
         return;
       }
-      initializeView(book.format);
-      root.classList.remove("empty");
+      initializeView(book.format, !!pages.text);
       rebuild();
-      bars(true);
     } catch (error) {
       if (signal.aborted) return;
+      opening.fail();
       $("read-none").hidden = false;
       element($("read-none"), "p").textContent =
         error instanceof Error ? error.message : tr("Unable to open this book.");

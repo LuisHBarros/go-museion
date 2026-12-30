@@ -4,8 +4,24 @@ import { el, webLink } from "../pages";
 import { clean, xml } from "./clean";
 
 type Files = Record<string, Uint8Array<ArrayBuffer>>;
-async function unpack(path: string, signal: AbortSignal) {
-  const data = await (await request(path, { signal })).arrayBuffer();
+type Loaded = (part: number) => void;
+async function download(path: string, signal: AbortSignal, loaded: Loaded) {
+  const response = await request(path, { signal });
+  const total = Number(response.headers.get("Content-Length"));
+  // The length of a compressed answer is not that of the file.
+  if (!response.body || !total || response.headers.has("Content-Encoding")) return response.arrayBuffer();
+  let size = 0;
+  const counter = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(chunk, controller) {
+      size += chunk.length;
+      loaded(size / total);
+      controller.enqueue(chunk);
+    },
+  });
+  return new Response(response.body.pipeThrough(counter)).arrayBuffer();
+}
+async function unpack(path: string, signal: AbortSignal, loaded: Loaded) {
+  const data = await download(path, signal, loaded);
   signal.throwIfAborted();
   const worker = new Worker(new URL("./unpack.worker.ts", import.meta.url), { type: "module" });
   try {
@@ -135,8 +151,8 @@ function allowedDeclarations(declaration: CSSStyleDeclaration) {
   return properties;
 }
 
-export async function readPackage(path: string, signal: AbortSignal) {
-  const files = await unpack(path, signal);
+export async function readPackage(path: string, signal: AbortSignal, loaded: Loaded) {
+  const files = await unpack(path, signal, loaded);
   const decode = (name: string) => new TextDecoder().decode(files[name]);
   const root =
     xml(decode("META-INF/container.xml")).querySelector("rootfile")?.getAttribute("full-path") || "";

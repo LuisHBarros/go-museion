@@ -350,7 +350,8 @@ async function settled(page) {
       const r = e.getBoundingClientRect();
       return r.width && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
     };
-    if (/Loading…|Opening…|Searching…/.test(document.body.innerText)) return false;
+    if (document.querySelector("#screen-read.empty, #read-open:not([hidden])")) return false;
+    if (/Loading…|Searching…/.test(document.body.innerText)) return false;
     return all(document)
       .filter(seen)
       .every(

@@ -37,8 +37,9 @@ export async function epub(
   resize: () => void,
   goPage: (n: number) => void,
   notify: Notify,
+  progress: { loaded(part: number): void; counted(part: number): void },
 ): Promise<Pages> {
-  const { chapters, fixed, outline, fonts } = await readPackage(path, signal);
+  const { chapters, fixed, outline, fonts } = await readPackage(path, signal, progress.loaded);
   type Chapter = (typeof chapters)[number];
   const byFile = new Map(chapters.map((c) => [c.file, c]));
   const entries = outline.flatMap((entry) => {
@@ -66,7 +67,8 @@ export async function epub(
     height = 0,
     all = 0,
     idle = 0,
-    revision = 0;
+    revision = 0,
+    counted = false;
   const color = bookColors();
   let publisher = { family: true, paper: "publisher" };
   function css(c: Chapter) {
@@ -200,34 +202,44 @@ export async function epub(
     press.style.width = `${width}px`;
     press.style.height = `${height}px`;
     const version = ++revision;
+    counted = false;
     blocks.clear();
     const current = locateChapter(currentLocation) ?? chapters[0];
     measureChapter(current);
     offsets();
     const pending = chapters.filter((c) => c !== current || !ready.has(c));
+    const many = pending.length;
     async function advance() {
       if (pending[0] && !ready.has(pending[0])) await load(pending[0]);
       if (signal.aborted || version !== revision) return;
       const next = pending.shift();
       if (next) {
-        measureChapter(next);
+        try {
+          measureChapter(next);
+        } catch {
+          // One bad chapter must not stop the count of the others.
+          next.count = 1;
+        }
+        progress.counted(1 - pending.length / many);
         idle = window.setTimeout(advance, 0);
       } else {
         offsets();
+        counted = true;
         resize();
       }
     }
-    if (pending.length) idle = window.setTimeout(advance, 0);
-    if (!fixed && !document.fonts.check(font))
-      void document.fonts
-        .load(font)
-        .then(() => {
-          if (!signal.aborted && version === revision) {
-            font = "";
-            resize();
-          }
-        })
-        .catch(() => {});
+    // With another font the pages would have to be counted again.
+    async function begin() {
+      if (!fixed && !document.fonts.check(font)) {
+        await document.fonts.load(font).catch(() => {});
+        if (signal.aborted || version !== revision) return;
+        measureChapter(current);
+        offsets();
+        resize();
+      }
+      await advance();
+    }
+    idle = window.setTimeout(begin, 0);
   }
   function locate(n: number) {
     const c = chapter(n);
@@ -269,6 +281,9 @@ export async function epub(
   return {
     get count() {
       return all;
+    },
+    get counted() {
+      return counted;
     },
     layout,
     locate,
