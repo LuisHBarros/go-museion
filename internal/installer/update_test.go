@@ -259,6 +259,56 @@ func TestUpdateSameVersion(t *testing.T) {
 	}
 }
 
+// addToEnv adds a line that somebody wrote by hand. The last line of a key wins.
+func (b *updateBench) addToEnv(t *testing.T, line string) {
+	t.Helper()
+	path := filepath.Join(b.dir, envFile)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, line+"\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Compose reads all of these as 1.2.3.
+func TestUpdateSameVersionWrittenByHand(t *testing.T) {
+	for _, written := range []string{`"1.2.3"`, `'1.2.3'`, ` "1.2.3" `, `"1.2.3" # pinned`, `1.2.3 # pinned`} {
+		t.Run(written, func(t *testing.T) {
+			b := newUpdateBench(t, "1.0.0", "1.2.3")
+			b.addToEnv(t, "MUSEION_VERSION="+written)
+			before := b.files(t)
+			if err := b.update(t); err != nil || !strings.Contains(b.said(err), "already has version 1.2.3") {
+				t.Errorf("update = %v and said %q, want that the installation already has 1.2.3", err, b.out)
+			}
+			b.wantsUntouched(t, before)
+		})
+	}
+}
+
+// What docker knows as "before" must be found, or the update refused.
+func TestUpdateRefusesProjectWrittenByHand(t *testing.T) {
+	for written, want := range map[string]string{
+		`"before"`:         `"before"`,
+		`'before'`:         `"before"`,
+		`"before" # moved`: `"before"`,
+		`before # moved`:   `"before"`,
+		`${NAME:-before}`:  "COMPOSE_PROJECT_NAME",
+		`"before`:          "COMPOSE_PROJECT_NAME",
+	} {
+		t.Run(written, func(t *testing.T) {
+			refusalCase{
+				from: "1.2.3", to: "1.3.0", want: []string{want, testManualSteps},
+				prepare: func(t *testing.T, b *updateBench) {
+					b.runsProject(t, projectCases()[0].file(t, b.bench))
+					b.addToEnv(t, "COMPOSE_PROJECT_NAME="+written)
+				},
+			}.run(t)
+		})
+	}
+}
+
 // runsProject makes docker know the project of the installation by file. Its name is that
 // of .env, not that of the folder.
 func (b *updateBench) runsProject(t *testing.T, file string) {
