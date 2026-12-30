@@ -911,9 +911,10 @@ test.describe("the options drawer of a phone", () => {
       // A wider screen has no ruler, and keeps the size.
       await line.click();
       await page.setViewportSize({ width: 900, height: 844 });
+      await expect(line).toHaveAttribute("aria-expanded", "false");
       await expect(page.locator("#read-how")).toContainText("15px");
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(line).toBeVisible();
       await page.locator("#read-back").focus();
       await page.keyboard.press("-");
       await expect(letters).toHaveCSS("font-size", "14px");

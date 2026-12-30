@@ -75,6 +75,7 @@
     "./lint/readonly-props.grit",
     "./lint/nested-ternary.grit",
     "./lint/sort-in-place.grit",
-    "./lint/backdrop-filter.grit"
+    "./lint/backdrop-filter.grit",
+    "./lint/viewport-wait.grit"
   ]
 }
