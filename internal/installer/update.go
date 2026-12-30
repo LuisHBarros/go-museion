@@ -1,12 +1,10 @@
 package installer
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 )
 
@@ -15,16 +13,12 @@ const (
 	lockFile = ".museion-update.lock"
 
 	versionKey = "MUSEION_VERSION"
-	projectKey = "COMPOSE_PROJECT_NAME"
 
 	// byHand ends the refusal of what this command cannot update.
 	byHand = "nothing was changed; to update by hand, see " + readme + "/deployment.md#upgrades"
 )
 
 var errLocked = errors.New("another update of this folder is running")
-
-// validProject matches the names that compose takes for a project.
-var validProject = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // Update brings an installation that the installer made to the version in opts.
 func Update(ctx context.Context, opts Options) error {
@@ -71,11 +65,11 @@ func (in *installer) updateFolder(ctx context.Context) error {
 	}
 	defer unlock()
 	// Read under the lock: an update that has just ended may have changed it.
-	written, err := readEnv(dir, versionKey)
+	config, err := readConfig(ctx, d)
 	if err != nil {
-		return fmt.Errorf("could not read the installed version: %w", err)
+		return err
 	}
-	from := unquoted(written)
+	from := imageTag(config.serverImage)
 	newer, err := isUpdate(dir, from, in.opts.Version)
 	if err != nil {
 		return err
@@ -100,23 +94,35 @@ func checkInstallation(ctx context.Context, d docker) error {
 	if !found {
 		return fmt.Errorf("%s has no installation made by museion install; %s", d.dir, byHand)
 	}
-	env, err := readAll(d.dir, projectKey)
+	config, err := readConfig(ctx, d)
 	if err != nil {
 		return err
 	}
-	written := unquoted(env[projectKey])
-	if written != "" && !validProject.MatchString(written) {
-		return fmt.Errorf("%s in %s/.env is %q, which is not the name of a project; %s", projectKey, d.dir, written, byHand)
-	}
-	name := cmp.Or(written, projectName(d.dir))
-	other, err := projectElsewhere(ctx, d, name)
+	other, err := projectElsewhere(ctx, d, config.project)
 	if err != nil {
 		return err
 	}
 	if other != "" {
-		return fmt.Errorf("docker runs the project %q of this folder from another one, %s; %s", name, other, byHand)
+		return fmt.Errorf("docker runs the project %q of this folder from another one, %s; %s", config.project, other, byHand)
 	}
 	return nil
+}
+
+// readConfig asks compose for the project and the version. Only compose knows all the
+// ways to write .env, and what an override changes.
+func readConfig(ctx context.Context, d docker) (composeConfig, error) {
+	config, err := d.config(ctx)
+	if err != nil {
+		return composeConfig{}, fmt.Errorf("could not read the installation in %s: %w; %s", d.dir, err, byHand)
+	}
+	return config, nil
+}
+
+// imageTag is the tag of an image, or "". With a digest it is no release: the digest
+// says what runs.
+func imageTag(image string) string {
+	_, tag, _ := strings.Cut(image[strings.LastIndex(image, "/")+1:], ":")
+	return tag
 }
 
 // isUpdate reports whether to is newer than from, the version installed in dir. It is
@@ -125,7 +131,8 @@ func checkInstallation(ctx context.Context, d docker) error {
 func isUpdate(dir, from, to string) (bool, error) {
 	installed, ok := parseRelease(from)
 	if !ok {
-		return false, fmt.Errorf("%s in %s/.env is %q, not an exact release such as 1.4.0; %s", versionKey, dir, from, byHand)
+		return false, fmt.Errorf("the server in %s has version %q, from %s in .env or an override, not an exact release"+
+			" such as 1.4.0; %s", dir, from, versionKey, byHand)
 	}
 	own, ok := parseRelease(to)
 	if !ok {
@@ -137,21 +144,4 @@ func isUpdate(dir, from, to string) (bool, error) {
 			" release, or, to go back to an older one, do it by hand; %s", dir, from, to, byHand)
 	}
 	return order > 0, nil
-}
-
-// unquoted is a value of .env without the quotes and the comment that somebody added by
-// hand, as compose reads it. What it does not understand, such as a variable or a quote
-// without its end, stays as it is, so that the caller refuses it.
-func unquoted(written string) string {
-	written = strings.TrimSpace(written)
-	if written == "" || !strings.ContainsRune(`"'`, rune(written[0])) {
-		value, _, _ := strings.Cut(written, " #")
-		return strings.TrimSpace(value)
-	}
-	value, rest, closed := strings.Cut(written[1:], written[:1])
-	rest = strings.TrimSpace(rest)
-	if !closed || rest != "" && rest[0] != '#' {
-		return written
-	}
-	return value
 }

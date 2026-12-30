@@ -220,6 +220,25 @@ func (d docker) hasVolume(ctx context.Context, name string) (bool, error) {
 	return false, nil
 }
 
+// composeConfig is what compose makes of the files of an installation.
+type composeConfig struct{ project, serverImage string }
+
+// errConfig has no message of compose, which can quote a secret of .env.
+var errConfig = errors.New("docker compose cannot tell its project; run \"docker compose config --quiet\" in the folder to see why")
+
+// config reads the files in dir as up would. The answer has all secrets.
+func (d docker) config(ctx context.Context) (composeConfig, error) {
+	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "json")
+	var read struct {
+		Name     string
+		Services map[string]struct{ Image string }
+	}
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil || read.Name == "" {
+		return composeConfig{}, errConfig
+	}
+	return composeConfig{project: read.Name, serverImage: read.Services["server"].Image}, nil
+}
+
 // up also takes flags, such as --remove-orphans.
 func (d docker) up(ctx context.Context, flags ...string) error {
 	args := []string{"compose", "up", "-d", "--wait", "--wait-timeout", upWaitSeconds}
