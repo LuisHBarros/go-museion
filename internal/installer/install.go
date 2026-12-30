@@ -54,6 +54,7 @@ const s3ByHand = "to set up the object storage by hand, see that .env has its ke
 type installer struct {
 	opts      Options
 	ask       questions
+	askUpdate updateQuestions
 	runner    runner
 	out       output
 	newClient func(port string) *client

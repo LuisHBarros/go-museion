@@ -53,6 +53,12 @@ func (f *form) folder(ctx context.Context, a *answers, problem string) error {
 	return nil
 }
 
+func (f *form) updateFolder(context.Context, *string) error { return errors.New("not implemented") }
+
+func (f *form) confirmUpdate(_ context.Context, _, _, _ string) error {
+	return errors.New("not implemented")
+}
+
 // settings works on a copy: a changes only if the user chooses to install. The user can
 // go back from each screen, and from the summary to any step.
 func (f *form) settings(ctx context.Context, a *answers) error {

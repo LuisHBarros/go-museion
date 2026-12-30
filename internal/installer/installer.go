@@ -45,6 +45,15 @@ type questions interface {
 	storage(ctx context.Context, a *answers, problem string) error
 }
 
+// updateQuestions asks the user about an update. The methods return ErrCancelled if the
+// user leaves.
+type updateQuestions interface {
+	// updateFolder asks for the folder of the installation, starting from dir.
+	updateFolder(ctx context.Context, dir *string) error
+	// confirmUpdate shows the folder and both versions, and returns nil to go on.
+	confirmUpdate(ctx context.Context, dir, from, to string) error
+}
+
 // output is what the user sees between the questions.
 type output interface {
 	title(s string)
