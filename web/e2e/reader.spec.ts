@@ -1,4 +1,4 @@
-import { chromium, expect, type Page, test } from "@playwright/test";
+import { chromium, expect, type Page, type Route, test } from "@playwright/test";
 import { strToU8, unzipSync, type Zippable, zipSync } from "fflate";
 import { owner, signIn } from "./session";
 
@@ -911,9 +911,10 @@ test.describe("the options drawer of a phone", () => {
       // A wider screen has no ruler, and keeps the size.
       await line.click();
       await page.setViewportSize({ width: 900, height: 844 });
+      await expect(line).toHaveAttribute("aria-expanded", "false");
       await expect(page.locator("#read-how")).toContainText("15px");
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(line).toBeVisible();
       await page.locator("#read-back").focus();
       await page.keyboard.press("-");
       await expect(letters).toHaveCSS("font-size", "14px");
@@ -955,5 +956,249 @@ test.describe("the options drawer of a phone", () => {
     await page.locator("#read-back").evaluate((e) => (e as HTMLElement).blur());
     await page.clock.runFor(10000);
     await expect(page.locator("#screen-read")).toHaveClass(/quiet/);
+  });
+});
+
+test.describe("opening a book", () => {
+  // Writes down each time the screen comes or goes, how full its line is, and each page number.
+  async function watch(page: Page) {
+    await page.addInitScript(() => {
+      const seen = {
+        screen: [] as string[],
+        say: [] as string[],
+        where: [] as string[],
+        done: [] as number[],
+      };
+      Object.assign(window, { seen });
+      const add = <T>(list: T[], value: T) => {
+        if (list.at(-1) !== value) list.push(value);
+      };
+      new MutationObserver(() => {
+        const screen = document.querySelector<HTMLElement>("#read-open");
+        if (!screen) return;
+        add(seen.screen, screen.hidden ? "hidden" : "shown");
+        if (!screen.hidden) add(seen.done, Number(screen.style.getPropertyValue("--done")));
+        const said = screen.querySelector("output")?.textContent;
+        if (said) add(seen.say, said);
+        const where = document.querySelector("#read-where")?.textContent;
+        if (where) add(seen.where, where);
+      }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+  }
+  type Seen = { screen: string[]; say: string[]; where: string[]; done: number[] };
+  const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: Seen }).seen);
+  async function add(page: Page, name: string, mimeType: string, buffer: Buffer) {
+    const upload = await page.request.post("/library/books/upload", {
+      headers: { "X-Museion-Client": "web" },
+      multipart: { file: { name, mimeType, buffer } },
+    });
+    await expect(upload).toBeOK();
+    return (await upload.json()).results[0].book_id as number;
+  }
+  function gate() {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    return { promise, open: resolve };
+  }
+  const formats = [
+    ["cbz", "application/vnd.comicbook+zip", comic, "**/pages/0"],
+    ["epub", "application/epub+zip", epub, "**/file"],
+    ["pdf", "application/pdf", pdf, "**/file"],
+  ] as const;
+
+  for (const motion of ["reduce", "no-preference"] as const)
+    for (const [extension, mimeType, generate, slow] of formats)
+      test(`${extension} shows one screen until the page is there, motion: ${motion}`, async ({ page }) => {
+        await page.emulateMedia({ reducedMotion: motion });
+        await signIn(page);
+        const id = await add(page, `Opening.${extension}`, mimeType, await generate(page));
+        await watch(page);
+        const wait = gate();
+        await page.route(slow, async (route) => {
+          await wait.promise;
+          await route.continue();
+        });
+        const saved: string[] = [];
+        page.on("request", (r) => r.method() === "PUT" && saved.push(r.url()));
+        await page.goto(`/app/books/${id}/read`);
+        const screen = page.locator("#read-open");
+        await expect(screen).toBeVisible();
+        await expect(screen.locator(".opening-title")).not.toBeEmpty();
+        await expect(screen.locator("output")).toHaveText("Loading the book…");
+        await expect(page.locator("#read-back")).toHaveText("Back to the book");
+        await expect(page.locator("#read-mark")).toBeHidden();
+        const loops = await screen.evaluate(
+          (e) =>
+            e.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity)
+              .length,
+        );
+        if (motion === "reduce") expect(loops).toBe(0);
+        else expect(loops).toBeGreaterThan(0);
+        await page.keyboard.press("ArrowRight");
+        await page.mouse.wheel(0, 300);
+        await page.mouse.click(660, 400);
+        wait.open();
+        await expect(page.locator("#read-where")).toHaveText("Page 1 of 5");
+        await expect(screen).toBeHidden();
+        await page.keyboard.press("ArrowRight");
+        await expect(page.locator("#read-where")).toHaveText("Page 2 of 5");
+        const { screen: changes, done } = await seen(page);
+        expect(changes).toEqual(["hidden", "shown", "hidden"]);
+        expect(done).toEqual([...done].sort((a, b) => a - b));
+        await expect.poll(() => saved.length).toBe(1);
+      });
+
+  test("a long EPUB opens at its place, with a page number that stays", async ({ page }) => {
+    await signIn(page);
+    const picture = await page.evaluate(() => document.createElement("canvas").toDataURL("image/png"));
+    const book = longEpub(Buffer.from(picture.split(",")[1], "base64"));
+    const id = await add(page, "Place.epub", "application/epub+zip", book.buffer);
+    await watch(page);
+    await page.route("**/file", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+    const where = page.locator("#read-where");
+    await page.goto(`/app/books/${id}/read`);
+    await expect(where).toHaveText(/^Page 1 of /);
+    expect((await seen(page)).say).toEqual(["Loading the book…", "Counting the pages…"]);
+    const total = Number((await where.innerText()).split(" ").at(-1));
+    const near = `Page ${total - 2} of ${total}`;
+    const stored = page.waitForResponse((r) => r.request().method() === "PUT");
+    await page.locator("#read-slide").fill(String(total - 3));
+    await stored;
+    for (const address of [`/app/books/${id}/read`, `/app/books/${id}/read?at=${total - 2}`]) {
+      await page.goto(address);
+      await expect(where).toHaveText(near);
+      await expect(page.locator("#read-open")).toBeHidden();
+      // Longer than the reader waits before it draws again.
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      const { say, where: numbers, done, screen } = await seen(page);
+      expect(numbers).toEqual([near]);
+      expect(say).toEqual(["Loading the book…", "Finding your page…"]);
+      expect(screen).toEqual(["hidden", "shown", "hidden"]);
+      expect(done).toEqual([...done].sort((a, b) => a - b));
+    }
+  });
+
+  test("a quick book never shows the screen", async ({ page }) => {
+    await signIn(page);
+    const id = await add(page, "Quick.cbz", "application/vnd.comicbook+zip", await comic(page));
+    await watch(page);
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    const drawn = page.waitForResponse("**/pages/0");
+    await page.goto(`/app/books/${id}/read`);
+    await drawn;
+    await expect(page.locator("#read-stage .pg:not(.coming)")).toHaveCount(1);
+    await page.clock.runFor(400);
+    await expect(page.locator("#read-where")).toHaveText("Page 1 of 5");
+    await page.clock.runFor(2000);
+    expect((await seen(page)).screen).toEqual(["hidden"]);
+  });
+
+  test("the way back leaves at once and stops the download", async ({ page }) => {
+    await signIn(page);
+    const id = await add(page, "Back.epub", "application/epub+zip", epub());
+    for (const leave of [() => page.locator("#read-back").click(), () => page.keyboard.press("Escape")]) {
+      await page.route("**/file", () => {}, { times: 1 });
+      const stopped = page.waitForEvent("requestfailed", (r) => r.url().endsWith("/file"));
+      await page.goto(`/app/books/${id}/read`);
+      await expect(page.locator("#read-open")).toBeVisible();
+      await leave();
+      await expect(page).toHaveURL(new RegExp(`/app/books/${id}$`));
+      await stopped;
+    }
+  });
+
+  test("what cannot be opened says so in place of the screen", async ({ page }) => {
+    await signIn(page);
+    const late = async (route: Route) => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await route.fulfill({ status: 500, json: { error: "internal error" } });
+    };
+    const text = await add(page, "Broken.epub", "application/epub+zip", epub());
+    await page.route("**/file", late);
+    await page.goto(`/app/books/${text}/read`);
+    await expect(page.locator("#read-open")).toBeVisible();
+    await expect(page.locator("#read-none")).toBeVisible();
+    await expect(page.locator("#read-open")).toBeHidden();
+    const pictures = await add(page, "Broken.cbz", "application/vnd.comicbook+zip", await comic(page));
+    await page.route("**/pages/0", late);
+    await page.goto(`/app/books/${pictures}/read`);
+    await expect(page.locator("#read-open")).toBeVisible();
+    await expect(page.locator("#read-stage").getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.locator("#read-open")).toBeHidden();
+  });
+
+  test("the book opens after signing in again", async ({ page }) => {
+    await signIn(page);
+    const id = await add(page, "Expired.epub", "application/epub+zip", epub());
+    await page.route("**/file", (route) => route.fulfill({ status: 401, json: { error: "unauthorized" } }), {
+      times: 1,
+    });
+    await page.goto(`/app/books/${id}/read`);
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("#read-open")).toBeVisible();
+    await dialog.locator('input[type="password"]').fill(owner.password);
+    await dialog.locator('button[type="submit"]').click();
+    await expect(page.locator("#read-where")).toHaveText("Page 1 of 5");
+    await expect(page.locator("#read-open")).toBeHidden();
+  });
+
+  test("the next book of a series has its own title on the screen", async ({ page }) => {
+    await signIn(page);
+    const headers = { "X-Museion-Client": "web" };
+    const name = `Series ${crypto.randomUUID()}`;
+    const series = await page.request.post("/library/series", { headers, data: { name } });
+    await expect(series).toBeOK();
+    const { id: series_id } = await series.json();
+    const ids: number[] = [];
+    for (const series_index of [1, 2]) {
+      const id = await add(page, `N${series_index}.cbz`, "application/vnd.comicbook+zip", await comic(page));
+      const data = { title: `Number ${series_index}`, series_id, series_index };
+      await expect(await page.request.put(`/library/books/${id}`, { headers, data })).toBeOK();
+      ids.push(id);
+    }
+    await page.goto(`/app/books/${ids[0]}/read`);
+    await expect(page.locator("#read-where")).toHaveText("Page 1 of 5");
+    await page.keyboard.press("End");
+    await page.keyboard.press("ArrowRight");
+    const wait = gate();
+    await page.route(`**/books/${ids[1]}/pages/0`, async (route) => {
+      await wait.promise;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Read the next one" }).click();
+    await expect(page.locator("#read-open .opening-title")).toHaveText("Number 2");
+    await expect(page.locator("#read-open")).toBeVisible();
+    wait.open();
+    await expect(page.locator("#read-title")).toHaveText("Number 2");
+    await expect(page.locator("#read-open")).toBeHidden();
+  });
+
+  test("it fits a small phone in each language, light and dark", async ({ page }) => {
+    await signIn(page);
+    const id = await add(page, "Fits.epub", "application/epub+zip", epub());
+    await page.setViewportSize({ width: 320, height: 480 });
+    await page.route("**/file", () => {});
+    const said = { en: "Loading the book…", pt: "Carregando o livro…", es: "Cargando el libro…" };
+    for (const [language, text] of Object.entries(said))
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await page.goto("/app/");
+        await page.evaluate((code) => localStorage.setItem("museion-language", code), language);
+        await page.goto(`/app/books/${id}/read`);
+        const screen = page.locator("#read-open");
+        await expect(screen.locator("output")).toHaveText(text);
+        const fits = await screen.evaluate((e) => {
+          const top = document.querySelector(".rd-top")?.getBoundingClientRect().bottom ?? 0;
+          return Array.from(e.children)
+            .map((child) => child.getBoundingClientRect())
+            .filter((r) => r.width)
+            .every((r) => r.top >= top && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth);
+        });
+        expect(fits, `${language} ${colorScheme}`).toBe(true);
+      }
   });
 });

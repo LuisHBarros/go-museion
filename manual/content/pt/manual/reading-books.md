@@ -8,6 +8,8 @@ Aperte uma capa e depois *Começar a ler*. Se você já esteve aqui, o botão di
 
 ![Um livro aberto no leitor, duas páginas lado a lado, com o título no topo e uma linha de progresso embaixo](../../../shots/reader-epub.light.jpg "O livro, e pouco mais.")
 
+Se o livro demorar mais do que um instante, você vê a capa, o título e uma linha que se preenche. Um EPUB é carregado primeiro e depois suas páginas são contadas, para que o número da página esteja certo desde o início. Um livro longo em um celular lento pode levar vários segundos. O botão no canto superior esquerdo volta a qualquer momento.
+
 As barras de cima e de baixo somem depois de alguns segundos. Mova o mouse, ou toque no meio da tela, para trazê-las de volta. O botão ao lado do marcador, no topo, é a tela cheia, onde o navegador permite.
 
 ## Vire as páginas
