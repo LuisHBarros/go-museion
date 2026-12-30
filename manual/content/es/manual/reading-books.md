@@ -8,6 +8,8 @@ Pulsa una portada y luego *Empezar a leer*. Si ya habías pasado por ahí, el bo
 
 ![Un libro abierto en el lector, dos páginas una al lado de la otra, con el título arriba y una línea de progreso abajo](../../../shots/reader-epub.light.jpg "El libro, y poco más.")
 
+Si el libro tarda más de un instante, ves la portada, el título y una línea que se llena. Un EPUB se carga primero y después se cuentan sus páginas, para que el número de página sea correcto desde el principio. Un libro largo en un móvil lento puede tardar varios segundos. El botón de arriba a la izquierda vuelve en cualquier momento.
+
 Las barras de arriba y de abajo se desvanecen a los pocos segundos. Mueve el ratón, o toca el centro de la pantalla, para recuperarlas. El botón que está junto al del marcador, arriba, es la pantalla completa, donde el navegador lo permite.
 
 ## Pasa las páginas
