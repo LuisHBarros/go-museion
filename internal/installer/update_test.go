@@ -2,7 +2,9 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
@@ -17,6 +19,8 @@ const (
 	// What an update may have in the folder while it runs.
 	testLockName    = ".museion-update.lock"
 	testStagingName = ".museion-update"
+
+	testImage = "ghcr.io/luishbarros/go-museion"
 
 	testManualSteps = readme + "/deployment.md#upgrades"
 )
@@ -70,6 +74,9 @@ func (b *bench) setEnv(t *testing.T, key, value string) {
 
 func (b *updateBench) update(t *testing.T) error {
 	t.Helper()
+	if _, set := b.docker.outputs["compose config"]; !set {
+		b.readsEnv(t)
+	}
 	err := b.in.update(t.Context())
 	b.noSecrets(t, err)
 	for _, key := range []string{"SETUP_TOKEN", "DB_PASSWORD"} {
@@ -80,6 +87,36 @@ func (b *updateBench) update(t *testing.T) error {
 		}
 	}
 	return err
+}
+
+// readsEnv makes compose read the .env of the folder, if it has one. It knows only what
+// the installer writes.
+func (b *updateBench) readsEnv(t *testing.T) {
+	t.Helper()
+	dir := b.questions.dir
+	if ok, err := installed(dir); !ok || err != nil {
+		return
+	}
+	env, err := readAll(dir, "COMPOSE_PROJECT_NAME", "MUSEION_VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.composeReads(t, env["COMPOSE_PROJECT_NAME"], testImage+":"+cmp.Or(env["MUSEION_VERSION"], "latest"))
+}
+
+// composeReads is what `compose config` answers for the installation.
+func (b *updateBench) composeReads(t *testing.T, project, image string) {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{
+		"name": project,
+		"services": map[string]any{"server": map[string]any{
+			"image": image, "environment": map[string]string{"SETUP_TOKEN": "SETUPTOKEN234567"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.docker.outputs["compose config"] = string(data)
 }
 
 // said is all that the user reads.
@@ -272,38 +309,91 @@ func (b *updateBench) addToEnv(t *testing.T, line string) {
 	}
 }
 
-// Compose reads all of these as 1.2.3.
-func TestUpdateSameVersionWrittenByHand(t *testing.T) {
-	for _, written := range []string{`"1.2.3"`, `'1.2.3'`, ` "1.2.3" `, `"1.2.3" # pinned`, `1.2.3 # pinned`} {
-		t.Run(written, func(t *testing.T) {
+// byHandLines are ways to write KEY=value in .env that compose 5.8.1 reads as value.
+func byHandLines(key, value string) []string {
+	return []string{
+		key + `="` + value + `"`,
+		key + `='` + value + `' # a comment`,
+		key + "=" + value + " # a comment",
+		"export " + key + "=" + value,
+		key + " = " + value,
+		key + ": " + value,
+		"OTHER=" + value + "\n" + key + "=${OTHER}",
+	}
+}
+
+func TestUpdateComparesVersionWrittenByHand(t *testing.T) {
+	for _, line := range byHandLines("MUSEION_VERSION", "1.2.3") {
+		t.Run(line, func(t *testing.T) {
 			b := newUpdateBench(t, "1.0.0", "1.2.3")
-			b.addToEnv(t, "MUSEION_VERSION="+written)
+			b.addToEnv(t, line)
+			b.composeReads(t, "museion", testImage+":1.2.3")
 			before := b.files(t)
 			if err := b.update(t); err != nil || !strings.Contains(b.said(err), "already has version 1.2.3") {
 				t.Errorf("update = %v and said %q, want that the installation already has 1.2.3", err, b.out)
+			}
+			b.in.opts.Version = "1.1.0"
+			if err := b.update(t); err == nil || !strings.Contains(err.Error(), "1.2.3") {
+				t.Errorf("update = %v, want that it refuses to go back from 1.2.3", err)
 			}
 			b.wantsUntouched(t, before)
 		})
 	}
 }
 
-// What docker knows as "before" must be found, or the update refused.
+// Docker knows the project "before", which is not the name of the folder.
 func TestUpdateRefusesProjectWrittenByHand(t *testing.T) {
-	for written, want := range map[string]string{
-		`"before"`:         `"before"`,
-		`'before'`:         `"before"`,
-		`"before" # moved`: `"before"`,
-		`before # moved`:   `"before"`,
-		`${NAME:-before}`:  "COMPOSE_PROJECT_NAME",
-		`"before`:          "COMPOSE_PROJECT_NAME",
-	} {
-		t.Run(written, func(t *testing.T) {
+	for _, line := range byHandLines("COMPOSE_PROJECT_NAME", "before") {
+		t.Run(line, func(t *testing.T) {
 			refusalCase{
-				from: "1.2.3", to: "1.3.0", want: []string{want, testManualSteps},
+				from: "1.2.3", to: "1.3.0", want: []string{`"before"`, testManualSteps},
 				prepare: func(t *testing.T, b *updateBench) {
 					b.runsProject(t, projectCases()[0].file(t, b.bench))
-					b.addToEnv(t, "COMPOSE_PROJECT_NAME="+written)
+					b.setEnv(t, "COMPOSE_PROJECT_NAME", "museion")
+					b.addToEnv(t, line)
+					b.composeReads(t, "before", testImage+":1.2.3")
 				},
+			}.run(t)
+		})
+	}
+}
+
+// compose.override.yaml wins over the version in .env.
+func TestUpdateComparesImageOfOverride(t *testing.T) {
+	for image, want := range map[string]string{
+		"mirror:5000/museion:1.3.0":                             "already has version 1.3.0",
+		"mirror:5000/museion:1.4.0":                             "1.4.0",
+		"mirror:5000/museion":                                   testManualSteps,
+		"museion:1.2.3@sha256:" + strings.Repeat("0", 64):       testManualSteps,
+		"mirror:5000/museion@sha256:" + strings.Repeat("0", 64): testManualSteps,
+	} {
+		t.Run(image, func(t *testing.T) {
+			b := newUpdateBench(t, "1.2.3", "1.3.0")
+			b.composeReads(t, "museion", image)
+			before := b.files(t)
+			if err := b.update(t); !strings.Contains(b.said(err), want) || len(b.questions.confirmed) > 0 {
+				t.Errorf("update = %v and said %q, want %q and no question", err, b.out, want)
+			}
+			b.wantsUntouched(t, before)
+		})
+	}
+}
+
+// Without an answer of compose nobody knows the project or the version. Its message can
+// have a line of .env, with a secret.
+func TestUpdateRefusesWhatComposeCannotRead(t *testing.T) {
+	for name, prepare := range map[string]func(b *updateBench){
+		"compose fails": func(b *updateBench) {
+			b.docker.outputs["compose config"] = ""
+			b.docker.errors["compose config"] = errors.New(`unterminated quoted value "SETUPTOKEN234567`)
+		},
+		"no JSON":    func(b *updateBench) { b.docker.outputs["compose config"] = "SETUP_TOKEN: SETUPTOKEN234567" },
+		"no project": func(b *updateBench) { b.docker.outputs["compose config"] = "{}" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			refusalCase{
+				from: "1.2.3", to: "1.3.0", want: []string{"docker compose config", testManualSteps},
+				prepare: func(_ *testing.T, b *updateBench) { prepare(b) },
 			}.run(t)
 		})
 	}
