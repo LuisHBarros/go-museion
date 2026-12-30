@@ -551,17 +551,18 @@ func projectElsewhere(ctx context.Context, d docker, name string) (string, error
 	if err != nil || !found {
 		return "", err
 	}
-	theirs, err := os.Stat(file)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+	other := filepath.Dir(file)
+	theirs, err := os.Stat(other)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || err == nil && !theirs.IsDir() {
 		return "", nil
 	}
 	if err == nil {
 		var ours fs.FileInfo
-		if ours, err = os.Stat(filepath.Join(d.dir, composeFile)); err == nil && os.SameFile(ours, theirs) {
+		if ours, err = os.Stat(d.dir); err == nil && os.SameFile(ours, theirs) {
 			return "", nil
 		}
 	}
-	return filepath.Dir(file), nil
+	return other, nil
 }
 
 // finishSetup makes the account of a continued installation, if it has none. s3Wanted
