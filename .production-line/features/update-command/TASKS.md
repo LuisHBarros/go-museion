@@ -9,7 +9,7 @@ and the quality gates pass.
 
 ## Implementation
 
-- [ ] T01 — Refuse what cannot be updated
+- [x] T01 — Refuse what cannot be updated
 
   Requirements: AC-03, AC-04, AC-05, AC-06
   Depends on: none

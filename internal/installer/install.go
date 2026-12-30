@@ -534,24 +534,34 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 }
 
 // checkOwnProject refuses to go on if the containers of the project were made from
-// another folder. If that folder is gone, it is this one, renamed or moved.
+// another folder.
 func checkOwnProject(ctx context.Context, d docker, name string) error {
+	other, err := projectElsewhere(ctx, d, name)
+	if err != nil || other == "" {
+		return err
+	}
+	return fmt.Errorf("docker already runs a project named %q from %s, so nothing was changed: run the installer on"+
+		" that folder, or install in a folder with another name", name, other)
+}
+
+// projectElsewhere is the other folder that the containers of the project were made from,
+// or "". If that folder is gone, it is this one, renamed or moved.
+func projectElsewhere(ctx context.Context, d docker, name string) (string, error) {
 	file, found, err := d.project(ctx, name)
 	if err != nil || !found {
-		return err
+		return "", err
 	}
 	theirs, err := os.Stat(file)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil
+		return "", nil
 	}
 	if err == nil {
 		var ours fs.FileInfo
 		if ours, err = os.Stat(filepath.Join(d.dir, composeFile)); err == nil && os.SameFile(ours, theirs) {
-			return nil
+			return "", nil
 		}
 	}
-	return fmt.Errorf("docker already runs a project named %q from %s, so nothing was changed: run the installer on"+
-		" that folder, or install in a folder with another name", name, filepath.Dir(file))
+	return filepath.Dir(file), nil
 }
 
 // finishSetup makes the account of a continued installation, if it has none. s3Wanted
