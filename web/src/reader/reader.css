@@ -1516,3 +1516,136 @@ button.ribbon:hover {
     padding-inline: 14px;
   }
 }
+/* Opening a book */
+.empty :is(#read-desk, #read-strip) {
+  visibility: hidden;
+}
+#read-open:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 64px 24px 40px;
+  text-align: center;
+  background: var(--bg);
+  --done: 0;
+}
+#read-open.leaving {
+  pointer-events: none;
+}
+.opening-book {
+  position: relative;
+  width: min(210px, 52vw, 27vh);
+  margin-bottom: 34px;
+  perspective: 1100px;
+}
+.opening-book img {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-height: 44vh;
+  border-radius: 3px;
+  transform-origin: 0 50%;
+  backface-visibility: hidden;
+  box-shadow: 0 34px 46px -18px light-dark(rgb(28 30 29 / 0.45), transparent);
+}
+.opening-paper {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  background: var(--sheet);
+  box-shadow: 0 0 0 1px var(--hair);
+}
+#read-open .opening-title {
+  max-width: min(640px, 100%);
+  font: clamp(27px, 3vw, 34px) / 1.2 var(--serif);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+#read-open .opening-book[hidden] + .opening-title {
+  font-size: clamp(42px, 5vw, 62px);
+  line-height: 1.1;
+}
+.opening-line {
+  flex: none;
+  width: min(300px, 100%);
+  height: 10px;
+  margin: 26px 0 14px;
+  overflow: visible;
+}
+.opening-line path {
+  fill: none;
+  stroke: var(--hair);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.opening-line .opening-ink {
+  visibility: hidden;
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: calc(1 - var(--done));
+}
+.measured .opening-ink {
+  visibility: visible;
+}
+#read-open output {
+  min-height: 1.5em;
+  font-size: 15px;
+  color: var(--soft);
+}
+.leaving :is(.opening-title, .opening-line, output) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #read-open {
+    animation: opening-in 0.25s ease-out;
+  }
+  #read-open :is(.opening-title, .opening-line, output) {
+    transition: opacity 0.2s;
+  }
+  .opening-ink {
+    transition: stroke-dashoffset 0.25s linear;
+  }
+  .opening-book img {
+    transform: rotateY(calc(-34deg * var(--done)));
+    transition: transform 0.25s linear;
+  }
+  /* A PDF or a comic has nothing to measure. */
+  #read-open:not(.measured) .opening-ink {
+    visibility: visible;
+    stroke-dasharray: 0.22 2;
+    animation: opening-ink 1.5s ease-in-out infinite alternate;
+  }
+  #read-open:not(.measured, .leaving) img {
+    animation: opening-cover 2.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes opening-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes opening-ink {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -0.78;
+  }
+}
+@keyframes opening-cover {
+  from {
+    transform: rotateY(0);
+  }
+  to {
+    transform: rotateY(-26deg);
+  }
+}

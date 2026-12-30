@@ -4,6 +4,8 @@ export type Size = { w: number; h: number };
 export type Mark = Pick<Schema["Bookmark"], "locator" | "percent" | "note"> & { id?: number; quote?: string };
 export interface Pages {
   count: number;
+  // False while the number of a page can still change.
+  counted?: boolean;
   text?: boolean;
   contents?: { name: string; page: number; depth: number }[];
   layout(size: Size, font: string, anchor: string, publisher?: { family: boolean; paper: string }): void;

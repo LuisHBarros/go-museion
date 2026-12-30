@@ -8,6 +8,8 @@ Press a cover, then *Start reading*. If you have been here before, the button sa
 
 ![An open book in the reader, two pages side by side, with the title at the top and a progress line below](../../../shots/reader-epub.light.jpg "The book, and little else.")
 
+If a book takes longer than a moment, you see its cover, its title and a line that fills. An EPUB is loaded first and then its pages are counted, so that the page number is right from the start. A long book on a slow phone can take several seconds. The button at the top left goes back at any time.
+
 The top and bottom bars fade after a few seconds. Move the mouse, or tap the middle of the screen, to get them back. The button next to the bookmark at the top is full screen, where the browser allows it.
 
 ## Turn pages

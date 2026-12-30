@@ -1,0 +1,16 @@
+language js(typescript, jsx)
+
+// A test that changes the size of the window twice must wait for the first change to
+// have its effect. A text is often in the page before, also while it is hidden, so the
+// wait ends at once. WebKit then sees both sizes together, and matchMedia tells of no
+// change. This sees only text assertions as the sole wait between the two sizes. It does
+// not see other waits that were true before the change.
+JsFunctionBody() as $body where {
+  $filename <: r".*/e2e/.*",
+  $body <: r"[\s\S]*\.setViewportSize\([^;]*;(?:\s*await expect\([^;]*\.(?:toHaveText|toContainText)\([^;]*;)*\s*await [a-zA-Z]+\.setViewportSize\([\s\S]*",
+  register_diagnostic(
+    span = $body,
+    message = "Between two setViewportSize() calls, wait for what the first one changes, such as toHaveAttribute() or toBeHidden(). A text may have been there before.",
+    severity = "error"
+  )
+}

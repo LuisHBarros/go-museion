@@ -142,6 +142,22 @@ export default function Reader() {
           </button>
         </div>
       </section>
+      <section id="read-open" aria-label={tr("Opening the book")} hidden>
+        <div className="opening-book" hidden>
+          <i className="opening-paper" />
+          <img alt="" />
+        </div>
+        <p className="opening-title"></p>
+        <svg className="opening-line" viewBox="0 0 240 10" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M2 5.400C40 3.200 78 6.800 118 5c42-1.800 80 1.900 120-.3" />
+          <path
+            className="opening-ink"
+            pathLength="1"
+            d="M2 5.400C40 3.200 78 6.800 118 5c42-1.800 80 1.900 120-.3"
+          />
+        </svg>
+        <output />
+      </section>
       <div id="read-none" hidden>
         <p></p>
         <button type="button" className="pill">
