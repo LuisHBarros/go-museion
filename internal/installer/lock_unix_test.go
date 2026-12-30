@@ -3,8 +3,12 @@
 package installer
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -17,6 +21,37 @@ func mustLock(t *testing.T, dir string) (unlock func()) {
 	return unlock
 }
 
+// lockFromAllSides fails if two hold the lock at once, also while others give it back.
+func lockFromAllSides(t *testing.T, dir string) {
+	t.Helper()
+	var holders, locked atomic.Int32
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			for range 500 {
+				unlock, err := lockDir(dir)
+				if errors.Is(err, errLocked) {
+					continue
+				}
+				if err != nil {
+					t.Errorf("lockDir = %v", err)
+					return
+				}
+				if holders.Add(1) != 1 {
+					t.Error("the folder was locked twice")
+				}
+				locked.Add(1)
+				holders.Add(-1)
+				unlock()
+			}
+		})
+	}
+	all.Wait()
+	if locked.Load() == 0 {
+		t.Error("nobody got the lock")
+	}
+}
+
 func TestLockDir(t *testing.T) {
 	dir := t.TempDir()
 	unlock := mustLock(t, dir)
@@ -26,6 +61,10 @@ func TestLockDir(t *testing.T) {
 	mustLock(t, t.TempDir())() // another folder is free
 	unlock()
 	mustLock(t, dir)()
+	if _, err := os.Lstat(filepath.Join(dir, testLockName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after the update the lock file is there: %v", err)
+	}
+	lockFromAllSides(t, dir)
 
 	if _, err := lockDir(filepath.Join(dir, "gone")); err == nil {
 		t.Error("a folder that does not exist was locked")

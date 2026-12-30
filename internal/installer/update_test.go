@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// What an update may leave or have in the folder besides its result.
+	// What an update may have in the folder while it runs.
 	testLockName    = ".museion-update.lock"
 	testStagingName = ".museion-update"
 
@@ -159,8 +159,6 @@ type refusalCase struct {
 	prepare  func(t *testing.T, b *updateBench)
 	want     []string // in the error
 	check    func(t *testing.T, err error)
-	// lock means that the update may have locked the folder: it is an installation.
-	lock bool
 }
 
 func (tt refusalCase) run(t *testing.T) {
@@ -168,11 +166,7 @@ func (tt refusalCase) run(t *testing.T) {
 	if tt.prepare != nil {
 		tt.prepare(t, b)
 	}
-	var ignored []string
-	if tt.lock {
-		ignored = []string{testLockName}
-	}
-	before := b.files(t, ignored...)
+	before := b.files(t)
 	err := b.update(t)
 	if err == nil || errors.Is(err, ErrCancelled) {
 		t.Fatalf("update = %v, want a refusal", err)
@@ -188,7 +182,7 @@ func (tt refusalCase) run(t *testing.T) {
 	if len(b.questions.confirmed) > 0 {
 		t.Errorf("asked to confirm %q", b.questions.confirmed)
 	}
-	b.wantsUntouched(t, before, ignored...)
+	b.wantsUntouched(t, before)
 }
 
 func TestUpdateRefusesOtherFolders(t *testing.T) {
@@ -235,7 +229,6 @@ func TestUpdateRefusesVersions(t *testing.T) {
 		{name: "downgrade", from: "1.10.0", to: "1.9.0", want: []string{"1.10.0", "1.9.0"}},
 		{name: "downgrade to a pre-release", from: "1.3.0", to: "1.3.0-rc.1", want: []string{"1.3.0-rc.1"}},
 	} {
-		tt.lock = true
 		t.Run(tt.name, tt.run)
 	}
 }
@@ -252,7 +245,7 @@ func TestUpdateSameVersion(t *testing.T) {
 	for _, version := range []string{"1.2.3", "1.3.0-rc.1"} {
 		t.Run(version, func(t *testing.T) {
 			b := newUpdateBench(t, version, version)
-			before := b.files(t, testLockName)
+			before := b.files(t)
 			err := b.update(t)
 			if said := b.said(err); errors.Is(err, ErrCancelled) ||
 				!strings.Contains(said, "already") || !strings.Contains(said, version) {
@@ -261,7 +254,7 @@ func TestUpdateSameVersion(t *testing.T) {
 			if len(b.questions.confirmed) > 0 {
 				t.Errorf("asked to confirm %q", b.questions.confirmed)
 			}
-			b.wantsUntouched(t, before, testLockName)
+			b.wantsUntouched(t, before)
 		})
 	}
 }
@@ -318,7 +311,7 @@ func TestUpdateChangesNothingUntilConfirmed(t *testing.T) {
 		from, to := versions[0], versions[1]
 		t.Run(from+" to "+to, func(t *testing.T) {
 			b := newUpdateBench(t, from, to)
-			before := b.files(t, testLockName)
+			before := b.files(t)
 			b.questions.confirm = func() error {
 				b.wantsUntouched(t, before, testLockName, testStagingName)
 				return ErrCancelled
@@ -329,7 +322,7 @@ func TestUpdateChangesNothingUntilConfirmed(t *testing.T) {
 			if want := [][3]string{{b.dir, from, to}}; !slices.Equal(b.questions.confirmed, want) {
 				t.Errorf("asked to confirm %q, want %q", b.questions.confirmed, want)
 			}
-			b.wantsUntouched(t, before, testLockName)
+			b.wantsUntouched(t, before)
 		})
 	}
 }
@@ -362,20 +355,23 @@ func TestUpdateOneAtATime(t *testing.T) {
 	second := newUpdateBench(t, "1.2.3", "1.3.0")
 	second.questions.dir = first.dir
 	first.questions.confirm = func() error {
-		err := second.update(t)
-		if err == nil || !strings.Contains(err.Error(), "another update") {
-			t.Errorf("the second update = %v, want that another update runs", err)
+		// Twice, as the refused one must not take the lock away from the first.
+		for range 2 {
+			err := second.update(t)
+			if err == nil || !strings.Contains(err.Error(), "another update") {
+				t.Errorf("the second update = %v, want that another update runs", err)
+			}
 		}
 		if len(second.questions.confirmed) > 0 {
 			t.Error("the second update asked to confirm")
 		}
 		return ErrCancelled
 	}
-	before := first.files(t, testLockName)
+	before := first.files(t)
 	if err := first.update(t); !errors.Is(err, ErrCancelled) || len(first.questions.confirmed) != 1 {
 		t.Fatalf("the first update = %v after the confirmations %q, want one", err, first.questions.confirmed)
 	}
-	first.wantsUntouched(t, before, testLockName)
+	first.wantsUntouched(t, before)
 
 	// The first one has ended.
 	if err := second.update(t); !errors.Is(err, ErrCancelled) || len(second.questions.confirmed) != 1 {
