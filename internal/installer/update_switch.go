@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 )
 
 // leftError says that the installation is not as it was. The user must read it also after
@@ -13,17 +14,20 @@ type leftError struct{ error }
 
 func (e leftError) Unwrap() error { return e.error }
 
+// filesUnchanged ends the errors from before the switch.
+const filesUnchanged = "the files of the installation were not changed"
+
 // updateRun is what an update starts from.
 type updateRun struct {
 	from    string // the version before the update
 	current composeConfig
-	// unfinished is the record of an earlier update that did not finish, or nil.
-	unfinished *updateState
+	// unfinished are the earlier updates that did not finish, the last one first.
+	unfinished []updateState
 }
 
 // resumes reports whether an update to version finishes the earlier one, with its backup.
 func (r updateRun) resumes(version string) bool {
-	return r.unfinished != nil && r.unfinished.To == version
+	return len(r.unfinished) > 0 && r.unfinished[0].To == version
 }
 
 // switchVersion makes the backup and changes the version in .env. If it fails, or after
@@ -33,17 +37,23 @@ func (in *installer) switchVersion(ctx context.Context, d docker, run updateRun,
 	if err != nil {
 		return updateState{}, fmt.Errorf("%w; nothing was changed", err)
 	}
-	partial, err := makeBackupFolder(d.dir, run.from, in.opts.Version)
-	if err != nil {
-		return updateState{}, fmt.Errorf("could not create a folder for the backup: %w; nothing was changed", err)
-	}
-	db := run.current.database
+	kind, stopping := run.current.database.kind(), false
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, in.putBack(ctx, d, before, db.kind()))
+			err = errors.Join(err, in.putBack(ctx, d, before, kind, stopping))
 		}
 	}()
-	folder, err := in.backUp(ctx, d, partial, before, db, files)
+	in.out.busy("Preparing the backup")
+	// Before the server stops: docker may not start it again if the database is not healthy.
+	if err := d.startForBackup(ctx, before, kind); err != nil {
+		return updateState{}, fmt.Errorf("could not start what the backup needs: %w; %s", err, filesUnchanged)
+	}
+	partial, err := makeBackupFolder(d.dir, run.from, in.opts.Version)
+	if err != nil {
+		return updateState{}, fmt.Errorf("could not create a folder for the backup: %w; %s", err, filesUnchanged)
+	}
+	stopping = before["server"].runs()
+	folder, err := in.backUp(ctx, d, partial, stopping, run, files)
 	if err != nil {
 		return updateState{}, err
 	}
@@ -57,18 +67,17 @@ func (in *installer) switchVersion(ctx context.Context, d docker, run updateRun,
 
 // recordAndSwitch writes the record, and then the version to .env. If it fails, the record
 // is again the one before, or gone: it would keep the next update from making a backup.
-func recordAndSwitch(ctx context.Context, dir string, state updateState, before *updateState) error {
+func recordAndSwitch(ctx context.Context, dir string, state updateState, before []updateState) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	const unchanged = "the files of the installation were not changed"
 	if err := writeUpdateState(dir, state); err != nil {
-		return fmt.Errorf("could not record the backup: %w; %s", err, unchanged)
+		return fmt.Errorf("could not record the backup: %w; %s", err, filesUnchanged)
 	}
 	syncDir(filepath.Join(dir, backupsDir))
 	syncDir(dir)
 	if err := setEnv(dir, map[string]string{versionKey: state.To}); err != nil {
-		return errors.Join(fmt.Errorf("could not change the version: %w; %s", err, unchanged), restoreState(dir, before))
+		return errors.Join(fmt.Errorf("could not change the version: %w; %s", err, filesUnchanged), restoreState(dir, before))
 	}
 	return nil
 }
@@ -93,7 +102,7 @@ func (in *installer) startNew(ctx context.Context, d docker, names []string) err
 	return nil
 }
 
-// resumeUpdate finishes the update that run.unfinished records, with the backup of then.
+// resumeUpdate finishes the last update in run.unfinished, with the backup of then.
 func (in *installer) resumeUpdate(ctx context.Context, d docker, staging string, run updateRun) error {
 	staged, err := in.getReady(ctx, d, staging, run)
 	if errors.Is(err, ErrCancelled) {
@@ -106,9 +115,9 @@ func (in *installer) resumeUpdate(ctx context.Context, d docker, staging string,
 		err = in.startNew(ctx, d, staged.names)
 	}
 	if err != nil {
-		return notFinished(d.dir, *run.unfinished, nil, err)
+		return notFinished(d.dir, run.unfinished, err)
 	}
-	return in.updated(d, *run.unfinished)
+	return in.updated(d, run.unfinished)
 }
 
 // stopServerIfItRuns stops a server that was started since the update that did not finish:
@@ -122,29 +131,43 @@ func (in *installer) stopServerIfItRuns(ctx context.Context, d docker, project s
 	return d.stopServer(ctx)
 }
 
-// notFinished says how to go on after err, once .env has the new version. earlier is the
-// record of an update before this one that did not finish either, or nil.
-func notFinished(dir string, state updateState, earlier *updateState, err error) error {
-	backups := "the backup from before the update is in " + filepath.Join(dir, state.Backup)
-	if earlier != nil && earlier.Backup != state.Backup {
-		backups += ", and that from before the unfinished update from version " + earlier.From + " is in " +
-			filepath.Join(dir, earlier.Backup)
+// whereBackups names the backups of updates, the last of them first. Only that of the first
+// update is surely from before all changes of the database.
+func whereBackups(dir string, updates []updateState) string {
+	first := updates[len(updates)-1]
+	text := "the backup from before the update is in " + filepath.Join(dir, first.Backup)
+	if len(updates) == 1 {
+		return text
 	}
-	return leftError{fmt.Errorf("the update to version %s is not finished: %w; the server is stopped or did not become"+
-		" healthy; run this again to finish the update; %s; to go back with it, see %s/deployment.md#upgrades",
-		state.To, err, backups, readme)}
+	text = "the backup of version " + first.From + ", from before all updates that did not finish, is in " +
+		filepath.Join(dir, first.Backup) + ": to go back, use that one, because an update can have changed half of the" +
+		" database in the later ones"
+	for _, u := range slices.Backward(updates[:len(updates)-1]) {
+		text += ", " + filepath.Join(dir, u.Backup)
+	}
+	return text
 }
 
-// updated ends an update whose server is healthy.
-func (in *installer) updated(d docker, state updateState) error {
+// notFinished says how to go on after err, once .env has the new version. updates are the
+// ones that did not finish, the last one first.
+func notFinished(dir string, updates []updateState, err error) error {
+	return leftError{fmt.Errorf("the update to version %s is not finished: %w; the server is stopped or did not become"+
+		" healthy; run this again to finish the update; %s; to go back with a backup, see %s/deployment.md#upgrades",
+		updates[0].To, err, whereBackups(dir, updates), readme)}
+}
+
+// updated ends updates whose server is healthy.
+func (in *installer) updated(d docker, updates []updateState) error {
 	err := restoreState(d.dir, nil)
-	in.out.step("Version " + state.To + " is running")
-	in.out.step("The backup from before the update is in " + filepath.Join(d.dir, state.Backup) +
-		"; it is never removed automatically, and does not have the books, also not those in RustFS or other object storage")
+	version := updates[0].To
+	in.out.step("Version " + version + " is running")
+	in.out.step("About going back: " + whereBackups(d.dir, updates))
+	in.out.step("A backup is never removed automatically, and does not have the books, also not those in RustFS or other" +
+		" object storage")
 	in.out.step("The compose files of museion were replaced: if you had changed them, move your changes from the copies in" +
 		" the backup to " + overrideFile)
 	if err != nil {
-		return fmt.Errorf("version %s is running, but %w", state.To, err)
+		return fmt.Errorf("version %s is running, but %w", version, err)
 	}
 	return nil
 }

@@ -64,15 +64,15 @@ func (d docker) startForBackup(ctx context.Context, before map[string]container,
 	return nil
 }
 
-// putBack undoes what startForBackup and stopServer did, also after Ctrl+C.
-func (in *installer) putBack(ctx context.Context, d docker, before map[string]container, kind string) error {
+// putBack undoes what startForBackup did, also after Ctrl+C, and stopServer if stopped is set.
+func (in *installer) putBack(ctx context.Context, d docker, before map[string]container, kind string, stopped bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartTimeout)
 	defer cancel()
 	var failed error
 	// The server comes first: it looks for the database when it starts.
-	if server := before["server"]; server.runs() {
+	if stopped {
 		failed = in.startAgain(ctx, d)
-	} else if !server.exists() && kind == driverSQLite {
+	} else if !before["server"].exists() && kind == driverSQLite {
 		failed = d.removeContainer(ctx, "server")
 	}
 	if db := before["db"]; kind == driverPostgres || kind == driverMySQL {
@@ -94,7 +94,9 @@ func (in *installer) startAgain(ctx context.Context, d docker) error {
 	// After Ctrl+C docker can still be stopping it, and a start would do nothing. If this
 	// fails, the start says enough.
 	_ = d.stopServer(ctx)
-	if err := d.run.show(ctx, d.dir, d.compose("start", "server")...); err != nil {
+	// Not compose start: that refuses if the database is not healthy, and the server ran beside
+	// it. The container stays the one that it was.
+	if err := d.run.show(ctx, d.dir, d.compose("up", "-d", "--no-deps", "--no-recreate", "server")...); err != nil {
 		return fmt.Errorf("the old server did not start again: %w; to start it, run \"docker compose up -d\" in %s", err, d.dir)
 	}
 	in.out.step("Started the old server again")

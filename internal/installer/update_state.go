@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // stateFile, in the installation folder, is the record of an update until it is finished.
@@ -49,9 +50,9 @@ func writeUpdateState(dir string, s updateState) error {
 
 // restoreState puts back the record that was there before an update wrote its own, or
 // removes that if there was none.
-func restoreState(dir string, before *updateState) error {
-	if before != nil {
-		return writeUpdateState(dir, *before)
+func restoreState(dir string, before []updateState) error {
+	if len(before) > 0 {
+		return writeUpdateState(dir, before[0])
 	}
 	if err := removeFiles(dir, stateFile); err != nil {
 		return fmt.Errorf("remove the record of the update: %w", err)
@@ -59,16 +60,36 @@ func restoreState(dir string, before *updateState) error {
 	return nil
 }
 
-// findUnfinished is the record of an update to version, the installed one, that did not
-// finish, or nil. It removes the record of one that did.
-func findUnfinished(ctx context.Context, d docker, config composeConfig, version string) (*updateState, error) {
-	state, found, err := readUpdateState(d.dir)
+// readUpdates are the updates of the record in dir, the last one first: a backup that was
+// made while an earlier update was not finished has the record of that one.
+func readUpdates(dir string) (updates []updateState, err error) {
+	for folder := dir; ; {
+		state, found, err := readUpdateState(folder)
+		if err != nil {
+			return nil, err
+		}
+		if !found || slices.Contains(updates, state) {
+			return updates, nil
+		}
+		updates = append(updates, state)
+		folder = filepath.Join(dir, state.Backup)
+	}
+}
+
+// findUnfinished are the updates that did not finish, the last one first, which is one to
+// version, the installed one. It removes the record of one that finished.
+func findUnfinished(ctx context.Context, d docker, config composeConfig, version string) ([]updateState, error) {
+	updates, err := readUpdates(d.dir)
 	if err != nil {
 		return nil, fmt.Errorf("an earlier update left a record in %s that cannot be used, so nobody knows whether it"+
 			" finished or where its backup is: %w; %s", d.dir, err, byHand)
 	}
-	if !found || state.To != version {
-		return nil, nil //nolint:nilnil // nothing was switched, or the user went back
+	// The later ones switched nothing, or the user went back.
+	for len(updates) > 0 && updates[0].To != version {
+		updates = updates[1:]
+	}
+	if len(updates) == 0 {
+		return nil, nil
 	}
 	containers, err := d.containers(ctx, config.project)
 	if err != nil {
@@ -77,11 +98,12 @@ func findUnfinished(ctx context.Context, d docker, config composeConfig, version
 	if server := containers["server"]; server.runs() && server.healthy && server.image == config.images["server"] {
 		return nil, restoreState(d.dir, nil)
 	}
+	state := updates[0]
 	if info, err := os.Stat(filepath.Join(d.dir, state.Backup)); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("the update from %s to %s did not finish, and its backup %s is not in %s any more: put it"+
 			" back and run this again; %s", state.From, state.To, state.Backup, d.dir, byHand)
 	}
-	return &state, nil
+	return updates, nil
 }
 
 // syncDir waits until the names in dir are on the disk, where the system can do that for a

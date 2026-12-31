@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -86,11 +85,11 @@ func (in *installer) updateFolder(ctx context.Context) error {
 	}
 	run := updateRun{from: from, current: config, unfinished: unfinished}
 	switch {
-	case unfinished != nil:
-		in.out.step("The update from version " + unfinished.From + " to " + unfinished.To + " did not finish; the backup" +
-			" from before it is in " + filepath.Join(dir, unfinished.Backup))
+	case len(unfinished) > 0:
+		in.out.step("The update from version " + unfinished[0].From + " to " + unfinished[0].To + " did not finish; " +
+			whereBackups(dir, unfinished))
 		if !newer {
-			run.from = unfinished.From
+			run.from = unfinished[0].From
 		}
 	case !newer:
 		in.out.step(dir + " already has version " + from + ": there is nothing to update")
@@ -117,10 +116,11 @@ func (in *installer) updateFrom(ctx context.Context, d docker, run updateRun) (e
 	if err != nil {
 		return err
 	}
+	updates := append([]updateState{state}, run.unfinished...)
 	if err := in.startNew(ctx, d, staged.names); err != nil {
-		return notFinished(d.dir, state, run.unfinished, err)
+		return notFinished(d.dir, updates, err)
 	}
-	return in.updated(d, state)
+	return in.updated(d, updates)
 }
 
 // getReady does all that changes neither the files nor the containers of the installation:

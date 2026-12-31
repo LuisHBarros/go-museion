@@ -77,32 +77,36 @@ func (s databaseSettings) kind() string {
 
 // backUp stops the server and copies its database, and .env and the compose files in files,
 // to the folder partial. Once all is there, that gets its final name, folder, and after an
-// error it is removed. before are the containers that are there: putBack undoes what this
-// does to them.
+// error it is removed. runs is whether there is a server to stop.
 func (in *installer) backUp(
-	ctx context.Context, d docker, partial string, before map[string]container, db databaseSettings, files []string,
+	ctx context.Context, d docker, partial string, runs bool, run updateRun, files []string,
 ) (folder string, err error) {
 	defer func() {
 		if err != nil {
-			err = errors.Join(fmt.Errorf("could not make the backup: %w; the files of the installation were not changed", err),
+			err = errors.Join(fmt.Errorf("could not make the backup: %w; %s", err, filesUnchanged),
 				os.RemoveAll(partial))
 		}
 	}()
 	in.out.busy("Backing up, with the server stopped")
-	if before["server"].runs() {
+	if runs {
 		if err := d.stopServer(ctx); err != nil {
 			return "", err
 		}
 	}
-	if err := d.startForBackup(ctx, before, db.kind()); err != nil {
-		return "", err
-	}
+	db := run.current.database
 	found, err := d.backUpDatabase(ctx, partial, db)
 	if err != nil {
 		return "", err
 	}
 	if !found && db.kind() != "" {
 		in.out.step("There is no database yet, so the backup has only " + envFile + " and the compose files")
+	}
+	// The record of this update takes the place of the one before, whose backup is then only
+	// named here.
+	if len(run.unfinished) > 0 {
+		if err := writeUpdateState(partial, run.unfinished[0]); err != nil {
+			return "", err
+		}
 	}
 	if folder, err = finishBackup(ctx, d.dir, partial, files); err != nil {
 		return "", err
