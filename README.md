@@ -24,11 +24,12 @@ machine of yours, and opens them in the browser of any other.
 ## Quick start
 
 You need Linux and [Docker with Compose](https://docs.docker.com/compose/install/). The
-installer is the server binary itself:
+installer is the server binary itself. On arm64, write `museion-linux-arm64` in every line that
+has `museion-linux-amd64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS   # or museion-linux-arm64
+curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 chmod +x museion-linux-amd64
 ./museion-linux-amd64 install
