@@ -162,7 +162,7 @@ and the quality gates pass.
   none — documentation text. Verify by comparing the text with `deleteFiles` and by following
   the link's anchor in backup.md.
 
-- [ ] FIX-002 — Choose the name of the upgrade program once
+- [x] FIX-002 — Choose the name of the upgrade program once
 
   Finding: R-017
   Severity: P3

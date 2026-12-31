@@ -142,10 +142,11 @@ server's machine, not in the container, download the program of the new release 
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+bin=museion-linux-amd64   # or museion-linux-arm64
+curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
-  chmod +x museion-linux-amd64 &&
-  ./museion-linux-amd64 update
+  chmod +x $bin &&
+  ./$bin update
 ```
 
 It asks for the folder, and changes nothing until you confirm. It downloads the images while

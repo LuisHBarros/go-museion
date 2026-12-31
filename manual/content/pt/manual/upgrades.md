@@ -14,10 +14,11 @@ Foi o `museion install` que montou a sua biblioteca? Então o programa dele tamb
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+bin=museion-linux-amd64   # or museion-linux-arm64
+curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
-  chmod +x museion-linux-amd64 &&
-  ./museion-linux-amd64 update
+  chmod +x $bin &&
+  ./$bin update
 ```
 
 Ele pergunta qual é a pasta e não muda nada até você confirmar. Depois copia o banco para `update-backups`, nessa pasta, e inicia a versão nova. Ele não copia os livros, nem um banco que está em um servidor seu.

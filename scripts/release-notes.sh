@@ -18,10 +18,11 @@ it on the machine of the server, with the program of this release:
 
 \`\`\`sh
 url=https://github.com/LuisHBarros/go-museion/releases/download/$tag
-curl -fLO \$url/museion-linux-amd64 -fLO \$url/SHA256SUMS &&   # or museion-linux-arm64
+bin=museion-linux-amd64   # or museion-linux-arm64
+curl -fLO \$url/\$bin -fLO \$url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
-  chmod +x museion-linux-amd64 &&
-  ./museion-linux-amd64 update
+  chmod +x \$bin &&
+  ./\$bin update
 \`\`\`
 
 For any other installation, set \`MUSEION_VERSION\` to \`${tag#v}\` if your \`.env\` has an exact
