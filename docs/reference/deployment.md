@@ -188,10 +188,11 @@ PostgreSQL and MySQL. There is none for a database server that the installer did
 or if there was no database yet.
 
 If a command fails, do not go on: fix the cause and run the same block again. First stop the
-server and put `.env` and the compose files back:
+server and put `.env` and the compose files back. Set the two paths to the folder of the
+installation and to the backup in it:
 
 ```sh
-cd /path/to/museion   # the folder of the installation
+cd /path/to/museion
 backup=update-backups/1.4.2-to-1.5.0-20260102T150405Z
 (
   set -e
@@ -206,13 +207,16 @@ the folder are under `outside/` in the backup, with their whole path. Do not cop
 backup: a hidden `.museion-update.json` in it is the record of an earlier update that did not
 finish, and must not get into the folder of the installation.
 
-Then put the database back, with the block for yours:
+Then put the database back, with the block for yours.
+
+For SQLite, set `db` to the whole path of `DB_NAME` if your override changes it. The block also
+removes the `-journal`, `-wal` and `-shm` files of the newer database, which would damage this
+one:
 
 ```sh
-# SQLite
 (
   set -e
-  db=/data/museion.db   # the whole path of DB_NAME, if your override changes it
+  db=/data/museion.db
   test -s "$backup/museion.db"
   docker compose create server
   server=$(docker compose ps -aq server)
@@ -221,7 +225,6 @@ Then put the database back, with the block for yours:
     case $2 in nonroot*) user=65532:65532 ;; *) user=$2 ;; esac
     cp /backup/museion.db "$1.new"
     chown "$user" "$1.new"
-    # Those of the newer database would damage this one.
     rm -f "$1-journal" "$1-wal" "$1-shm"
     for end in -journal -wal -shm; do
       if [ -e "/backup/museion.db$end" ]; then
@@ -233,8 +236,9 @@ Then put the database back, with the block for yours:
 )
 ```
 
+For PostgreSQL:
+
 ```sh
-# PostgreSQL
 (
   set -e
   test -s "$backup/museion.sql"
@@ -246,8 +250,9 @@ Then put the database back, with the block for yours:
 )
 ```
 
+For MySQL:
+
 ```sh
-# MySQL
 (
   set -e
   test -s "$backup/museion.sql"
