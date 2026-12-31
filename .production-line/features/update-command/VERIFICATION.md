@@ -74,7 +74,7 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 ### V-02 — The go-back commands fail in zsh
 
 - Severity: P2
-- Decision: PENDING
+- Decision: APPROVED
 - File: `docs/reference/deployment.md:194`, `:212`, `:215` (from c2d2a69, part of this feature, older than the fix commits)
 
 **Scenario** — An owner whose zsh has comments off (the default without a framework that turns them on) goes back after an update and pastes the blocks. `cd /path/to/museion   # ...` fails, also with the real path, so the first block stops at `test -f "$backup/.env"` unless the shell is already in the folder. In the SQLite block, `db=/data/museion.db   # ...` runs `#` as a command; `set -e` ends the block with 127 before any `docker` command.
@@ -88,7 +88,7 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 ### V-03 — The install block of the README has a comment after `curl`
 
 - Severity: P3
-- Decision: PENDING
+- Decision: APPROVED
 - File: `README.md:31` (older than this branch; PR 51 names it as an open risk)
 
 **Scenario** — In zsh, `#`, `or` and `museion-linux-arm64` become more URLs for `curl`.
@@ -100,7 +100,7 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 ### V-04 — The proposed correction of FIX-002 still quotes the line that caused R-018
 
 - Severity: P3
-- Decision: PENDING
+- Decision: APPROVED
 - File: `.production-line/features/update-command/TASKS.md:187-189`
 
 **Scenario** — Somebody runs or copies FIX-002 again and writes `bin=museion-linux-amd64   # or museion-linux-arm64`, as the task says.

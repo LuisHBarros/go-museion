@@ -185,7 +185,8 @@ and the quality gates pass.
 
   Proposed correction:
   In the release notes, deployment.md and the three chapters, set
-  `bin=museion-linux-amd64   # or museion-linux-arm64` once and use `$bin` in the `curl`,
+  `bin=museion-linux-amd64` once, without a comment in the block (the sentence above the block
+  gives the arm64 value), and use `$bin` in the `curl`,
   `chmod` and run lines, keeping the `&&` chain. In the upgrade sentence of README.md, say to
   use `museion-linux-arm64` in every one of those lines on arm64. The install commands of
   README.md stay as they are. No new dependency.
