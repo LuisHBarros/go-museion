@@ -173,10 +173,12 @@ have secrets.
 
 This puts the database back as it was before the update: what changed since is lost. Books
 are not in the backup: those added since are no longer in the library, though their files
-stay. Those deleted since are listed again, but a book whose files were deleted with it, such
-as an uploaded one, does not open, and can have no cover, until you put these files back from
-your own backup of the books. [Restore](backup.md#restore) explains how to use such a backup,
-but do not run its commands as they are for this: they replace all files, and the database too.
+stay. Those deleted since are listed again, but their files are not put back. An uploaded or
+scanned book does not open, and can have no cover, until you restore its files from your own
+backup of the books. A new scan does not repair a scanned book, even if the original is still
+in its folder: it skips a book that is listed. [Restore](backup.md#restore) explains how to
+use such a backup, but do not run its commands as they are for this: they replace all files,
+and the database too.
 
 Use the folder that `museion update` named. If it named more than one, use the one that it
 says is from before all updates. The database in it is `museion.db` for SQLite, with a

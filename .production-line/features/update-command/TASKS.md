@@ -151,8 +151,9 @@ and the quality gates pass.
 
   Acceptance criteria:
   - The text no longer says that deleted books do not come back.
-  - It does not say that every deleted book fails to open: only uploaded files are deleted,
-    so a book from a library folder keeps its file. A generated cover can be missing.
+  - It does not say that every deleted book fails to open: only a manual entry keeps its file.
+    An uploaded or scanned book loses the copy that the server stored, and a new scan does not
+    put it back, because the book is listed. A generated cover can be missing.
   - The link to backup.md does not suggest that its Restore section brings back files alone:
     it also replaces the database, which would undo the go-back if that backup is from
     another day.
