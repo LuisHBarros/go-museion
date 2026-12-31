@@ -192,6 +192,37 @@ func TestUpdatePutsBackWhatDoesNotStart(t *testing.T) {
 	}
 }
 
+// sicken makes the database run without being healthy.
+func (b *updateBench) sicken() {
+	b.compose.ours["db"].health = "unhealthy"
+	b.compose.sick = []string{"db"}
+}
+
+// Docker does not start a server again whose database is not healthy.
+func TestUpdateKeepsTheServerBesideAnUnhealthyDatabase(t *testing.T) {
+	for name, answers := range map[string]func(*answers){"PostgreSQL": nil, "MySQL": useMySQL} {
+		t.Run(name, func(t *testing.T) {
+			b := startCase{answers: answers}.bench(t)
+			b.sicken()
+			b.compose.onStop = func() error {
+				if !b.compose.runs("server") {
+					t.Error("stopped the server before the database was ready")
+				}
+				return nil
+			}
+			b.wantsPutBack(t, "unhealthy", func() { b.compose.sick, b.compose.onStop = nil, nil })
+		})
+	}
+	t.Run("since the dump", func(t *testing.T) {
+		b := startCase{}.bench(t)
+		b.compose.onDump = func(io.Writer) error {
+			b.sicken()
+			return errors.New("no space left on device")
+		}
+		b.wantsPutBack(t, "no space left on device", func() { b.compose.sick, b.compose.onDump = nil, nil })
+	})
+}
+
 // allCases are startCases and installations that run.
 func allCases() map[string]startCase {
 	cases := startCases()

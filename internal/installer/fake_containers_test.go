@@ -191,11 +191,15 @@ func (c *fakeContainers) stop(names []string) error {
 	return nil
 }
 
-// start runs the containers as they were made: another version in .env changes nothing.
+// start runs the containers as they were made: another version in .env changes nothing. It
+// waits for the database that a service depends on, and has no flag against that.
 func (c *fakeContainers) start(names []string) error {
 	for _, name := range names {
 		if c.ours[name] == nil {
 			return fmt.Errorf("service %q has no container to start", name)
+		}
+		if db := c.ours["db"]; isNeeded("db", []string{name}) && db != nil && db.state == stateRunning && db.health == "unhealthy" {
+			return errors.New("dependency failed to start: container museion-db-1 is unhealthy")
 		}
 		if err := c.begin(name, false); err != nil {
 			return err

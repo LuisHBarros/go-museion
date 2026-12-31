@@ -182,6 +182,98 @@ func TestUpdateToANewerOneThanTheUnfinished(t *testing.T) {
 	})
 }
 
+// twiceUnfinished is an update to 1.4.0 that did not start, after one to 1.3.0 that did not
+// finish. Only testUnfinished is from before all migrations. It returns the later backup.
+func twiceUnfinished(t *testing.T) (b *updateBench, later string) {
+	t.Helper()
+	b = downloadCase{}.bench(t)
+	b.unfinished(t, "1.3.0")
+	b.in.opts.Version = "1.4.0"
+	b.compose.sick = []string{"server"}
+	later = b.wantsHalfSwitched(t, b.update(t))
+	b.out.Reset()
+	return b, later
+}
+
+// The later backup can have half a migration: whoever goes back needs the earlier one.
+func TestUpdateNamesTheEarlierBackupUntilItIsFinished(t *testing.T) {
+	names := func(t *testing.T, b *updateBench, err error, backups ...string) {
+		t.Helper()
+		for _, backup := range backups {
+			b.wantsSaid(t, err, backup)
+		}
+	}
+	t.Run("does not start again", func(t *testing.T) {
+		b, later := twiceUnfinished(t)
+		for range 2 {
+			b.out.Reset()
+			err := b.update(t)
+			if err == nil {
+				t.Fatal("update = nil, want that the server is not healthy")
+			}
+			names(t, b, err, testUnfinished, later)
+		}
+	})
+	t.Run("then finishes", func(t *testing.T) {
+		b, later := twiceUnfinished(t)
+		b.compose.sick = nil
+		before := b.files(t)
+		b.wantsFinished(t, before)
+		names(t, b, nil, testUnfinished, later)
+	})
+	t.Run("then a newer one", func(t *testing.T) {
+		b, later := twiceUnfinished(t)
+		b.in.opts.Version = "1.5.0"
+		for range 2 {
+			b.out.Reset()
+			err := b.update(t)
+			if err == nil {
+				t.Fatal("update = nil, want that the server is not healthy")
+			}
+			names(t, b, err, testUnfinished, later)
+		}
+	})
+}
+
+// The update to 1.4.0 was killed when it had written its record, and before the version.
+func TestUpdateAfterANewerOneThatOnlyWroteItsRecord(t *testing.T) {
+	bench := func(t *testing.T) *updateBench {
+		t.Helper()
+		b := downloadCase{}.bench(t)
+		b.unfinished(t, "1.3.0")
+		old := map[string]string{}
+		for _, name := range []string{envFile, composeFile, postgresFile} {
+			old[name] = b.contents(t, []string{name})[0]
+		}
+		b.in.opts.Version = "1.4.0"
+		b.compose.sick = []string{"server"}
+		b.wantsHalfSwitched(t, b.update(t))
+		b.addFiles(t, old)
+		b.compose.sick = nil
+		serverIs(testOldImage, stateExited, "")(t, b)
+		b.compose.backedUp = nil
+		b.out.Reset()
+		return b
+	}
+	t.Run("the same version", func(t *testing.T) {
+		b := bench(t)
+		b.in.opts.Version = "1.3.0"
+		before := b.files(t)
+		b.wantsFinished(t, before)
+		b.wantsSaid(t, nil, testUnfinished)
+	})
+	t.Run("the newer version", func(t *testing.T) {
+		b := bench(t)
+		b.wantsNewBackup(t, "1.3.0-to-1.4.0-")
+		b.wantsSaid(t, nil, testUnfinished)
+	})
+	t.Run("the newer version does not start", func(t *testing.T) {
+		b := bench(t)
+		b.compose.sick = []string{"server"}
+		b.wantsSaid(t, b.update(t), testUnfinished)
+	})
+}
+
 // Nobody knows then whether there is a backup from before the update.
 func TestUpdateStopsAtABadRecord(t *testing.T) {
 	text := func(content string) func(*testing.T, *updateBench) {
