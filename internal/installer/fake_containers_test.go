@@ -2,113 +2,323 @@ package installer
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"testing"
 )
 
 const (
 	testSQLitePath = "/data/museion.db"
 	testSQLite     = "SQLite format 3\x00 Dom Casmurro"
 
-	// The ends of dumps. PostgreSQL 18 writes \unrestrict after the line that says so.
-	testPostgresEnd = "--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict k3y\n\n"
-	testMySQLEnd    = "-- Dump completed on 2026-12-31  9:00:00\n"
-
-	testPostgresDump = "--\n-- PostgreSQL database dump\n--\n\n\\restrict k3y\n\n" +
-		"COPY public.books (id, title) FROM stdin;\n1\tDom Casmurro\n\\.\n\n" + testPostgresEnd
-	testMySQLDump = "-- MySQL dump 10.13  Distrib 8.4.1, for Linux (x86_64)\n\n" +
-		"INSERT INTO `books` VALUES (1,'Dom Casmurro');\n\n" + testMySQLEnd
+	// The states of docker ps.
+	stateRunning = "running"
+	stateExited  = "exited"
+	stateCreated = "created"
 )
 
-// fakeContainers are the containers of an installation, which all run at first.
+// fakeContainer is a container as docker ps shows it.
+type fakeContainer struct {
+	project, service, image, state string
+	health                         string // healthy, unhealthy or starting
+	oneOff                         bool   // of compose run
+}
+
+// fakeContainers are the containers of this machine, and what they have.
 type fakeContainers struct {
-	image    string            // of the container of the server
-	stopped  []string          // the services that do not run
+	project string                    // of the installation
+	ours    map[string]*fakeContainer // those of the installation, by service
+	others  []fakeContainer           // of other projects, or of compose run
+	sick    []string                  // the services that do not get healthy
+	began   []string                  // what docker was told to start: the services with their images
+
 	data     map[string]string // the files of the server, by their path in the container
+	folders  []string          // its folders without a file, besides /data
+	links    []string          // its symbolic links
+	books    int               // how many more books it has
+	readAll  bool              // whether all of those were read
 	backedUp []string          // what was copied or dumped
 	hot      []string          // those of backedUp that the server could still write to
+	tools    string            // the folder with pg_dump and mysqldump
+
 	// during, if set, is called at each copy and dump. The others, if set, say how a command
 	// ends; onDump also writes the dump.
-	during  func()
-	onStop  func() error
-	onStart func() error
-	onCopy  func(path string) error
-	onDump  func(w io.Writer) error
+	during    func()
+	onList    func() error
+	onStop    func() error
+	onMake    func(service string) error
+	onStart   func(service string) error
+	onCopy    func(path string) error
+	onArchive func() error
+	onDump    func(w io.Writer) error
 }
 
-func newFakeContainers(version string) fakeContainers {
-	return fakeContainers{image: testImage + ":" + version, data: map[string]string{testSQLitePath: testSQLite}}
+func newFakeContainers(t *testing.T) fakeContainers {
+	t.Helper()
+	return fakeContainers{
+		data: map[string]string{testSQLitePath: testSQLite}, tools: dumpTools(t),
+		// The server of somebody else says nothing about that of the installation.
+		others: []fakeContainer{
+			{project: "another", service: "server", image: testNewImage, state: stateRunning, health: "healthy"},
+			{project: "another", service: "db", image: oldImages.postgres, state: stateRunning, health: "healthy"},
+		},
+	}
 }
 
-func (c *fakeContainers) runs(service string) bool { return !slices.Contains(c.stopped, service) }
+// endsByItself reports whether the container of a service only does something at the start.
+func endsByItself(service string) bool { return service == "migrate" || service == "bucket" }
+
+// runAll makes the containers of the project, as up does.
+func (c *fakeContainers) runAll(project fakeProject) {
+	c.project, c.ours = project.Name, map[string]*fakeContainer{}
+	for name, service := range project.Services {
+		c.ours[name] = &fakeContainer{image: service.Image, state: stateRunning, health: "healthy"}
+		if endsByItself(name) {
+			c.ours[name].state = stateExited
+		}
+	}
+}
+
+func (c *fakeContainers) runs(service string) bool {
+	container := c.ours[service]
+	return container != nil && container.state == stateRunning
+}
+
+// image is that of the container of a service, or "" without one.
+func (c *fakeContainers) image(service string) string {
+	if container := c.ours[service]; container != nil {
+		return container.image
+	}
+	return ""
+}
+
+// states says of each container whether it runs, and its image. One that never ran is as
+// stopped as one that ended.
+func (c *fakeContainers) states() map[string]string {
+	states := map[string]string{}
+	for name, container := range c.ours {
+		states[name] = "stopped " + container.image
+		if container.state == stateRunning {
+			states[name] = "running " + container.image
+		}
+	}
+	return states
+}
 
 func (c *fakeContainers) runContainers(dir string, call composeCommand) error {
+	flags, names, err := composeArguments(call)
+	if err != nil {
+		return err
+	}
 	switch call.command {
 	case "stop":
-		return c.stop(serviceNames(call.args))
+		return c.stop(names)
 	case "start":
-		return c.start(serviceNames(call.args))
+		return c.start(names)
 	case "up":
-		return c.up(call)
+		return c.up(call, flags, names)
+	case "rm":
+		return c.remove(flags, names)
 	case "cp":
-		return c.copy(dir, call.args)
+		return c.copy(dir, names)
 	case "exec":
 		return errors.New("a dump can be larger than the memory: stream it")
+	case "ps":
+		return errors.New("what compose ps prints is not the same in all versions: ask docker ps")
 	}
 	return nil
 }
 
-// serviceNames are the services that the arguments of a command name.
-func serviceNames(args []string) (names []string) {
-	for i, arg := range args {
-		isValue := i > 0 && slices.Contains([]string{"-t", "--timeout", "--wait-timeout"}, args[i-1])
-		if !isValue && !strings.HasPrefix(arg, "-") {
+var (
+	// composeFlags are flags of compose 2.17.0, by the command.
+	composeFlags = map[string][]string{
+		"start": nil,
+		"stop":  {"-t", "--timeout"},
+		"rm":    {"-f", "--force", "-s", "--stop", "-v", "--volumes"},
+		"cp":    {"-a", "--archive", "-L", "--follow-link", "--index"},
+		"up": {
+			"-d", "--detach", "--wait", "--wait-timeout", "--no-start", "--no-deps", "--no-recreate", "--force-recreate",
+			"--remove-orphans", "--no-build", "--quiet-pull", "--pull", "-t", "--timeout",
+		},
+	}
+	// valueFlags are those of them with a value.
+	valueFlags = []string{"-t", "--timeout", "--wait-timeout", "--pull", "--index"}
+)
+
+// composeArguments are the flags of a command, without their values, and the other arguments.
+func composeArguments(call composeCommand) (flags, names []string, err error) {
+	known, ok := composeFlags[call.command]
+	if !ok {
+		return nil, nil, nil
+	}
+	isValue := false
+	for _, arg := range call.args {
+		name, _, inline := strings.Cut(arg, "=")
+		switch {
+		case isValue:
+			isValue = false
+		case arg == "-" || !strings.HasPrefix(arg, "-"):
 			names = append(names, arg)
+		case !slices.Contains(known, name):
+			return nil, nil, errors.New("unknown flag: " + name)
+		default:
+			flags = append(flags, name)
+			isValue = !inline && slices.Contains(valueFlags, name)
 		}
 	}
-	return names
+	return flags, names, nil
+}
+
+func hasFlag(flags []string, names ...string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return slices.Contains(flags, name) })
 }
 
 // stop stops the services also if onStop then fails: nobody knows how far docker came.
 func (c *fakeContainers) stop(names []string) error {
-	if len(names) == 0 {
-		names = []string{"server", "db", "rustfs"}
+	for name, container := range c.ours {
+		if container.state == stateRunning && (len(names) == 0 || slices.Contains(names, name)) {
+			container.state = stateExited
+		}
 	}
-	c.stopped = append(c.stopped, names...)
 	if c.onStop != nil {
 		return c.onStop()
 	}
 	return nil
 }
 
-// start runs the containers as they were made: another version in .env changes nothing.
+// start runs the containers as they were made: another version in .env changes nothing. It
+// waits for the database that a service depends on, and has no flag against that.
 func (c *fakeContainers) start(names []string) error {
-	if c.onStart != nil {
-		if err := c.onStart(); err != nil {
+	for _, name := range names {
+		if c.ours[name] == nil {
+			return fmt.Errorf("service %q has no container to start", name)
+		}
+		if db := c.ours["db"]; isNeeded("db", []string{name}) && db != nil && db.state == stateRunning && db.health == "unhealthy" {
+			return errors.New("dependency failed to start: container museion-db-1 is unhealthy")
+		}
+		if err := c.begin(name, false); err != nil {
 			return err
 		}
 	}
-	c.stopped = slices.DeleteFunc(c.stopped, func(service string) bool {
-		return len(names) == 0 || slices.Contains(names, service)
-	})
 	return nil
 }
 
-// up makes the server again, with the image that the files name.
-func (c *fakeContainers) up(call composeCommand) error {
+// up makes the services that are not there, or have another image than the files name, and
+// starts them.
+func (c *fakeContainers) up(call composeCommand, flags, names []string) error {
+	if !hasFlag(flags, "-d", "--detach", "--wait", "--no-start") {
+		return errors.New("up without -d never ends")
+	}
 	project, err := call.project()
 	if err != nil {
 		return err
 	}
-	names := serviceNames(call.args)
-	if err := c.start(names); err != nil {
+	order, err := project.order(names, hasFlag(flags, "--no-deps"))
+	if err != nil {
 		return err
 	}
-	if len(names) == 0 || slices.Contains(names, "server") {
-		c.image = project.Services["server"].Image
+	for _, name := range order {
+		if err := c.upOne(name, project.Services[name].Image, flags); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *fakeContainers) upOne(name, image string, flags []string) error {
+	old := c.ours[name]
+	if old == nil || hasFlag(flags, "--force-recreate") || old.image != image && !hasFlag(flags, "--no-recreate") {
+		if c.onMake != nil {
+			if err := c.onMake(name); err != nil {
+				return err
+			}
+		}
+		c.ours[name] = &fakeContainer{image: image, state: stateCreated}
+	}
+	if hasFlag(flags, "--no-start") {
+		return nil
+	}
+	return c.begin(name, hasFlag(flags, "--wait"))
+}
+
+// serviceOrder has the services that others depend on, before those.
+var serviceOrder = []string{"db", "rustfs", "bucket", "migrate"}
+
+// order has the services in names, or all of them, each after those that it depends on. If
+// alone is set, it has only those in names.
+func (p fakeProject) order(names []string, alone bool) (order []string, err error) {
+	for _, name := range names {
+		if _, ok := p.Services[name]; !ok {
+			return nil, errors.New("no such service: " + name)
+		}
+	}
+	for name := range p.Services {
+		if len(names) == 0 || slices.Contains(names, name) || !alone && isNeeded(name, names) {
+			order = append(order, name)
+		}
+	}
+	slices.SortFunc(order, func(a, b string) int { return serviceRank(a) - serviceRank(b) })
+	return order, nil
+}
+
+// isNeeded reports whether one of the services in names depends on name.
+func isNeeded(name string, names []string) bool {
+	return slices.Contains(names, "server") && (name == "migrate" || name == "db") ||
+		slices.Contains(names, "migrate") && name == "db"
+}
+
+func serviceRank(name string) int {
+	if name == "server" {
+		return len(serviceOrder) + 1
+	}
+	if at := slices.Index(serviceOrder, name); at >= 0 {
+		return at
+	}
+	return len(serviceOrder)
+}
+
+// begin starts a container if it does not run. If wait is set, it ends once it is healthy.
+func (c *fakeContainers) begin(name string, wait bool) error {
+	container := c.ours[name]
+	if container.state != stateRunning {
+		c.began = append(c.began, name+" "+container.image)
+		if c.onStart != nil {
+			if err := c.onStart(name); err != nil {
+				return err
+			}
+		}
+		container.state, container.health = stateRunning, "starting"
+	}
+	switch {
+	case endsByItself(name):
+		container.state = stateExited
+	case !wait:
+	case slices.Contains(c.sick, name):
+		container.health = "unhealthy"
+		return errors.New("container museion-" + name + "-1 is unhealthy")
+	default:
+		container.health = "healthy"
+	}
+	return nil
+}
+
+// remove removes containers.
+func (c *fakeContainers) remove(flags, names []string) error {
+	if !hasFlag(flags, "-f", "--force") {
+		return errors.New("rm asks first, and nobody can answer")
+	}
+	for name, container := range c.ours {
+		if len(names) > 0 && !slices.Contains(names, name) {
+			continue
+		}
+		if container.state != stateRunning || hasFlag(flags, "-s", "--stop") {
+			delete(c.ours, name)
+		}
 	}
 	return nil
 }
@@ -123,33 +333,45 @@ func (c *fakeContainers) backsUp(what string) {
 	}
 }
 
+// from is the path in the source of compose cp, which must be a container of museion.
+func (c *fakeContainers) from(source string) (string, error) {
+	service, inContainer, _ := strings.Cut(source, ":")
+	if !slices.Contains(museionServices, service) || c.ours[service] == nil {
+		return "", fmt.Errorf("no container found for service %q", service)
+	}
+	return path.Clean(inContainer), nil
+}
+
+func errNoFile(name string) error {
+	return errors.New("exit status 1: Error response from daemon: Could not find the file " + name + " in container 3f2a")
+}
+
 // copy is compose cp from a container to this machine. The copy has the mode that the file
 // has in the container.
-func (c *fakeContainers) copy(dir string, args []string) error {
-	paths := slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return strings.HasPrefix(arg, "-") })
-	if len(paths) != 2 {
-		return errors.New("this compose copies one file to a path")
+func (c *fakeContainers) copy(dir string, paths []string) error {
+	if len(paths) != 2 || paths[1] == "-" {
+		return errors.New("this compose copies one file to a path, and a library can be larger than the memory: stream it")
 	}
-	service, path, _ := strings.Cut(paths[0], ":")
-	if !slices.Contains(museionServices, service) {
-		return errors.New("no container found for service " + service)
+	source, err := c.from(paths[0])
+	if err != nil {
+		return err
 	}
-	c.backsUp(path)
+	c.backsUp(source)
 	if c.onCopy != nil {
-		if err := c.onCopy(path); err != nil {
+		if err := c.onCopy(source); err != nil {
 			return err
 		}
 	}
-	content, ok := c.data[path]
+	content, ok := c.data[source]
 	if !ok {
-		return errors.New("exit status 1: Error response from daemon: Could not find the file " + path + " in container 3f2a")
+		return errNoFile(source)
 	}
 	target := paths[1]
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(dir, target)
 	}
 	if info, err := os.Stat(target); err == nil && info.IsDir() {
-		target = filepath.Join(target, filepath.Base(path))
+		target = filepath.Join(target, filepath.Base(source))
 	}
 	return errors.Join(os.WriteFile(target, []byte(content), 0o600), os.Chmod(target, 0o644))
 }
@@ -161,39 +383,14 @@ func (c *fakeCompose) stream(dir string, w io.Writer, args []string) error {
 		if err != nil {
 			return err
 		}
-		if call.command == "exec" {
+		switch call.command {
+		case "exec":
 			return c.dump(w, call.args)
+		case "cp":
+			return c.archive(w, call)
 		}
 	}
 	out, err := c.docker(dir, args)
 	_, writeErr := io.WriteString(w, out)
 	return errors.Join(err, writeErr)
-}
-
-// dump runs pg_dump or mysqldump in the container of the database.
-func (c *fakeContainers) dump(w io.Writer, args []string) error {
-	at := slices.Index(args, "db")
-	if at < 0 || !c.runs("db") {
-		return errors.New(`service "db" is not running`)
-	}
-	if flags := args[:at]; !slices.Contains(flags, "-T") && !slices.Contains(flags, "--no-TTY") {
-		return errors.New("the input device is not a TTY")
-	}
-	command := strings.Join(args[at+1:], " ")
-	dump, needs := testPostgresDump, []string{"pg_dump", "-U"}
-	if strings.Contains(command, "mysqldump") {
-		// The user of the server has a password, and not the right to read tablespaces.
-		dump, needs = testMySQLDump, []string{"MYSQL_PWD", "--no-tablespaces"}
-	}
-	for _, need := range needs {
-		if !strings.Contains(command, need) {
-			return errors.New("the dump needs " + need + ": " + command)
-		}
-	}
-	c.backsUp("a dump")
-	if c.onDump != nil {
-		return c.onDump(w)
-	}
-	_, err := io.WriteString(w, dump)
-	return err
 }

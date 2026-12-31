@@ -80,7 +80,8 @@ type scriptedDocker struct {
 	errors   map[string]error
 	outputs  map[string]string
 	onUp     func()
-	// other, if set, answers what outputs does not have, and all of show but up and down.
+	// other, if set, answers what outputs does not have, and all of show but down. Then
+	// onUp and upErrors do nothing.
 	other func(dir string, args []string) (string, error)
 	// onStream answers stream.
 	onStream func(dir string, w io.Writer, args []string) error
@@ -94,7 +95,20 @@ func (f *scriptedDocker) stream(ctx context.Context, dir string, w io.Writer, ar
 	if f.onStream == nil {
 		return errors.New("unexpected stream")
 	}
-	return f.onStream(dir, w, args)
+	return f.onStream(dir, contextWriter{ctx, w}, args)
+}
+
+// contextWriter takes nothing once its context is cancelled: docker is then stopped.
+type contextWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (c contextWriter) Write(data []byte) (int, error) {
+	if c.ctx.Err() != nil {
+		return 0, c.ctx.Err()
+	}
+	return c.w.Write(data)
 }
 
 func (f *scriptedDocker) output(ctx context.Context, dir string, args ...string) (string, error) {
@@ -138,6 +152,10 @@ func (f *scriptedDocker) show(ctx context.Context, dir string, args ...string) e
 		return err
 	}
 	f.envs = append(f.envs, string(env))
+	if f.other != nil {
+		_, err := f.other(dir, args)
+		return err
+	}
 	if f.onUp != nil {
 		f.onUp()
 	}

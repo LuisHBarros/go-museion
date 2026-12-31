@@ -18,6 +18,7 @@ var museionServices = []string{"server", "migrate"}
 type stagedFiles struct {
 	all, release docker
 	installed    []string // the paths of the compose files of the installation
+	names        []string // of those, the ones of the installer, which the new version replaces
 }
 
 // stage writes the compose files that the installation uses, as the new version has them,
@@ -41,8 +42,10 @@ func (in *installer) stage(ctx context.Context, d docker, staging string) (stage
 	// Without the project directory, the paths in the override would start in the staging folder.
 	flags := []string{"--project-directory", d.dir, "--env-file", filepath.Join(staging, envFile)}
 	all, release := slices.Clone(flags), slices.Concat(flags, []string{"-f", filepath.Join(staging, composeFile)})
+	var names []string
 	for _, path := range files {
 		if name := installerFile(d.dir, path); name != "" {
+			names = append(names, name)
 			if err := copyFile(in.opts.Compose, staging, name); err != nil {
 				return stagedFiles{}, err
 			}
@@ -59,6 +62,7 @@ func (in *installer) stage(ctx context.Context, d docker, staging string) (stage
 		all:       docker{run: d.run, dir: d.dir, files: all},
 		release:   docker{run: d.run, dir: d.dir, files: release},
 		installed: files,
+		names:     names,
 	}, nil
 }
 
@@ -131,9 +135,9 @@ func imagesToGet(current, release, next composeConfig) downloads {
 
 // download gets the images that are not here yet. The containers go on with theirs.
 func (in *installer) download(ctx context.Context, d docker, images downloads) error {
-	in.out.busy("Downloading the new images, while the server runs")
+	in.out.busy("Downloading the new images; the containers go on with theirs")
 	if err := d.pull(ctx, images); err != nil {
-		return fmt.Errorf("could not download the new images: %w; nothing was changed, and the server was not"+
+		return fmt.Errorf("could not download the new images: %w; nothing was changed, and no container was"+
 			" stopped: run this again to try once more", err)
 	}
 	in.out.step("Downloaded the new images")

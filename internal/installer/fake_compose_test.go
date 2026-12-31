@@ -55,7 +55,7 @@ func releaseFiles(release string, images releaseImages) fstest.MapFS {
 	}
 	database := func(driver, image string) *fstest.MapFile {
 		client := fakeService{Environment: map[string]string{
-			"DB_DRIVER": driver, "DB_HOST": "db", "DB_NAME": "museion", "DB_USER": "museion", "DB_PASSWORD": "${DB_PASSWORD}",
+			"DB_DRIVER": driver, "DB_HOST": "db", "DB_NAME": testDBName, "DB_USER": testDBUser, "DB_PASSWORD": "${DB_PASSWORD}",
 		}}
 		return file(map[string]fakeService{"migrate": client, "server": client, "db": {Image: image}})
 	}
@@ -67,7 +67,8 @@ func releaseFiles(release string, images releaseImages) fstest.MapFS {
 	}
 }
 
-// overrides writes services to the override of the installation, and lists it in .env.
+// overrides writes services to the override of the installation, lists it in .env, and makes
+// all containers run with it.
 func (b *updateBench) overrides(t *testing.T, services map[string]fakeService) {
 	t.Helper()
 	if err := writeFile(b.dir, overrideFile, []byte(fakeProject{Services: services}.text())); err != nil {
@@ -76,6 +77,21 @@ func (b *updateBench) overrides(t *testing.T, services map[string]fakeService) {
 	if files := b.env(t, "COMPOSE_FILE"); !strings.Contains(files, overrideFile) {
 		b.setEnv(t, "COMPOSE_FILE", files+":"+overrideFile)
 	}
+	b.compose.runAll(b.project(t))
+}
+
+// project is what compose makes of the files of the installation as they are now.
+func (b *updateBench) project(t *testing.T) fakeProject {
+	t.Helper()
+	call, err := parseCompose(b.dir, []string{"up"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := call.project()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return project
 }
 
 // fakeCompose answers `docker compose config` and `pull` from the files that they name, as
@@ -110,6 +126,10 @@ func (c *fakeCompose) docker(dir string, args []string) (string, error) {
 	switch {
 	case args[0] == "compose":
 		return c.runCompose(dir, args[1:])
+	case args[0] == "ps":
+		return c.list(args[1:])
+	case strings.HasPrefix(call, "container ls "), strings.HasPrefix(call, "container ps "):
+		return c.list(args[2:])
 	case args[0] == "pull", strings.HasPrefix(call, "image pull "):
 		return "", c.pull(image)
 	case strings.HasPrefix(call, "image inspect ") && !here:

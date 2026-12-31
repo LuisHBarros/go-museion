@@ -65,7 +65,7 @@ and the quality gates pass.
   - Unit tests for each database kind, a cut dump, a missing and a present `-wal`, the file
     modes, the order of the commands and that no secret is an argument.
 
-- [ ] T04 — Switch the version, start, and continue an unfinished update
+- [x] T04 — Switch the version, start, and continue an unfinished update
 
   Requirements: AC-02, AC-10, AC-11
   Depends on: T03

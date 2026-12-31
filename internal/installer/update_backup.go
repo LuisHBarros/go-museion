@@ -76,23 +76,40 @@ func (s databaseSettings) kind() string {
 }
 
 // backUp stops the server and copies its database, and .env and the compose files in files,
-// to a new folder, which it returns. The server is then left stopped, but after an error it
-// runs again.
-func (in *installer) backUp(ctx context.Context, d docker, from string, db databaseSettings, files []string) (folder string, err error) {
-	partial, err := makeBackupFolder(d.dir, from, in.opts.Version)
-	if err != nil {
-		return "", fmt.Errorf("could not create a folder for the backup: %w; nothing was changed", err)
-	}
+// to the folder partial. Once all is there, that gets its final name, folder, and after an
+// error it is removed. runs is whether there is a server to stop.
+func (in *installer) backUp(
+	ctx context.Context, d docker, partial string, runs bool, run updateRun, files []string,
+) (folder string, err error) {
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, os.RemoveAll(partial))
+			err = errors.Join(fmt.Errorf("could not make the backup: %w; %s", err, filesUnchanged),
+				os.RemoveAll(partial))
 		}
 	}()
-	in.out.busy("Stopping the server, and backing up")
-	folder, err = d.writeBackup(ctx, partial, db, files)
+	in.out.busy("Backing up, with the server stopped")
+	if runs {
+		if err := d.stopServer(ctx); err != nil {
+			return "", err
+		}
+	}
+	db := run.current.database
+	found, err := d.backUpDatabase(ctx, partial, db)
 	if err != nil {
-		err = fmt.Errorf("could not make the backup: %w; the files of the installation were not changed", err)
-		return "", errors.Join(err, in.startAgain(ctx, d))
+		return "", err
+	}
+	if !found && db.kind() != "" {
+		in.out.step("There is no database yet, so the backup has only " + envFile + " and the compose files")
+	}
+	// The record of this update takes the place of the one before, whose backup is then only
+	// named here.
+	if len(run.unfinished) > 0 {
+		if err := writeUpdateState(partial, run.unfinished[0]); err != nil {
+			return "", err
+		}
+	}
+	if folder, err = finishBackup(ctx, d.dir, partial, files); err != nil {
+		return "", err
 	}
 	in.out.step("The backup is in " + folder)
 	return folder, nil
@@ -122,15 +139,10 @@ func makeBackupFolder(dir, from, to string) (partial string, err error) {
 	}
 }
 
-// writeBackup fills the folder partial, and then gives it the name of a finished one.
-func (d docker) writeBackup(ctx context.Context, partial string, db databaseSettings, files []string) (folder string, err error) {
-	if err := d.stopServer(ctx); err != nil {
-		return "", err
-	}
-	if err := d.backUpDatabase(ctx, partial, db); err != nil {
-		return "", err
-	}
-	if err := backUpFiles(d.dir, partial, files); err != nil {
+// finishBackup copies the files to the folder partial, which has the database, and then gives
+// it the name of a finished one.
+func finishBackup(ctx context.Context, dir, partial string, files []string) (folder string, err error) {
+	if err := backUpFiles(dir, partial, files); err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
@@ -140,41 +152,18 @@ func (d docker) writeBackup(ctx context.Context, partial string, db databaseSett
 	return folder, os.Rename(partial, folder)
 }
 
-func (d docker) stopServer(ctx context.Context) error {
-	return d.run.show(ctx, d.dir, d.compose("stop", "server")...)
-}
-
-// startAgain starts the server as it was before backUp, also after Ctrl+C.
-func (in *installer) startAgain(ctx context.Context, d docker) error {
-	interrupted := ctx.Err() != nil
-	in.out.busy("Starting the old server again")
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartTimeout)
-	defer cancel()
-	// After Ctrl+C docker can still be stopping it, and a start would do nothing. If this
-	// fails, the start says enough.
-	_ = d.stopServer(ctx)
-	if err := d.run.show(ctx, d.dir, d.compose("start", "server")...); err != nil {
-		err = fmt.Errorf("the old server did not start again: %w; to start it, run \"docker compose up -d\" in %s", err, d.dir)
-		if interrupted { // the update then ends only with ErrCancelled
-			in.out.fail("The update was interrupted", err.Error())
-		}
-		return err
-	}
-	in.out.step("Started the old server again")
-	return nil
-}
-
-// backUpDatabase copies the database to folder, unless it is on a server of the owner.
-func (d docker) backUpDatabase(ctx context.Context, folder string, db databaseSettings) error {
+// backUpDatabase copies the database to folder. found is false if it is on a server of the
+// owner, or if there is none yet.
+func (d docker) backUpDatabase(ctx context.Context, folder string, db databaseSettings) (found bool, err error) {
 	switch db.kind() {
 	case driverSQLite:
 		return d.copySQLite(ctx, folder, db.name)
 	case driverPostgres:
-		return d.dump(ctx, folder, postgresEnd, "pg_dump", "-U", db.user, db.name)
+		return true, d.dump(ctx, folder, postgresEnd, "pg_dump", "-U", db.user, db.name)
 	case driverMySQL:
-		return d.dump(ctx, folder, mysqlEnd, "sh", "-c", mysqlDump, "sh", db.user, db.name)
+		return true, d.dump(ctx, folder, mysqlEnd, "sh", "-c", mysqlDump, "sh", db.user, db.name)
 	}
-	return nil
+	return false, nil
 }
 
 // dump writes what the command prints in the container of the database to folder. A dump
@@ -199,24 +188,48 @@ func (d docker) dump(ctx context.Context, folder string, end *regexp.Regexp, com
 // copySQLite copies the SQLite file of the server to folder, with what a server that was
 // killed left beside it. Without its -journal, the file can have half a change, and without
 // its -wal, it misses the last ones. The server uses a journal, but the file can say WAL.
-func (d docker) copySQLite(ctx context.Context, folder, name string) error {
+// found is false if the server has nothing yet.
+func (d docker) copySQLite(ctx context.Context, folder, name string) (found bool, err error) {
 	if !path.IsAbs(name) {
 		name = path.Join(imageDir, name)
 	}
 	target := filepath.Join(folder, sqliteBackup)
-	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
-		_, err := d.run.output(ctx, d.dir, d.compose("cp", "server:"+name+suffix, target+suffix)...)
-		if suffix != "" && isMissing(err) {
-			continue // a server that stopped well leaves none
+	size, err := d.copyOut(ctx, name, target)
+	if err != nil {
+		return false, err
+	}
+	if size == 0 {
+		if err := d.checkNoData(ctx, name); err != nil {
+			return false, err
 		}
-		if err != nil {
-			return err
-		}
-		if err := settle(target + suffix); err != nil {
-			return err
+		return false, removeFiles(folder, sqliteBackup)
+	}
+	for _, suffix := range []string{"-journal", "-wal", "-shm"} { // a server that stopped well leaves none
+		if _, err := d.copyOut(ctx, name+suffix, target+suffix); err != nil {
+			return false, err
 		}
 	}
-	return checkSQLite(target)
+	return true, checkSQLite(target)
+}
+
+// copyOut copies a file of the server to target, and returns its size, which is 0 too if the
+// file is not there.
+func (d docker) copyOut(ctx context.Context, name, target string) (size int64, err error) {
+	_, err = d.run.output(ctx, d.dir, d.compose("cp", "server:"+name, target)...)
+	if isMissing(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err := settle(target); err != nil {
+		return 0, err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
 }
 
 // isMissing reports whether docker cp failed because the file is not in the container. Only

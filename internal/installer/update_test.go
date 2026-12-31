@@ -63,9 +63,9 @@ type updateBench struct {
 
 func newUpdateBench(t *testing.T, from, to string) *updateBench {
 	t.Helper()
-	b := &updateBench{bench: newBench(t), compose: &fakeCompose{fakeContainers: newFakeContainers(from)}}
+	b := &updateBench{bench: newBench(t), compose: &fakeCompose{fakeContainers: newFakeContainers(t)}}
 	b.docker.other, b.docker.onStream = b.compose.docker, b.compose.stream
-	b.docker.onUp = func() { _, _ = b.compose.docker(b.dir, []string{"compose", "up"}) } // upErrors has the error
+	delete(b.docker.outputs, "compose ps") // fakeContainers answers
 	b.installs(t, from, func(*answers) {})
 	b.in.opts.Version = to
 	b.in.opts.Compose = releaseFiles("new", newImages)
@@ -86,6 +86,7 @@ func (b *updateBench) installs(t *testing.T, from string, change func(*answers))
 	b.existing(t)
 	b.in.opts.Compose = compose
 	b.setEnv(t, "MUSEION_VERSION", from)
+	b.compose.runAll(b.project(t))
 }
 
 func (b *bench) setEnv(t *testing.T, key, value string) {
@@ -104,6 +105,7 @@ func (b *updateBench) updateWith(ctx context.Context, t *testing.T) error {
 	t.Helper()
 	err := b.in.update(ctx)
 	b.noSecrets(t, err)
+	b.wantsNothingLost(t)
 	said := b.said(err) + strings.Join(b.docker.calls, "\n")
 	for _, key := range []string{"SETUP_TOKEN", "DB_PASSWORD"} {
 		env, readErr := os.ReadFile(filepath.Join(b.dir, envFile))
@@ -140,7 +142,8 @@ func (b *updateBench) said(err error) string {
 }
 
 // files has the mode and content of all that is in the parent of the installation folder,
-// but for those that match a pattern in ignored, which are in the installation folder.
+// but for those that match a pattern in ignored, which are in the installation folder. The
+// record of an update is never ignored: the next update goes by it.
 func (b *updateBench) files(t *testing.T, ignored ...string) map[string]string {
 	t.Helper()
 	found := map[string]string{}
@@ -148,7 +151,7 @@ func (b *updateBench) files(t *testing.T, ignored ...string) map[string]string {
 		if err != nil {
 			return err
 		}
-		if filepath.Dir(path) == b.dir && slices.ContainsFunc(ignored, func(pattern string) bool {
+		if filepath.Dir(path) == b.dir && d.Name() != testRecordName && slices.ContainsFunc(ignored, func(pattern string) bool {
 			ok, _ := filepath.Match(pattern, d.Name()) // the patterns are good
 			return ok
 		}) {
@@ -297,7 +300,12 @@ func TestUpdateRefusesVersions(t *testing.T) {
 		{name: "downgrade", from: "1.10.0", to: "1.9.0", want: []string{"1.10.0", "1.9.0"}},
 		{name: "downgrade to a pre-release", from: "1.3.0", to: "1.3.0-rc.1", want: []string{"1.3.0-rc.1"}},
 	} {
-		t.Run(tt.name, tt.run)
+		t.Run(tt.name, func(t *testing.T) {
+			tt.run(t)
+			// An update to that version that did not finish changes nothing about it.
+			tt.prepare = func(t *testing.T, b *updateBench) { b.unfinished(t, tt.from) }
+			tt.run(t)
+		})
 	}
 }
 
@@ -494,6 +502,7 @@ func TestUpdateRefusesOldComposeWithoutProject(t *testing.T) {
 func (b *updateBench) runsProject(t *testing.T, file string) {
 	t.Helper()
 	b.setEnv(t, "COMPOSE_PROJECT_NAME", "before")
+	b.compose.project = "before"
 	b.docker.outputs["compose ls"] = composeLS(t, "before", file, filepath.Join(filepath.Dir(file), postgresFile))
 }
 

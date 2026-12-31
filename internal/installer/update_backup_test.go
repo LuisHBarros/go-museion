@@ -61,9 +61,9 @@ func (b *updateBench) wantsSameFiles(t *testing.T, before map[string]string) {
 func (b *updateBench) wantsOldServer(t *testing.T, before map[string]string) {
 	t.Helper()
 	b.wantsSameFiles(t, before)
-	if !b.compose.runs("server") || b.compose.image != testOldImage {
+	if !b.compose.runs("server") || b.compose.image("server") != testOldImage {
 		t.Errorf("the server runs: %v, with %s; want that it runs with %s; docker %q",
-			b.compose.runs("server"), b.compose.image, testOldImage, b.docker.calls)
+			b.compose.runs("server"), b.compose.image("server"), testOldImage, b.docker.calls)
 	}
 	if staged := b.stagingFolders(t); len(staged) > 0 {
 		t.Errorf("left %q", staged)
@@ -96,7 +96,9 @@ func ownServer() map[string]fakeService {
 }
 
 func backupCases() map[string]backupCase {
-	sqliteWithLog := map[string]string{"": testSQLite, "-wal": "the last changes", "-shm": "their index"}
+	sqliteWithLog := map[string]string{
+		"": testSQLite, "-journal": "what half a change replaced", "-wal": "the last changes", "-shm": "their index",
+	}
 	renamed := fakeService{Environment: map[string]string{"DB_NAME": "/data/books.db"}}
 	return map[string]backupCase{
 		"PostgreSQL": {files: []string{postgresFile}, database: map[string]string{"": testPostgresDump}},
@@ -235,8 +237,8 @@ func wantsDatabase(t *testing.T, files, want map[string]string) {
 	t.Errorf("the backup has %q, want also the database %q", files, want[""])
 }
 
-// wantsCarefulDocker fails if the server ran during the backup or does not run now, or if
-// docker removed something. Only a server of the owner is left to them.
+// wantsCarefulDocker fails if the server ran during the backup or does not run now. Only a
+// server of the owner is left to them.
 func (b *updateBench) wantsCarefulDocker(t *testing.T, ownServer bool) {
 	t.Helper()
 	if len(b.compose.hot) > 0 {
@@ -254,8 +256,16 @@ func (b *updateBench) wantsCarefulDocker(t *testing.T, ownServer bool) {
 	if asked := b.questions.asked == 1; asked != ownServer || b.questions.asked > 1 {
 		t.Errorf("asked %d times for a backup, and the database server is of the owner: %v", b.questions.asked, ownServer)
 	}
+}
+
+// wantsNothingLost fails if docker was told to remove a volume. A container that the update
+// made can go.
+func (b *updateBench) wantsNothingLost(t *testing.T) {
+	t.Helper()
 	for _, call := range b.docker.calls {
-		if words := strings.Fields(call); slices.Contains(words, "down") || slices.Contains(words, "rm") {
+		words := strings.Fields(call)
+		removes := slices.Contains(words, "rm") && hasFlag(words, "-v", "--volumes", "volume")
+		if removes || hasFlag(words, "down", "prune", "--renew-anon-volumes", "-V") {
 			t.Errorf("ran docker %s", call)
 		}
 	}
@@ -291,13 +301,18 @@ func TestUpdateKeepsEarlierBackups(t *testing.T) {
 	if len(first) != 2 || !maps.Equal(first[earlier], want[earlier]) {
 		t.Fatalf("the backups are %q, want a new one beside %q; update = %v", first, want, err)
 	}
-	// At once, so in the same second.
+	// At once, so in the same second. The user went back by hand, as a finished update has
+	// nothing left to do.
+	b.setEnv(t, "MUSEION_VERSION", "1.2.3")
 	b.compose.onDump = func(w io.Writer) error {
 		_, err := io.WriteString(w, strings.Replace(testPostgresDump, "Dom Casmurro", "Quincas Borba", 1))
 		return err
 	}
 	err = b.update(t)
 	after := b.backups(t)
+	if len(after) != 3 {
+		t.Errorf("the backups are %q, want a third one; the second update = %v", after, err)
+	}
 	for folder, files := range first {
 		if !maps.Equal(after[folder], files) {
 			t.Errorf("the backup %s is now %q, want %q; the second update = %v", folder, after[folder], files, err)
@@ -339,6 +354,19 @@ func holds(content string) func(*testing.T, *updateBench) {
 	return func(_ *testing.T, b *updateBench) { b.compose.data[testSQLitePath] = content }
 }
 
+const testBook = "/data/books/one.epub"
+
+// booksWithout makes the server have a book, and content as its database, or none if that
+// is nil: something was lost, so this is no empty installation.
+func booksWithout(content *string) func(*testing.T, *updateBench) {
+	return func(_ *testing.T, b *updateBench) {
+		b.compose.data = map[string]string{testBook: "a book"}
+		if content != nil {
+			b.compose.data[testSQLitePath] = *content
+		}
+	}
+}
+
 func backupFailures() []backupFailure {
 	postgres := func(*answers) {}
 	cutPostgres := strings.TrimSuffix(testPostgresDump, testPostgresEnd)
@@ -361,8 +389,8 @@ func backupFailures() []backupFailure {
 		{"MySQL is cut after a book with the words of the end", useMySQL, dumps(
 			strings.Replace(cutMySQL, "Dom Casmurro');\n\n", "Dump completed on", 1), nil), "backup"},
 		{"SQLite is not copied", useSQLite, copyFails(testSQLitePath), "no space left on device"},
-		{"SQLite is not there", useSQLite, func(_ *testing.T, b *updateBench) { delete(b.compose.data, testSQLitePath) }, "backup"},
-		{"SQLite is empty", useSQLite, holds(""), "backup"},
+		{"SQLite is not there", useSQLite, booksWithout(nil), "backup"},
+		{"SQLite is empty", useSQLite, booksWithout(new(string)), "backup"},
 		{"SQLite is another file", useSQLite, holds("not a database"), "backup"},
 		// Only a log that is not there may be missing in the backup.
 		{"the log of SQLite is not copied", useSQLite, copyFails(testSQLitePath + "-wal"), "no space left on device"},
@@ -390,8 +418,7 @@ func TestUpdateBackupFails(t *testing.T) {
 func TestUpdateSaysThatTheOldServerDoesNotStart(t *testing.T) {
 	b := backupCase{prepare: dumps("", errors.New("connection lost"))}.bench(t)
 	refused := errors.New("port is already allocated")
-	b.compose.onStart = func() error { return refused }
-	b.docker.upErrors = []error{refused, refused, refused}
+	b.compose.onStart = func(string) error { return refused }
 	before := b.files(t)
 	err := b.update(t)
 	for _, want := range []string{"connection lost", refused.Error()} {
