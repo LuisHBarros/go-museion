@@ -6,6 +6,7 @@
 //	server migrate down [N]  roll back the last N migrations, 1 by default
 //	server migrate status    list the migrations
 //	server install           set up a server on this machine with Docker Compose
+//	server update            update a server that install set up to the version of this program
 //	server healthcheck       exit 0 if the server on this machine and its database answer, or 1
 //	server version           print the version, commit and build date
 package main
@@ -46,7 +47,7 @@ var (
 var composeFiles embed.FS
 
 // errUsage means the command line is wrong: main prints the usage and exits 2.
-var errUsage = errors.New("usage: server [migrate " + migrate.Usage + " | install | healthcheck | version]")
+var errUsage = errors.New("usage: server [migrate " + migrate.Usage + " | install | update | healthcheck | version]")
 
 func init() {
 	// A build from a git checkout without the flags still knows its commit.
@@ -90,6 +91,8 @@ func command(args []string) error {
 		return runMigrate(args)
 	case name == "install" && len(args) == 0:
 		return runInstall()
+	case name == "update" && len(args) == 0:
+		return runUpdate()
 	case name == "healthcheck" && len(args) == 0:
 		return healthcheck()
 	case name == "version" && len(args) == 0:
@@ -121,18 +124,40 @@ func (e installError) Unwrap() error { return e.error }
 func runInstall() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err := installer.Run(ctx, installer.Options{
+	if err := installer.Run(ctx, installerOptions()); err != nil {
+		return installError{err}
+	}
+	return nil
+}
+
+func runUpdate() error {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// A closed terminal or a lost SSH connection ends an update as Ctrl+C does. With nohup the
+	// signal is ignored, and NotifyContext would turn it on again.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	defer stop()
+	opts := installerOptions()
+	// The signal often comes twice, and to docker too. What this process ignores, the
+	// programs that it starts from then on ignore as well.
+	opts.CleaningUp = func() { signal.Ignore(syscall.SIGHUP) }
+	if err := installer.Update(ctx, opts); err != nil {
+		return installError{err}
+	}
+	return nil
+}
+
+func installerOptions() installer.Options {
+	return installer.Options{
 		Version:       imageTag(version),
 		Compose:       composeFiles,
 		CheckUsername: checkUsername,
 		CheckEmail:    checkEmail,
 		CheckPassword: checkPassword,
 		Out:           os.Stdout,
-	})
-	if err != nil {
-		return installError{err}
 	}
-	return nil
 }
 
 // imageTag is the tag of the image of this version. The releases have no "v", and a

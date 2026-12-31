@@ -83,7 +83,7 @@ and the quality gates pass.
   - Unit tests of the files after success, of a failed start, and of each branch of the
     re-run, including that no earlier backup folder is changed.
 
-- [ ] T05 — Add the command, point install to it, and test it with Docker
+- [x] T05 — Add the command, point install to it, and test it with Docker
 
   Requirements: AC-01, AC-12, AC-13
   Depends on: T04
