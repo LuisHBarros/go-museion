@@ -82,6 +82,8 @@ type fakeCompose struct {
 	local  []string // the images on this machine
 	pulled []string // also those that failed
 	checks []stagedCheck
+	// yaml has the JSON of the YAML that a test writes: this compose reads only JSON.
+	yaml map[string]string
 	// onCheck and onPull, if set, say what happens instead of an answer or before a download.
 	onCheck func() (answer string, err error)
 	onPull  func(image string) error
@@ -140,6 +142,9 @@ func (c *fakeCompose) runCompose(dir string, args []string) (string, error) {
 }
 
 func (c *fakeCompose) config(call composeCommand) (string, error) {
+	if data, ok, err := c.extension(call); ok {
+		return data, err
+	}
 	project, err := call.project()
 	if err != nil {
 		return "", err
@@ -161,6 +166,51 @@ func (c *fakeCompose) config(call composeCommand) (string, error) {
 		project.Name = ""
 	}
 	return project.text(), nil
+}
+
+var fakeExtension = regexp.MustCompile(`(?ms)\A(?:services: .*?\n)?(x-[\w-]+):\n(.*)\z`)
+
+// extension answers for a file with a field that begins with x-, with the YAML of another
+// file in it. Compose reads that as data, and fills in the variables if it is not told not to.
+func (c *fakeCompose) extension(call composeCommand) (answer string, ok bool, err error) {
+	if len(call.files) != 1 {
+		return "", false, nil
+	}
+	file, err := os.ReadFile(call.files[0])
+	if err != nil {
+		return "", false, nil //nolint:nilerr // project says it
+	}
+	match := fakeExtension.FindStringSubmatch(string(file))
+	if match == nil {
+		return "", false, nil
+	}
+	text := strings.TrimSpace(strings.ReplaceAll("\n"+match[2], "\n ", "\n"))
+	parsed, known := c.yaml[text]
+	switch {
+	case text == "":
+		parsed = "null"
+	case known:
+	case json.Valid([]byte(text)):
+		parsed = text
+	default:
+		return "", true, errors.New("yaml: cannot read SETUPTOKEN234567")
+	}
+	if !slices.Contains(call.args, "--no-interpolate") {
+		env, err := os.ReadFile(call.envFile)
+		if err != nil {
+			return "", true, err
+		}
+		parsed = fill(string(env), parsed)
+	}
+	return `{"services":{},"` + match[1] + `":` + parsed + `}`, true, nil
+}
+
+// fill puts the values of env in the place of the variables of text.
+func fill(env, text string) string {
+	return fakeVariable.ReplaceAllStringFunc(text, func(variable string) string {
+		parts := fakeVariable.FindStringSubmatch(variable)
+		return cmp.Or(lastValue(env, parts[1]), parts[2])
+	})
 }
 
 func (c *fakeCompose) pullServices(call composeCommand) error {
@@ -312,10 +362,7 @@ func (call composeCommand) project() (fakeProject, error) {
 		if err != nil {
 			return fakeProject{}, err
 		}
-		text := fakeVariable.ReplaceAllStringFunc(string(data), func(variable string) string {
-			parts := fakeVariable.FindStringSubmatch(variable)
-			return cmp.Or(lastValue(env, parts[1]), parts[2])
-		})
+		text := fill(env, string(data))
 		var read fakeProject
 		if err := json.Unmarshal([]byte(text), &read); err != nil {
 			if strings.HasPrefix(text, "{") {

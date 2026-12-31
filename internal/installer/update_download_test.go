@@ -285,50 +285,102 @@ func deepestFolder(t *testing.T, staging string) string {
 	return deepest
 }
 
-// A file of the owner that takes in one of the installer reads the old one, so nobody would
-// know what the new one makes of it.
-func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
-	extends := func(file string) string {
-		return "services:\n  db:\n    extends:\n      file: " + file + "\n      service: db\n"
+// ownerFile is a compose file of the owner. parsed is what compose 2.17.0 and 5.8.1 make of
+// its text as data, and is empty for JSON.
+type ownerFile struct{ text, parsed string }
+
+// extendsDB is a file whose db extends that of another file, which text names in YAML.
+func extendsDB(text, file string) ownerFile {
+	return ownerFile{
+		text:   "services:\n  db:\n    extends:\n      file: " + text + "\n      service: db\n",
+		parsed: `{"services":{"db":{"extends":{"file":"` + file + `","service":"db"}}}}`,
 	}
-	for name, files := range map[string]map[string]string{
-		"extends":              {overrideFile: extends("compose.postgres.yaml")},
-		"extends with a dot":   {overrideFile: extends("./compose.postgres.yaml # the database")},
-		"extends in quotes":    {overrideFile: extends(`"./compose.postgres.yaml"`)},
-		"extends in braces":    {overrideFile: "services: {db: {extends: {file: ./compose.postgres.yaml, service: db}}}\n"},
-		"extends in JSON":      {overrideFile: `{"services":{"db":{"extends":{"file":"compose.postgres.yaml","service":"db"}}}}`},
-		"extends by variable":  {overrideFile: extends("compose.${OWN_DB}.yaml")},
-		"extends the server":   {overrideFile: "services:\n  other:\n    extends: {file: compose.yaml, service: server}\n"},
-		"extends by a parent":  {overrideFile: extends("../museion/compose.postgres.yaml")},
-		"extends by a link":    {overrideFile: extends("link.yaml")},
-		"include":              {overrideFile: "include: [compose.postgres.yaml]\n"},
-		"include in a list":    {overrideFile: "include:\n  - ./compose.postgres.yaml\n"},
-		"include with a path":  {overrideFile: "include:\n  - path: compose.postgres.yaml\n"},
-		"include in JSON":      {overrideFile: `{"include":["compose.postgres.yaml"],"services":{}}`},
-		"through another file": {overrideFile: extends("own/db.yaml"), "own/db.yaml": extends("../compose.postgres.yaml")},
+}
+
+func (b *updateBench) addOwnerFiles(t *testing.T, files map[string]ownerFile) {
+	t.Helper()
+	b.overrides(t, nil)
+	b.compose.yaml = map[string]string{}
+	for path, file := range files {
+		b.addFiles(t, map[string]string{path: file.text})
+		if file.parsed != "" {
+			b.compose.yaml[strings.TrimSpace(strings.TrimPrefix(file.text, "---\n"))] = file.parsed
+		}
+	}
+}
+
+// A file of the owner that takes in one of the installer reads the old one, so nobody would
+// know what the new one makes of it. Compose 5.8.1 takes all of these, and 2.17.0 those with
+// extends.
+func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
+	const parsed = `{"services":{"db":{"extends":{"file":"compose.postgres.yaml","service":"db"}}}}`
+	for name, files := range map[string]map[string]ownerFile{
+		"extends":             {overrideFile: extendsDB("compose.postgres.yaml", "compose.postgres.yaml")},
+		"extends with a dot":  {overrideFile: extendsDB("./compose.postgres.yaml # the database", "./compose.postgres.yaml")},
+		"extends in JSON":     {overrideFile: {text: parsed}},
+		"extends by variable": {overrideFile: extendsDB("compose.${OWN_DB}.yaml", "compose.${OWN_DB}.yaml")},
+		"extends by a parent": {overrideFile: extendsDB("../museion/compose.postgres.yaml", "../museion/compose.postgres.yaml")},
+		"extends by a link":   {overrideFile: extendsDB("link.yaml", "link.yaml")},
+		"extends the server": {overrideFile: {
+			"services: {other: {extends: {file: compose.yaml, service: server}}}\n",
+			`{"services":{"other":{"extends":{"file":"compose.yaml","service":"server"}}}}`,
+		}},
+		"a path over two lines": {
+			overrideFile: extendsDB("\"compose.post\\\n        gres.yaml\"", "compose.postgres.yaml"),
+		},
+		"a variable over two lines": {
+			overrideFile: extendsDB("\"compose.${OWN_DB\\\n        }.yaml\"", "compose.${OWN_DB}.yaml"),
+		},
+		"a path with spaces over two lines": {
+			overrideFile: extendsDB("my\n        db.yaml", "my db.yaml"),
+			"my db.yaml": extendsDB("compose.postgres.yaml", "compose.postgres.yaml"),
+		},
+		"a key with a question mark": {overrideFile: {
+			"services:\n  db:\n    ? extends\n    : {file: compose.postgres.yaml, service: db}\n", parsed,
+		}},
+		"an escaped key": {overrideFile: {
+			"services:\n  db:\n    \"\\x65xtends\": {file: compose.postgres.yaml, service: db}\n", parsed,
+		}},
+		"a second document": {overrideFile: {
+			"---\n" + strings.TrimSpace(extendsDB("compose.postgres.yaml", "").text), parsed,
+		}},
+		"include":             {overrideFile: {"include: [compose.postgres.yaml]\n", `{"include":["compose.postgres.yaml"]}`}},
+		"include with a path": {overrideFile: {"include:\n  - path: compose.postgres.yaml\n", `{"include":[{"path":"compose.postgres.yaml"}]}`}},
+		"include over two lines": {overrideFile: {
+			"include:\n  - path:\n      - \"compose.post\\\n         gres.yaml\"\n", `{"include":[{"path":["compose.postgres.yaml"]}]}`,
+		}},
+		"through another file": {
+			overrideFile:  extendsDB("own/db.yaml", "own/db.yaml"),
+			"own/db.yaml": extendsDB("../compose.postgres.yaml", "../compose.postgres.yaml"),
+		},
 		"included by another": {
-			overrideFile: "include: [own/db.yaml]\n", "own/db.yaml": "include:\n  - ../compose.postgres.yaml\n",
+			overrideFile:  {"include: [own/db.yaml]\n", `{"include":["own/db.yaml"]}`},
+			"own/db.yaml": {"include: [../compose.postgres.yaml]\n", `{"include":["../compose.postgres.yaml"]}`},
 		},
 		"with a project directory": {
-			overrideFile:  "include:\n  - path: own/db.yaml\n    project_directory: .\n",
-			"own/db.yaml": extends("compose.postgres.yaml"),
-		},
-		"a path with spaces": {
-			overrideFile: "include:\n  - path: my files/db.yaml\n", "my files/db.yaml": "include:\n  - path: ../my files/pg.yaml # mine\n",
-			"my files/pg.yaml": "services: {db: {extends: {file: ../my files/../compose.postgres.yaml, service: db}}}\n",
+			overrideFile: {
+				"include: [{path: own/db.yaml, project_directory: own/deep}]\n",
+				`{"include":[{"path":"own/db.yaml","project_directory":"own/deep"}]}`,
+			},
+			"own/db.yaml":       extendsDB("../../compose.postgres.yaml", "../../compose.postgres.yaml"),
+			"own/deep/one.yaml": {text: "{}"},
 		},
 		// Its variables can come from another file than .env.
 		"another file with variables": {
-			overrideFile: "include: [own/db.yaml]\n", "own/db.yaml": "include: ['../compose.${KIND}.yaml']\n",
+			overrideFile:  {"include: [own/db.yaml]\n", `{"include":["own/db.yaml"]}`},
+			"own/db.yaml": {"include: ['../compose.${KIND}.yaml']\n", `{"include":["../compose.${KIND}.yaml"]}`},
+		},
+		"another file that compose cannot read": {
+			overrideFile:  {"include: [own/db.yaml]\n", `{"include":["own/db.yaml"]}`},
+			"own/db.yaml": {text: "include: [\n"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			refusalCase{
 				from: "1.2.3", to: "1.3.0", want: []string{"extends or include", overrideFile, testManualSteps},
 				prepare: func(t *testing.T, b *updateBench) {
-					b.overrides(t, nil)
+					b.addOwnerFiles(t, files)
 					b.addToEnv(t, "OWN_DB=postgres")
-					b.addFiles(t, files)
 					if err := os.Symlink(postgresFile, filepath.Join(b.dir, "link.yaml")); err != nil {
 						t.Fatal(err)
 					}
@@ -339,20 +391,35 @@ func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
 }
 
 func TestUpdateTakesOtherExtends(t *testing.T) {
-	for name, files := range map[string]map[string]string{
-		"a file of the owner": {
-			overrideFile: "services:\n  proxy:\n    extends: {file: own.yaml, service: base}\n    image: caddy:${TAG:-2}\n",
-			"own.yaml":   "services:\n  base:\n    image: caddy:${TAG:-2}\n",
+	for name, files := range map[string]map[string]ownerFile{
+		"files of the owner": {
+			overrideFile: extendsDB("own.yaml", "own.yaml"),
+			"own.yaml": {
+				"services: {db: {image: 'pg:${TAG}', extends: {file: base.yaml, service: db}}}\n",
+				`{"services":{"db":{"image":"pg:${TAG}","extends":{"file":"base.yaml","service":"db"}}}}`,
+			},
+			"base.yaml": {"services: {db: {image: 'pg:${TAG}'}}\n", `{"services":{"db":{"image":"pg:${TAG}"}}}`},
 		},
-		"include of the owner": {overrideFile: "include: [own.yaml]\n", "own.yaml": "services: {}\n"},
-		"the same file":        {overrideFile: "services:\n  a:\n    extends: {service: b}\n  b:\n    image: caddy:2\n"},
-		"a comment":            {overrideFile: "# extends: {file: compose.yaml}\nservices: {}\n"},
-		"a volume":             {overrideFile: "services:\n  a:\n    volumes: [./compose.yaml:/compose.yaml:ro]\n"},
+		"files that extend each other": {
+			overrideFile: extendsDB("own.yaml", "own.yaml"), "own.yaml": extendsDB("compose.override.yaml", "compose.override.yaml"),
+		},
+		"include of the owner": {
+			overrideFile: {"include: [own.yaml]\n", `{"include":["own.yaml"]}`}, "own.yaml": {"services: {}\n", `{"services":{}}`},
+		},
+		"the same file": {overrideFile: {
+			"services: {a: {extends: {service: b}}, b: {image: caddy}, c: {extends: b}}\n",
+			`{"services":{"a":{"extends":{"service":"b"}},"b":{"image":"caddy"},"c":{"extends":"b"}}}`,
+		}},
+		"a volume beside it": {overrideFile: {
+			"services: {a: {extends: {service: b}, volumes: ['./compose.yaml:/c:ro', ./compose.yaml]}}\n",
+			`{"services":{"a":{"extends":{"service":"b"},"volumes":["./compose.yaml:/c:ro","./compose.yaml"]}}}`,
+		}},
+		"only a comment": {overrideFile: {"# extends: {file: compose.yaml}\n", "null"}},
+		"nothing":        {overrideFile: {text: ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := downloadCase{}.bench(t)
-			b.overrides(t, nil)
-			b.addFiles(t, files)
+			b.addOwnerFiles(t, files)
 			before := b.files(t)
 			if err := b.update(t); len(b.questions.confirmed) != 1 {
 				t.Errorf("update = %v after the confirmations %q, want one", err, b.questions.confirmed)
