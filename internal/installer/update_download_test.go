@@ -262,6 +262,21 @@ func TestUpdateKeepsDataInMarkedFolder(t *testing.T) {
 	}
 }
 
+// The folder that the mark names is a link to files of the owner, with the names of those
+// of an update.
+func TestUpdateKeepsWhatALinkInMarkedFolderLeadsTo(t *testing.T) {
+	b := downloadCase{}.bench(t)
+	b.killedUpdate(t)
+	files := deepestFolder(t, filepath.Join(b.dir, testStagingName))
+	if err := errors.Join(os.RemoveAll(files), os.Symlink(filepath.Join(b.dir, "mine"), files)); err != nil {
+		t.Fatal(err)
+	}
+	b.addFiles(t, map[string]string{"mine/" + envFile: "MINE=1", "mine/" + composeFile: "mine"})
+	before := b.files(t)
+	b.stopsAtStagingFolder(t)
+	b.wantsUntouched(t, before)
+}
+
 func (b *updateBench) stopsAtStagingFolder(t *testing.T) {
 	t.Helper()
 	err := b.update(t)
@@ -321,6 +336,16 @@ func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
 		"extends by variable": {overrideFile: extendsDB("compose.${OWN_DB}.yaml", "compose.${OWN_DB}.yaml")},
 		"extends by a parent": {overrideFile: extendsDB("../museion/compose.postgres.yaml", "../museion/compose.postgres.yaml")},
 		"extends by a link":   {overrideFile: extendsDB("link.yaml", "link.yaml")},
+		// Compose 2.17.0 takes ~ in every file, and 5.8.1 in one that another file takes in.
+		"extends in the home folder": {overrideFile: extendsDB("~/museion/compose.postgres.yaml", "~/museion/compose.postgres.yaml")},
+		"extends beside the home":    {overrideFile: extendsDB("~museion/compose.postgres.yaml", "~museion/compose.postgres.yaml")},
+		"extends in a folder called ~": {
+			overrideFile: extendsDB("~/link.yaml", "~/link.yaml"), "~/link.yaml": extendsDB("../compose.postgres.yaml", "../compose.postgres.yaml"),
+		},
+		"another file in the home folder": {
+			overrideFile:  extendsDB("own/db.yaml", "own/db.yaml"),
+			"own/db.yaml": extendsDB("~/museion/compose.postgres.yaml", "~/museion/compose.postgres.yaml"),
+		},
 		"extends the server": {overrideFile: {
 			"services: {other: {extends: {file: compose.yaml, service: server}}}\n",
 			`{"services":{"other":{"extends":{"file":"compose.yaml","service":"server"}}}}`,
@@ -381,6 +406,7 @@ func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
 				prepare: func(t *testing.T, b *updateBench) {
 					b.addOwnerFiles(t, files)
 					b.addToEnv(t, "OWN_DB=postgres")
+					t.Setenv("HOME", filepath.Dir(b.dir))
 					if err := os.Symlink(postgresFile, filepath.Join(b.dir, "link.yaml")); err != nil {
 						t.Fatal(err)
 					}
@@ -406,6 +432,9 @@ func TestUpdateTakesOtherExtends(t *testing.T) {
 		"include of the owner": {
 			overrideFile: {"include: [own.yaml]\n", `{"include":["own.yaml"]}`}, "own.yaml": {"services: {}\n", `{"services":{}}`},
 		},
+		"a file of the owner in the home folder": {
+			overrideFile: extendsDB("~/museion/own.yaml", "~/museion/own.yaml"), "own.yaml": {text: "{}"},
+		},
 		"the same file": {overrideFile: {
 			"services: {a: {extends: {service: b}}, b: {image: caddy}, c: {extends: b}}\n",
 			`{"services":{"a":{"extends":{"service":"b"}},"b":{"image":"caddy"},"c":{"extends":"b"}}}`,
@@ -420,6 +449,7 @@ func TestUpdateTakesOtherExtends(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := downloadCase{}.bench(t)
 			b.addOwnerFiles(t, files)
+			t.Setenv("HOME", filepath.Dir(b.dir))
 			before := b.files(t)
 			if err := b.update(t); len(b.questions.confirmed) != 1 {
 				t.Errorf("update = %v after the confirmations %q, want one", err, b.questions.confirmed)
@@ -492,9 +522,9 @@ func TestUpdateChecksTheFilesThatComposeFinds(t *testing.T) {
 			b.setEnv(t, "COMPOSE_FILE", "")
 			images := []string{testNewImage}
 			for i, file := range overrides {
-				image := file + ":1"
+				image := file + ":${MUSEION_VERSION}"
 				if i == 0 {
-					images = []string{image, testNewImage}
+					images = []string{file + ":1.3.0", testNewImage}
 				}
 				project := fakeProject{Services: map[string]fakeService{"proxy": {Image: image}}}
 				if err := writeFile(b.dir, file, []byte(project.text())); err != nil {
@@ -676,11 +706,27 @@ func downloadCases() map[string]downloadCase {
 		},
 		"a database fixed in the override": {
 			override: map[string]fakeService{"db": {Image: "postgres:17-alpine"}},
-			want:     []string{testNewImage, "postgres:17-alpine"},
+			want:     []string{testNewImage},
 		},
 		"a service of the owner": {
 			answers: useSQLite, override: map[string]fakeService{"proxy": {Image: "caddy:2"}},
-			want: []string{"caddy:2", testNewImage},
+			want: []string{testNewImage},
+		},
+		"a service of the owner with the version": {
+			answers: useSQLite, override: map[string]fakeService{"proxy": {Image: "proxy:${MUSEION_VERSION}"}},
+			want: []string{testNewImage, "proxy:1.3.0"},
+		},
+		"a service of the owner with the version, here already": {
+			answers: useSQLite, override: map[string]fakeService{"proxy": {Image: "proxy:${MUSEION_VERSION}"}},
+			prepare: func(b *updateBench) { b.compose.local = []string{"proxy:1.3.0"} },
+			want:    []string{testNewImage},
+		},
+		"services that are built": {
+			override: map[string]fakeService{
+				"proxy": {Image: "proxy:${MUSEION_VERSION}", Build: "proxy"}, "worker": {Build: "worker"},
+				"db": {Build: "db"}, "server": {Build: "server"},
+			},
+			want: []string{testNewImage}, // for migrate
 		},
 		"compose 2.17": {
 			prepare: func(b *updateBench) { b.compose.old = true },
@@ -726,6 +772,25 @@ func TestUpdateDownloadsTheNewImages(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An image that is only on this machine is in no registry.
+func TestUpdateLeavesTheImagesOfTheOwner(t *testing.T) {
+	b := downloadCase{override: map[string]fakeService{"proxy": {Image: "proxy:mine"}, "db": {Image: "db:mine"}}}.bench(t)
+	b.compose.onPull = func(image string) error {
+		if strings.HasSuffix(image, ":mine") {
+			return errors.New("pull access denied for " + image)
+		}
+		return nil
+	}
+	before := b.files(t)
+	if err := b.update(t); err == nil || strings.Contains(err.Error(), "download") {
+		t.Errorf("update = %v, want that the download worked", err)
+	}
+	if want := []string{testNewImage}; !slices.Equal(b.compose.pulled, want) {
+		t.Errorf("downloaded %q, want %q", b.compose.pulled, want)
+	}
+	b.wantsOnlyDownloads(t, before)
 }
 
 func TestUpdateDownloadFails(t *testing.T) {

@@ -25,6 +25,7 @@ var (
 
 type fakeService struct {
 	Image       string            `json:"image,omitempty"`
+	Build       string            `json:"build,omitempty"`
 	Environment map[string]string `json:"environment,omitempty"`
 }
 
@@ -379,7 +380,7 @@ func (call composeCommand) project() (fakeProject, error) {
 
 // with is s with what a later file says about it.
 func (s fakeService) with(later fakeService) fakeService {
-	merged := fakeService{Image: cmp.Or(later.Image, s.Image), Environment: map[string]string{}}
+	merged := fakeService{Image: cmp.Or(later.Image, s.Image), Build: cmp.Or(later.Build, s.Build), Environment: map[string]string{}}
 	maps.Copy(merged.Environment, s.Environment)
 	maps.Copy(merged.Environment, later.Environment)
 	return merged
