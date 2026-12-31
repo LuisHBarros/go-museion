@@ -93,14 +93,14 @@ func (in *installer) updateFrom(ctx context.Context, d docker, from string, curr
 	if err != nil {
 		return fmt.Errorf("could not prepare the files of version %s: %w; %s", in.opts.Version, err, byHand)
 	}
-	next, err := in.checkStaged(ctx, staged, current)
+	images, err := in.checkStaged(ctx, staged, current)
 	if err != nil {
 		return err
 	}
 	if err := in.askUpdate.confirmUpdate(ctx, d.dir, from, in.opts.Version); err != nil {
 		return err
 	}
-	if err := in.download(ctx, staged, next); err != nil {
+	if err := in.download(ctx, staged.all, images); err != nil {
 		return err
 	}
 	return errors.New("the update is not available yet; " + byHand)

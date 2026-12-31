@@ -104,10 +104,14 @@ func markedFiles(staging string) (name string, ok bool) {
 
 // removeFilesOf removes the folder files with what an update stages in it.
 func removeFilesOf(files string) error {
-	entries, err := os.ReadDir(files)
+	info, err := os.Lstat(files)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // an update was killed while it removed them
 	}
+	if err == nil && !info.IsDir() {
+		return errOthersIn(filepath.Dir(files)) // a link leads to files of the owner
+	}
+	entries, err := os.ReadDir(files)
 	if err != nil {
 		return fmt.Errorf("remove the new files: %w", err)
 	}

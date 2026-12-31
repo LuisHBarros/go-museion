@@ -233,6 +233,8 @@ type composeConfig struct {
 	project string
 	// images are those of the services, by the name of the service.
 	images map[string]string
+	// built has the services that compose builds here.
+	built map[string]bool
 }
 
 // errConfig has no message of compose, which can quote a secret of .env.
@@ -256,14 +258,18 @@ func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
 	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
 	var read struct {
 		Name     string
-		Services map[string]struct{ Image string }
+		Services map[string]struct {
+			Image string
+			Build any
+		}
 	}
 	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
 		return composeConfig{}, false
 	}
-	config = composeConfig{project: read.Name, images: map[string]string{}}
+	config = composeConfig{project: read.Name, images: map[string]string{}, built: map[string]bool{}}
 	for name, service := range read.Services {
 		config.images[name] = service.Image
+		config.built[name] = service.Build != nil
 	}
 	return config, true
 }

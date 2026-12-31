@@ -157,23 +157,34 @@ func (s *fileSearch) add(taken takenFiles, folders ...string) {
 	s.folders = append(s.folders, folders...)
 	for _, folder := range taken.folders {
 		for _, base := range slices.Clone(s.folders) {
-			s.folders = append(s.folders, pathFrom(base, folder))
+			s.folders = append(s.folders, pathsFrom(base, folder)...)
 		}
 	}
 	slices.Sort(s.folders)
 	s.folders = slices.Compact(s.folders)
 	for _, folder := range s.folders {
 		for _, name := range s.names {
-			s.addFile(pathFrom(folder, name))
+			for _, path := range pathsFrom(folder, name) {
+				s.addFile(path)
+			}
 		}
 	}
 }
 
-func pathFrom(folder, path string) string {
+// pathsFrom are the paths that compose can take path as, in a file that is in folder. For
+// compose 2.17.0 a ~ is the home folder, also in ~name, which is a name in it. Newer ones
+// take ~/ so only in a file that another one takes in, and else as a name.
+func pathsFrom(folder, path string) []string {
 	if filepath.IsAbs(path) {
-		return filepath.Clean(path)
+		return []string{filepath.Clean(path)}
 	}
-	return filepath.Join(folder, path)
+	paths := []string{filepath.Join(folder, path)}
+	if rest, ok := strings.CutPrefix(path, "~"); ok {
+		if home, err := os.UserHomeDir(); err == nil { // without one, compose leaves the ~
+			paths = append(paths, filepath.Join(home, rest))
+		}
+	}
+	return paths
 }
 
 func (s *fileSearch) addFile(path string) {
