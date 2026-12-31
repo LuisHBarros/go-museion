@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -265,6 +266,66 @@ func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
 		config.images[name] = service.Image
 	}
 	return config, true
+}
+
+// overrideFiles are what compose takes with compose.yaml if COMPOSE_FILE is not set: the
+// first of them that is there.
+var overrideFiles = []string{
+	"compose.override.yml", overrideFile, "docker-compose.override.yml", "docker-compose.override.yaml",
+}
+
+// listProbe is a compose file that makes compose say what .env has. JSON is YAML too.
+const listProbe = `{"services": {"probe": {"image": "probe", "environment": {
+	"FILES": "${COMPOSE_FILE:-}", "SEPARATOR": "${COMPOSE_PATH_SEPARATOR:-}"}}}}`
+
+// composeFiles are the paths of the compose files that up reads in d.dir, in their order.
+// Only compose knows all the ways to write .env, so it is asked, with a file in the folder
+// scratch.
+func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, error) {
+	const name = "probe.yaml"
+	if err := writeFile(scratch, name, []byte(listProbe)); err != nil {
+		return nil, err
+	}
+	d.files = []string{
+		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, name),
+	}
+	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
+	var read struct {
+		Services struct {
+			Probe struct {
+				Environment struct{ Files, Separator string }
+			}
+		}
+	}
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
+		// Without the message of compose, as in errConfig.
+		return nil, errors.New("docker compose cannot tell which files COMPOSE_FILE in .env lists")
+	}
+	listed := read.Services.Probe.Environment
+	if listed.Files == "" {
+		return d.defaultFiles(), nil
+	}
+	var paths []string
+	// Compose writes a $ of a value as $$.
+	for _, path := range strings.Split(strings.ReplaceAll(listed.Files, "$$", "$"),
+		cmp.Or(listed.Separator, string(os.PathListSeparator))) {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(d.dir, path)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+func (d docker) defaultFiles() []string {
+	paths := []string{filepath.Join(d.dir, composeFile)}
+	for _, name := range overrideFiles {
+		path := filepath.Join(d.dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return append(paths, path)
+		}
+	}
+	return paths
 }
 
 // configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.

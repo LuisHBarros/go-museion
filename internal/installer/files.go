@@ -204,23 +204,20 @@ func applyStorage(compose fs.FS, dir string, s s3, user string) error {
 	return removeFiles(dir, rustfsFile)
 }
 
-// composeNames are the files in COMPOSE_FILE, which was listed, or what compose reads
-// without it.
-func composeNames(dir, listed string) []string {
-	if listed != "" {
-		return strings.Split(listed, ":")
-	}
-	names := []string{composeFile}
-	if _, err := os.Stat(filepath.Join(dir, overrideFile)); err == nil {
-		names = append(names, overrideFile)
-	}
-	return names
-}
-
 // storageFiles is COMPOSE_FILE, which was listed, with or without that of RustFS. The
 // override stays last, so that it wins.
 func storageFiles(dir, listed string, rustfs bool) []string {
-	names := slices.DeleteFunc(composeNames(dir, listed), func(n string) bool { return n == rustfsFile })
+	var names []string
+	if listed != "" {
+		names = strings.Split(listed, ":")
+	} else {
+		// What compose reads without COMPOSE_FILE.
+		names = []string{composeFile}
+		if _, err := os.Stat(filepath.Join(dir, overrideFile)); err == nil {
+			names = append(names, overrideFile)
+		}
+	}
+	names = slices.DeleteFunc(names, func(n string) bool { return n == rustfsFile })
 	if !rustfs {
 		return names
 	}
