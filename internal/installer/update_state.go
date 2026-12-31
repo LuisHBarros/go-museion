@@ -86,38 +86,38 @@ func isFolder(path string) bool {
 }
 
 // findUnfinished are the updates that did not finish, the last one first, which is one to
-// version, the installed one. It removes the record of one that finished. A backup that is
-// not there is an error, unless the server is healthy with version: then all is finished.
-func findUnfinished(ctx context.Context, d docker, config composeConfig, version string) ([]updateState, error) {
+// version, the installed one. finished is true if there is a record of one that did. A backup
+// that is not there is an error, unless the server is healthy with version: then all is
+// finished.
+func findUnfinished(
+	ctx context.Context, d docker, config composeConfig, version string,
+) (unfinished []updateState, finished bool, err error) {
 	updates, gone, err := readUpdates(d.dir)
 	if err != nil {
-		return nil, fmt.Errorf("an earlier update left a record in %s that cannot be used, so nobody knows whether it"+
+		return nil, false, fmt.Errorf("an earlier update left a record in %s that cannot be used, so nobody knows whether it"+
 			" finished or where its backup is: %w; %s", d.dir, err, byHand)
 	}
 	// The later ones switched nothing, or the user went back.
-	unfinished := updates
+	unfinished = updates
 	for len(unfinished) > 0 && unfinished[0].To != version {
 		unfinished = unfinished[1:]
 	}
 	if len(unfinished) == 0 && gone == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	containers, err := d.containers(ctx, config.project)
 	if err != nil {
-		return nil, fmt.Errorf("%w; nothing was changed", err)
+		return nil, false, fmt.Errorf("%w; nothing was changed", err)
 	}
 	if server := containers["server"]; server.runs() && server.healthy && server.image == config.images["server"] {
-		if len(unfinished) == 0 {
-			return nil, nil
-		}
-		return nil, restoreState(d.dir, nil)
+		return nil, len(unfinished) > 0, nil
 	}
 	if gone != "" {
 		state := updates[len(updates)-1]
-		return nil, fmt.Errorf("an earlier update did not finish, and the backup of the one from %s to %s is not there any"+
+		return nil, false, fmt.Errorf("an earlier update did not finish, and the backup of the one from %s to %s is not there any"+
 			" more, or is not a folder: put %s back and run this again; %s", state.From, state.To, gone, byHand)
 	}
-	return unfinished, nil
+	return unfinished, false, nil
 }
 
 // syncDir waits until the names in dir are on the disk, where the system can do that for a

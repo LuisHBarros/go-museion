@@ -79,7 +79,10 @@ func (in *installer) updateFolder(ctx context.Context) error {
 	}
 	// Before the versions count as the same: an update that stopped halfway has changed that
 	// of .env already.
-	unfinished, err := findUnfinished(ctx, d, config, from)
+	unfinished, finished, err := findUnfinished(ctx, d, config, from)
+	if finished {
+		err = restoreState(dir, nil)
+	}
 	if err != nil {
 		return err
 	}
