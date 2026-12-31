@@ -233,10 +233,31 @@ func (d docker) config(ctx context.Context) (composeConfig, error) {
 		Name     string
 		Services map[string]struct{ Image string }
 	}
-	if err != nil || json.Unmarshal([]byte(out), &read) != nil || read.Name == "" {
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
+		return composeConfig{}, errConfig
+	}
+	if read.Name == "" {
+		read.Name = d.configName(ctx)
+	}
+	if read.Name == "" {
 		return composeConfig{}, errConfig
 	}
 	return composeConfig{project: read.Name, serverImage: read.Services["server"].Image}, nil
+}
+
+// configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.
+// It is the first line, with quotes if it would be a number or the like without them.
+func (d docker) configName(ctx context.Context) string {
+	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "yaml")
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(out, "\n")
+	name, found := strings.CutPrefix(line, "name: ")
+	if !found {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(name), `"'`)
 }
 
 // up also takes flags, such as --remove-orphans.
