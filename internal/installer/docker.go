@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,6 +105,13 @@ func run(ctx context.Context, cmd *exec.Cmd) error {
 type docker struct {
 	run runner
 	dir string
+	// files are the flags of compose that name other files than those of the installation.
+	files []string
+}
+
+// compose has the arguments of docker for a command of compose that reads d.files.
+func (d docker) compose(args ...string) []string {
+	return slices.Concat([]string{"compose"}, d.files, args)
 }
 
 func (d docker) check(ctx context.Context) error {
@@ -221,28 +229,129 @@ func (d docker) hasVolume(ctx context.Context, name string) (bool, error) {
 }
 
 // composeConfig is what compose makes of the files of an installation.
-type composeConfig struct{ project, serverImage string }
+type composeConfig struct {
+	project string
+	// images are those of the services, by the name of the service.
+	images map[string]string
+	// built has the services that compose builds here.
+	built map[string]bool
+}
 
 // errConfig has no message of compose, which can quote a secret of .env.
 var errConfig = errors.New("docker compose cannot tell its project; run \"docker compose config --quiet\" in the folder to see why")
 
-// config reads the files in dir as up would. The answer has all secrets.
+// config reads the files in dir as up would.
 func (d docker) config(ctx context.Context) (composeConfig, error) {
-	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "json")
+	config, ok := d.readFiles(ctx)
+	if ok && config.project == "" {
+		config.project = d.configName(ctx)
+	}
+	if !ok || config.project == "" {
+		return composeConfig{}, errConfig
+	}
+	return config, nil
+}
+
+// readFiles is config, but with compose 2.17 the project is empty. ok is false if compose
+// refuses the files: its message can have a secret, and its answer has them all.
+func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
+	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
 	var read struct {
 		Name     string
-		Services map[string]struct{ Image string }
+		Services map[string]struct {
+			Image string
+			Build any
+		}
 	}
 	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
-		return composeConfig{}, errConfig
+		return composeConfig{}, false
 	}
-	if read.Name == "" {
-		read.Name = d.configName(ctx)
+	config = composeConfig{project: read.Name, images: map[string]string{}, built: map[string]bool{}}
+	for name, service := range read.Services {
+		config.images[name] = service.Image
+		config.built[name] = service.Build != nil
 	}
-	if read.Name == "" {
-		return composeConfig{}, errConfig
+	return config, true
+}
+
+// overrideFiles are what compose takes with compose.yaml if COMPOSE_FILE is not set: the
+// first of them that is there.
+var overrideFiles = []string{
+	"compose.override.yml", overrideFile, "docker-compose.override.yml", "docker-compose.override.yaml",
+}
+
+// probeFile is the name of the file that probe writes.
+const probeFile = "probe.yaml"
+
+// probe is what compose makes of a file with content and the .env of the installation. Only
+// compose knows all the ways to write YAML and .env, so it is asked, with a file in the
+// folder scratch. Neither the answer nor the error is for the user: both can have a secret.
+func (d docker) probe(ctx context.Context, scratch string, content []byte, flags ...string) (string, error) {
+	if err := writeFile(scratch, probeFile, content); err != nil {
+		return "", err
 	}
-	return composeConfig{project: read.Name, serverImage: read.Services["server"].Image}, nil
+	d.files = []string{
+		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, probeFile),
+	}
+	return d.run.output(ctx, d.dir, d.compose(append([]string{"config", "--format", "json"}, flags...)...)...)
+}
+
+// expand fills the variables in values as compose does in a file of the installation.
+func (d docker) expand(ctx context.Context, scratch string, values map[string]string) (map[string]string, error) {
+	type service struct {
+		Image       string            `json:"image"`
+		Environment map[string]string `json:"environment"`
+	}
+	type project struct {
+		Services map[string]service `json:"services"`
+	}
+	// JSON is YAML too.
+	data, err := json.Marshal(project{map[string]service{"probe": {"probe", values}}})
+	if err != nil {
+		return nil, fmt.Errorf("ask docker compose for variables: %w", err)
+	}
+	out, err := d.probe(ctx, scratch, data)
+	var read project
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
+		return nil, errors.New("docker compose cannot fill in the variables of .env")
+	}
+	expanded := map[string]string{}
+	for key, value := range read.Services["probe"].Environment {
+		expanded[key] = strings.ReplaceAll(value, "$$", "$") // compose escapes it
+	}
+	return expanded, nil
+}
+
+// composeFiles are the paths of the compose files that up reads in d.dir, in their order.
+func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, error) {
+	listed, err := d.expand(ctx, scratch, map[string]string{
+		"FILES": "${COMPOSE_FILE:-}", "SEPARATOR": "${COMPOSE_PATH_SEPARATOR:-}",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read COMPOSE_FILE: %w", err)
+	}
+	if listed["FILES"] == "" {
+		return d.defaultFiles(), nil
+	}
+	var paths []string
+	for _, path := range strings.Split(listed["FILES"], cmp.Or(listed["SEPARATOR"], string(os.PathListSeparator))) {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(d.dir, path)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+func (d docker) defaultFiles() []string {
+	paths := []string{filepath.Join(d.dir, composeFile)}
+	for _, name := range overrideFiles {
+		path := filepath.Join(d.dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return append(paths, path)
+		}
+	}
+	return paths
 }
 
 // configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.

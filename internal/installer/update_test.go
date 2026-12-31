@@ -2,7 +2,6 @@ package installer
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,21 +47,35 @@ func (f *fakeUpdateQuestions) confirmUpdate(_ context.Context, dir, from, to str
 }
 
 // updateBench is a bench whose folder has an installation of version from, and whose
-// binary has version to. The user confirms nothing.
+// binary has version to and the files of a newer release. The user confirms nothing.
 type updateBench struct {
 	*bench
 	questions *fakeUpdateQuestions
+	compose   *fakeCompose
 }
 
 func newUpdateBench(t *testing.T, from, to string) *updateBench {
 	t.Helper()
-	b := newBench(t)
-	b.existing(t)
-	b.setEnv(t, "MUSEION_VERSION", from)
+	b := &updateBench{bench: newBench(t), compose: &fakeCompose{}}
+	b.docker.other = b.compose.docker
+	b.installs(t, from, func(*answers) {})
 	b.in.opts.Version = to
-	q := &fakeUpdateQuestions{dir: b.dir, confirm: func() error { return ErrCancelled }}
-	b.in.askUpdate = q
-	return &updateBench{bench: b, questions: q}
+	b.in.opts.Compose = releaseFiles("new", newImages)
+	b.questions = &fakeUpdateQuestions{dir: b.dir, confirm: func() error { return ErrCancelled }}
+	b.in.askUpdate = b.questions
+	return b
+}
+
+// installs makes the folder hold an installation of version from, with the compose files
+// of an older release and the answers as change leaves them.
+func (b *updateBench) installs(t *testing.T, from string, change func(*answers)) {
+	t.Helper()
+	change(&b.answers)
+	compose := b.in.opts.Compose
+	b.in.opts.Compose = releaseFiles("old", oldImages)
+	b.existing(t)
+	b.in.opts.Compose = compose
+	b.setEnv(t, "MUSEION_VERSION", from)
 }
 
 func (b *bench) setEnv(t *testing.T, key, value string) {
@@ -74,47 +87,26 @@ func (b *bench) setEnv(t *testing.T, key, value string) {
 
 func (b *updateBench) update(t *testing.T) error {
 	t.Helper()
-	if !b.composeAnswers() {
-		b.readsEnv(t)
-	}
-	err := b.in.update(t.Context())
+	return b.updateWith(t.Context(), t)
+}
+
+func (b *updateBench) updateWith(ctx context.Context, t *testing.T) error {
+	t.Helper()
+	err := b.in.update(ctx)
 	b.noSecrets(t, err)
+	said := b.said(err) + strings.Join(b.docker.calls, "\n")
 	for _, key := range []string{"SETUP_TOKEN", "DB_PASSWORD"} {
 		env, readErr := os.ReadFile(filepath.Join(b.dir, envFile))
 		secret := envValue(string(env), key)
-		if readErr == nil && secret != "" && strings.Contains(b.said(err), secret) {
-			t.Errorf("the output has the %s", key)
+		if readErr == nil && secret != "" && strings.Contains(said, secret) {
+			t.Errorf("the output or an argument of docker has the %s", key)
 		}
 	}
 	return err
 }
 
-// composeAnswers reports whether the test says what `compose config` answers.
-func (b *updateBench) composeAnswers() bool {
-	for call := range b.docker.outputs {
-		if strings.HasPrefix(call, "compose config") {
-			return true
-		}
-	}
-	return false
-}
-
-// readsEnv makes compose read the .env of the folder, if it has one. It knows only what
-// the installer writes.
-func (b *updateBench) readsEnv(t *testing.T) {
-	t.Helper()
-	dir := b.questions.dir
-	if ok, err := installed(dir); !ok || err != nil {
-		return
-	}
-	env, err := readAll(dir, "COMPOSE_PROJECT_NAME", "MUSEION_VERSION")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.composeReads(t, env["COMPOSE_PROJECT_NAME"], testImage+":"+cmp.Or(env["MUSEION_VERSION"], "latest"))
-}
-
-// composeReads is what `compose config` answers for the installation.
+// composeReads is what `compose config` answers for the installation, instead of what
+// fakeCompose reads in its files.
 func (b *updateBench) composeReads(t *testing.T, project, image string) {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{
@@ -138,7 +130,7 @@ func (b *updateBench) said(err error) string {
 }
 
 // files has the mode and content of all that is in the parent of the installation folder,
-// but for the names in ignored, which are in the installation folder.
+// but for those that match a pattern in ignored, which are in the installation folder.
 func (b *updateBench) files(t *testing.T, ignored ...string) map[string]string {
 	t.Helper()
 	found := map[string]string{}
@@ -146,7 +138,10 @@ func (b *updateBench) files(t *testing.T, ignored ...string) map[string]string {
 		if err != nil {
 			return err
 		}
-		if filepath.Dir(path) == b.dir && slices.Contains(ignored, d.Name()) {
+		if filepath.Dir(path) == b.dir && slices.ContainsFunc(ignored, func(pattern string) bool {
+			ok, _ := filepath.Match(pattern, d.Name()) // the patterns are good
+			return ok
+		}) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -177,14 +172,30 @@ func modeAndContent(path string, d fs.DirEntry) (string, error) {
 // change something.
 func (b *updateBench) wantsUntouched(t *testing.T, before map[string]string, ignored ...string) {
 	t.Helper()
+	b.wantsOnlyDownloads(t, before, ignored...)
+	for _, call := range b.docker.calls {
+		if isPull(call) {
+			t.Errorf("ran docker %s", call)
+		}
+	}
+}
+
+// wantsOnlyDownloads is wantsUntouched, but docker may have been told to pull images.
+func (b *updateBench) wantsOnlyDownloads(t *testing.T, before map[string]string, ignored ...string) {
+	t.Helper()
 	if after := b.files(t, ignored...); !maps.Equal(before, after) {
 		t.Errorf("the files changed:\n%q\nwant\n%q", after, before)
 	}
 	for _, call := range b.docker.calls {
-		if changesDocker(call) {
+		if changesDocker(call) && !isPull(call) {
 			t.Errorf("ran docker %s", call)
 		}
 	}
+}
+
+func isPull(call string) bool {
+	words := strings.Fields(call)
+	return slices.Contains(words, "pull") && !slices.Contains(words, "--help")
 }
 
 // changesDocker reports whether a docker command does more than look.
@@ -413,7 +424,9 @@ func TestUpdateRefusesWhatComposeCannotRead(t *testing.T) {
 // Its JSON has no name; its YAML starts with nameLine.
 func (b *updateBench) oldComposeReads(nameLine string) {
 	delete(b.docker.outputs, "compose config")
-	services := `"services":{"server":{"image":"` + testImage + `:1.2.3"}}`
+	b.compose.old = true
+	services := `"services":{"db":{"image":"` + oldImages.postgres + `"},"server":{"image":"` + testImage +
+		`:1.2.3","environment":{"DB_DRIVER":"postgres","DB_HOST":"db"}}}`
 	b.docker.outputs["compose config --format json"] = `{"networks":{"default":{"name":"other_default"}},` + services + `}`
 	b.docker.outputs["compose config --format yaml"] = nameLine +
 		"services:\n  server:\n    environment:\n      SETUP_TOKEN: SETUPTOKEN234567\n    image: " + testImage + ":1.2.3\n" +
@@ -520,7 +533,7 @@ func TestUpdateChangesNothingUntilConfirmed(t *testing.T) {
 			b := newUpdateBench(t, from, to)
 			before := b.files(t)
 			b.questions.confirm = func() error {
-				b.wantsUntouched(t, before, testLockName, testStagingName)
+				b.wantsUntouched(t, before, testLockName, testStagingName+"*")
 				return ErrCancelled
 			}
 			if err := b.update(t); !errors.Is(err, ErrCancelled) {

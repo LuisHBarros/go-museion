@@ -28,7 +28,7 @@ and the quality gates pass.
   - Unit tests of `parseRelease`, `compare` (pre-releases), `lockDir` and each refusal, with
     the folder compared before and after.
 
-- [ ] T02 — Check the new files and download the new images
+- [x] T02 — Check the new files and download the new images
 
   Requirements: AC-07
   Depends on: T01
