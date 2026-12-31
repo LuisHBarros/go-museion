@@ -87,7 +87,8 @@ type fakeCompose struct {
 	onPull  func(image string) error
 }
 
-// stagedCheck is what compose found when it was asked about files that the command names.
+// stagedCheck is what compose found when it was asked about files that the command names,
+// with another .env than that of the installation.
 type stagedCheck struct {
 	projectDir string
 	names      []string
@@ -143,7 +144,7 @@ func (c *fakeCompose) config(call composeCommand) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if call.staged {
+	if call.staged && call.envFile != filepath.Join(call.projectDir, envFile) {
 		check, err := newStagedCheck(call)
 		if err != nil {
 			return "", err
@@ -267,10 +268,30 @@ func (call composeCommand) withDefaults(dir string) (composeCommand, error) {
 	if err != nil {
 		return composeCommand{}, err
 	}
-	for name := range strings.SplitSeq(cmp.Or(lastValue(string(env), "COMPOSE_FILE"), composeFile), ":") {
-		call.files = append(call.files, filepath.Join(dir, name))
+	listed := lastValue(string(env), "COMPOSE_FILE")
+	if listed == "" {
+		call.files = append(call.files, filepath.Join(dir, composeFile))
+		// Compose takes the first of these that is there.
+		for _, name := range []string{"compose.override.yml", overrideFile} {
+			if path := filepath.Join(dir, name); exists(path) {
+				call.files = append(call.files, path)
+				break
+			}
+		}
+		return call, nil
+	}
+	for name := range strings.SplitSeq(listed, cmp.Or(lastValue(string(env), "COMPOSE_PATH_SEPARATOR"), ":")) {
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(dir, name)
+		}
+		call.files = append(call.files, name)
 	}
 	return call, nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 var fakeVariable = regexp.MustCompile(`\$\{(\w+)(?::-([^}]*))?\}`)
@@ -314,11 +335,14 @@ func (s fakeService) with(later fakeService) fakeService {
 	return merged
 }
 
-// lastValue is the value of key in the text of a .env. The last line of a key wins.
+var fakeEnvLine = regexp.MustCompile(`^(?:export\s+)?(\w+)\s*[=:]\s*(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$`)
+
+// lastValue is the value of key in the text of a .env, without the quotes, the export and
+// the comment that compose takes. The last line of a key wins.
 func lastValue(env, key string) (value string) {
 	for line := range strings.Lines(env) {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), key+"="); ok {
-			value = v
+		if m := fakeEnvLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil && m[1] == key {
+			value = m[2] + m[3] + m[4]
 		}
 	}
 	return value

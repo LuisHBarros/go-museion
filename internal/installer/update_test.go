@@ -130,7 +130,7 @@ func (b *updateBench) said(err error) string {
 }
 
 // files has the mode and content of all that is in the parent of the installation folder,
-// but for the names in ignored, which are in the installation folder.
+// but for those that match a pattern in ignored, which are in the installation folder.
 func (b *updateBench) files(t *testing.T, ignored ...string) map[string]string {
 	t.Helper()
 	found := map[string]string{}
@@ -138,7 +138,10 @@ func (b *updateBench) files(t *testing.T, ignored ...string) map[string]string {
 		if err != nil {
 			return err
 		}
-		if filepath.Dir(path) == b.dir && slices.Contains(ignored, d.Name()) {
+		if filepath.Dir(path) == b.dir && slices.ContainsFunc(ignored, func(pattern string) bool {
+			ok, _ := filepath.Match(pattern, d.Name()) // the patterns are good
+			return ok
+		}) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -530,7 +533,7 @@ func TestUpdateChangesNothingUntilConfirmed(t *testing.T) {
 			b := newUpdateBench(t, from, to)
 			before := b.files(t)
 			b.questions.confirm = func() error {
-				b.wantsUntouched(t, before, testLockName, testStagingName)
+				b.wantsUntouched(t, before, testLockName, testStagingName+"*")
 				return ErrCancelled
 			}
 			if err := b.update(t); !errors.Is(err, ErrCancelled) {

@@ -116,27 +116,130 @@ func TestUpdateChecksTheNewFiles(t *testing.T) {
 	}
 }
 
-// An update that was killed leaves its staging folder.
-func TestUpdateReplacesAnOldStagingFolder(t *testing.T) {
-	b := newUpdateBench(t, "1.2.3", "1.3.0")
-	before := b.files(t)
-	staging := filepath.Join(b.dir, testStagingName)
-	if err := os.Mkdir(staging, 0o755); err != nil {
+// A folder that was there before the update is not of this update, whatever its name: the
+// server can have its database in it.
+func TestUpdateKeepsFoldersOfOthers(t *testing.T) {
+	outcomes := map[string]struct {
+		prepare func(b *updateBench)
+		want    func(err error) bool
+	}{
+		"answered no": {
+			func(b *updateBench) { b.questions.confirm = func() error { return ErrCancelled } },
+			func(err error) bool { return errors.Is(err, ErrCancelled) },
+		},
+		"downloaded": {func(*updateBench) {}, func(err error) bool { return err != nil }}, // until T04
+		"refused": {
+			func(b *updateBench) { b.in.opts.Compose = releaseFiles("new", releaseImages{postgres: "postgres:19"}) },
+			func(err error) bool { return err != nil && strings.Contains(err.Error(), "postgres:19") },
+		},
+		"a file is missing": {
+			func(b *updateBench) { b.in.opts.Compose = fstest.MapFS{} },
+			func(err error) bool { return err != nil && !errors.Is(err, ErrCancelled) },
+		},
+	}
+	for name, tc := range outcomes {
+		t.Run(name, func(t *testing.T) {
+			b := downloadCase{}.bench(t)
+			for path, content := range map[string]string{
+				"museion.db": "SQLite format 3", "books/one.epub": "a book",
+				composeFile: "of another update", envFile: "of another update",
+			} {
+				path = filepath.Join(b.dir, testStagingName, path)
+				if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(content), 0o644)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tc.prepare(b)
+			before := b.files(t)
+			if err := b.update(t); !tc.want(err) {
+				t.Errorf("update = %v", err)
+			}
+			b.wantsOnlyDownloads(t, before)
+		})
+	}
+}
+
+// listLines are ways to list the files in names, of the installation in dir, that compose
+// 2.17.0 and 5.8.1 read the same.
+func listLines(dir string, names ...string) map[string]string {
+	list := strings.Join(names, ":")
+	return map[string]string{
+		"double quotes":   `COMPOSE_FILE="` + list + `"`,
+		"single quotes":   `COMPOSE_FILE='` + list + `' # mine`,
+		"comment":         "COMPOSE_FILE=" + list + " # mine",
+		"export":          "export COMPOSE_FILE=" + list,
+		"colon":           "COMPOSE_FILE: " + list,
+		"spaces":          "COMPOSE_FILE = " + list,
+		"separator":       "COMPOSE_PATH_SEPARATOR=,\nCOMPOSE_FILE=" + strings.Join(names, ","),
+		"dot":             "COMPOSE_FILE=./" + strings.Join(names, ":./"),
+		"through parent":  "COMPOSE_FILE=../" + filepath.Base(dir) + "/" + strings.Join(names, ":../"+filepath.Base(dir)+"/"),
+		"absolute":        "COMPOSE_FILE=" + dir + "/" + strings.Join(names, ":"+dir+"/"),
+		"quotes with dot": `export COMPOSE_FILE="./` + strings.Join(names, ":./") + `" # mine`,
+	}
+}
+
+// listsFiles puts a line of listLines in .env in place of that of the installer.
+func (b *updateBench) listsFiles(t *testing.T, line string) {
+	t.Helper()
+	env, err := os.ReadFile(filepath.Join(b.dir, envFile))
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{composeFile, rustfsFile, envFile} {
-		if err := os.WriteFile(filepath.Join(staging, name), []byte("of another update\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	lines := slices.DeleteFunc(strings.Split(strings.TrimSpace(string(env)), "\n"), func(line string) bool {
+		return strings.HasPrefix(line, "COMPOSE_FILE=")
+	})
+	if err := writeFile(b.dir, envFile, []byte(strings.Join(append(lines, line), "\n")+"\n")); err != nil {
+		t.Fatal(err)
 	}
-	b.questions.confirm = func() error {
-		b.wantsStaged(t, composeFile, postgresFile)
-		return ErrCancelled
+}
+
+func TestUpdateChecksTheFilesThatComposeReads(t *testing.T) {
+	for name := range listLines("") {
+		t.Run(name, func(t *testing.T) {
+			b := downloadCase{override: map[string]fakeService{"proxy": {Image: "caddy:2"}}}.bench(t)
+			b.listsFiles(t, listLines(b.dir, composeFile, postgresFile, overrideFile)[name])
+			before := b.files(t)
+			b.questions.confirm = func() error {
+				b.wantsStaged(t, composeFile, postgresFile, overrideFile)
+				return ErrCancelled
+			}
+			if err := b.update(t); !errors.Is(err, ErrCancelled) {
+				t.Errorf("update = %v, want ErrCancelled", err)
+			}
+			b.wantsUntouched(t, before)
+		})
 	}
-	if err := b.update(t); !errors.Is(err, ErrCancelled) {
-		t.Errorf("update = %v, want ErrCancelled", err)
+}
+
+// Without COMPOSE_FILE, compose finds the override itself, and one that ends in .yml first.
+func TestUpdateChecksTheFilesThatComposeFinds(t *testing.T) {
+	for name, overrides := range map[string][]string{
+		"no override": nil, "yaml": {overrideFile}, "yml": {"compose.override.yml"},
+		"both": {"compose.override.yml", overrideFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := downloadCase{answers: useSQLite}.bench(t)
+			b.setEnv(t, "COMPOSE_FILE", "")
+			images := []string{testNewImage}
+			for i, file := range overrides {
+				image := file + ":1"
+				if i == 0 {
+					images = []string{image, testNewImage}
+				}
+				project := fakeProject{Services: map[string]fakeService{"proxy": {Image: image}}}
+				if err := writeFile(b.dir, file, []byte(project.text())); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := b.files(t)
+			err := b.update(t)
+			slices.Sort(b.compose.pulled)
+			if !slices.Equal(b.compose.pulled, images) {
+				t.Errorf("downloaded %q, want %q; update = %v", b.compose.pulled, images, err)
+			}
+			b.wantsOnlyDownloads(t, before)
+		})
 	}
-	b.wantsUntouched(t, before)
 }
 
 // The message of compose can quote a secret, which updateWith looks for in the output.
@@ -202,6 +305,37 @@ func TestUpdateRefusesAnotherMajorDatabase(t *testing.T) {
 					b.in.opts.Compose = releaseFiles("new", tc.images)
 				},
 			}.run(t)
+		})
+	}
+}
+
+// The file of the database is that of the installer also if .env names it in another way.
+func TestUpdateRefusesAnotherMajorDatabaseWrittenByHand(t *testing.T) {
+	for name := range listLines("") {
+		t.Run(name, func(t *testing.T) {
+			refusalCase{
+				from: "1.2.3", to: "1.3.0", want: []string{oldImages.postgres, "postgres:19-alpine", testManualSteps},
+				prepare: func(t *testing.T, b *updateBench) {
+					b.listsFiles(t, listLines(b.dir, composeFile, postgresFile)[name])
+					b.in.opts.Compose = releaseFiles("new", releaseImages{postgres: "postgres:19-alpine"})
+				},
+			}.run(t)
+		})
+	}
+}
+
+func TestUpdateDownloadsRustFSWrittenByHand(t *testing.T) {
+	for name := range listLines("") {
+		t.Run(name, func(t *testing.T) {
+			b := downloadCase{answers: useRustFS}.bench(t)
+			b.listsFiles(t, listLines(b.dir, composeFile, rustfsFile)[name])
+			before := b.files(t)
+			err := b.update(t)
+			slices.Sort(b.compose.pulled)
+			if want := []string{testNewImage, newImages.rustfs}; !slices.Equal(b.compose.pulled, want) {
+				t.Errorf("downloaded %q, want %q; update = %v", b.compose.pulled, want, err)
+			}
+			b.wantsOnlyDownloads(t, before)
 		})
 	}
 }
@@ -312,7 +446,7 @@ func TestUpdateDownloadsTheNewImages(t *testing.T) {
 				if len(b.questions.confirmed) != 1 {
 					t.Errorf("downloads %s after the confirmations %q, want one", image, b.questions.confirmed)
 				}
-				b.wantsOnlyDownloads(t, before, testLockName, testStagingName)
+				b.wantsOnlyDownloads(t, before, testLockName, testStagingName+"*")
 				return nil
 			}
 			err := b.update(t)
