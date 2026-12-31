@@ -274,41 +274,56 @@ var overrideFiles = []string{
 	"compose.override.yml", overrideFile, "docker-compose.override.yml", "docker-compose.override.yaml",
 }
 
-// listProbe is a compose file that makes compose say what .env has. JSON is YAML too.
-const listProbe = `{"services": {"probe": {"image": "probe", "environment": {
-	"FILES": "${COMPOSE_FILE:-}", "SEPARATOR": "${COMPOSE_PATH_SEPARATOR:-}"}}}}`
+// probeFile is the name of the file that expand writes.
+const probeFile = "probe.yaml"
 
-// composeFiles are the paths of the compose files that up reads in d.dir, in their order.
-// Only compose knows all the ways to write .env, so it is asked, with a file in the folder
-// scratch.
-func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, error) {
-	const name = "probe.yaml"
-	if err := writeFile(scratch, name, []byte(listProbe)); err != nil {
+// expand fills the variables in values as compose does in a file of the installation. Only
+// compose knows all the ways to write .env, so it is asked, with a file in the folder
+// scratch. The error has no message of compose, as in errConfig.
+func (d docker) expand(ctx context.Context, scratch string, values map[string]string) (map[string]string, error) {
+	type service struct {
+		Image       string            `json:"image"`
+		Environment map[string]string `json:"environment"`
+	}
+	type project struct {
+		Services map[string]service `json:"services"`
+	}
+	// JSON is YAML too.
+	data, err := json.Marshal(project{map[string]service{"probe": {"probe", values}}})
+	if err != nil {
+		return nil, fmt.Errorf("ask docker compose for variables: %w", err)
+	}
+	if err := writeFile(scratch, probeFile, data); err != nil {
 		return nil, err
 	}
 	d.files = []string{
-		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, name),
+		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, probeFile),
 	}
 	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
-	var read struct {
-		Services struct {
-			Probe struct {
-				Environment struct{ Files, Separator string }
-			}
-		}
-	}
+	var read project
 	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
-		// Without the message of compose, as in errConfig.
-		return nil, errors.New("docker compose cannot tell which files COMPOSE_FILE in .env lists")
+		return nil, errors.New("docker compose cannot fill in the variables of .env")
 	}
-	listed := read.Services.Probe.Environment
-	if listed.Files == "" {
+	expanded := map[string]string{}
+	for key, value := range read.Services["probe"].Environment {
+		expanded[key] = strings.ReplaceAll(value, "$$", "$") // compose escapes it
+	}
+	return expanded, nil
+}
+
+// composeFiles are the paths of the compose files that up reads in d.dir, in their order.
+func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, error) {
+	listed, err := d.expand(ctx, scratch, map[string]string{
+		"FILES": "${COMPOSE_FILE:-}", "SEPARATOR": "${COMPOSE_PATH_SEPARATOR:-}",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read COMPOSE_FILE: %w", err)
+	}
+	if listed["FILES"] == "" {
 		return d.defaultFiles(), nil
 	}
 	var paths []string
-	// Compose writes a $ of a value as $$.
-	for _, path := range strings.Split(strings.ReplaceAll(listed.Files, "$$", "$"),
-		cmp.Or(listed.Separator, string(os.PathListSeparator))) {
+	for _, path := range strings.Split(listed["FILES"], cmp.Or(listed["SEPARATOR"], string(os.PathListSeparator))) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(d.dir, path)
 		}

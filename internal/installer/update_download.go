@@ -10,28 +10,8 @@ import (
 	"slices"
 )
 
-// stagingPattern names the folder, in the installation folder, that has the files of the new
-// version until they replace those of the installation. Each update makes its own, because a
-// folder that is there already can be of the owner, such as the data of the server.
-const stagingPattern = ".museion-update-*"
-
 // museionServices are the services that run the image of museion.
 var museionServices = []string{"server", "migrate"}
-
-// makeStaging makes the staging folder of this update in dir. Its .env gets the secrets.
-// remove removes that folder and nothing else.
-func makeStaging(dir string) (staging string, remove func() error, err error) {
-	staging, err = os.MkdirTemp(dir, stagingPattern)
-	if err != nil {
-		return "", nil, fmt.Errorf("create the folder for the new files: %w", err)
-	}
-	return staging, func() error {
-		if err := os.RemoveAll(staging); err != nil {
-			return fmt.Errorf("remove the folder of the new files: %w", err)
-		}
-		return nil
-	}, nil
-}
 
 // stage writes the compose files that the installation uses, as the new version has them,
 // and its .env with the new version to the folder staging. The docker that it returns reads
@@ -55,6 +35,8 @@ func (in *installer) stage(ctx context.Context, d docker, staging string) (docke
 				return docker{}, err
 			}
 			path = filepath.Join(staging, name)
+		} else if err := d.checkOwnerFile(ctx, staging, path); err != nil {
+			return docker{}, err
 		}
 		flags = append(flags, "-f", path)
 	}

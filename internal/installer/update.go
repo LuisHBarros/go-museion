@@ -84,11 +84,11 @@ func (in *installer) updateFolder(ctx context.Context) error {
 // updateFrom updates the installation of d, which has version from and the configuration
 // current.
 func (in *installer) updateFrom(ctx context.Context, d docker, from string, current composeConfig) (err error) {
-	staging, remove, err := makeStaging(d.dir)
+	staging, err := makeStaging(d.dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w; nothing was changed", err)
 	}
-	defer func() { err = errors.Join(err, remove()) }()
+	defer func() { err = errors.Join(err, removeStaging(d.dir)) }()
 	staged, err := in.stage(ctx, d, staging)
 	if err != nil {
 		return fmt.Errorf("could not prepare the files of version %s: %w; %s", in.opts.Version, err, byHand)
