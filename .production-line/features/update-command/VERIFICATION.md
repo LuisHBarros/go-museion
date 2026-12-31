@@ -2,6 +2,126 @@
 
 - Project: go-museion
 - Feature: update-command
+- Branch: feature/update-command-zsh (pull request LuisHBarros/go-museion#52, base feature/update-command at 00a4ce965b2a380519aceed170ca922c72f78bf0)
+- Stage: 7, verification
+- Reviewed commit: 0c9bdf6e14f7fdf56cfca4e3c8fa225ee7a2d941
+- Previously verified commit: 1eafd2312ae23bd0b497cce42588912f05c22e3c (that report and the one before it are kept at the end)
+- Verified commit: 3b205f1fe99a8314f9186e2a54c90044c0ee0218
+- Executed: listed under "What ran at 3b205f1"
+- Inspection only: listed under "Read, not run" and "Not checked"
+- Checkout: this worktree detached at 3b205f1; all runs used throwaway clones and folders under `/tmp/s7c.xp56`
+
+## Statuses
+
+| Item | Before (00a4ce9) | At 3b205f1 |
+| --- | --- | --- |
+| V-02 (approved) | reproduced | RESOLVED |
+| V-03 (approved) | reproduced | RESOLVED |
+| V-04 (approved) | corrected already in 00a4ce9 | RESOLVED |
+| V-05 (new) | present, older than this branch | open, decision PENDING |
+
+The decisions were recorded by the owner in 00a4ce9. None was changed or added here. R-016, R-017, V-01 and R-018 keep the statuses of the report below; 3b205f1 changes no text of theirs apart from comments leaving the go-back blocks.
+
+## What ran at 3b205f1
+
+- `.production-line/check.sh` in a clone: exit 0. Total Go coverage 93.8%, 39 web unit tests passed, `manual-check` passed ("78 routes agree"). The log also has Biome warnings and infos.
+- `go test ./internal/installer -run TestCommandsForOwnersHaveNoComments`: failed at f99a138 (test without the fix) for the comments in the README and go-back blocks, passed at 3b205f1. With a comment put into the README block, or into the upgrade block of `deployment.md` or of each manual language, it failed (five mutations).
+- The go-back blocks of `deployment.md`, from 00a4ce9 and from 3b205f1, typed into `zsh -f -i` on a terminal against real Docker, for SQLite, PostgreSQL and MySQL, each in its own Compose project with the local image `go-museion:install-test`. The backup was made by hand, and a marker table told the backup from the newer data. Only the path after `cd` was replaced. Also SQLite at 3b205f1 in `bash --norc -i` and `sh -i`.
+- The README install block from 00a4ce9 and 3b205f1 in `zsh -f -i`, `bash --norc -i` and `sh -i`, for amd64 and arm64, with the real `curl`, `file://` downloads and programs that only print their name.
+- The five go-back blocks and the README block of 00a4ce9, with their comments removed, are line for line those of 3b205f1.
+- The Restore blocks of `backup.md` (V-05), in zsh and bash, in isolated Compose projects.
+- `git diff --check 00a4ce9 3b205f1`: clean.
+- From GitHub and CI, not run here: `gh pr view 52` showed head 3b205f1, `OPEN`, `MERGEABLE` and `CLEAN`, every check successful and `loadtest` skipped. The Codex review is of 3b205f1 and lists no findings.
+
+The containers, volumes and networks of these runs were removed. The `museion` project that was already running on this machine was not touched.
+
+## Read, not run
+
+- `production-line.md`, `prompts/7-verification.md`, the fix-verification skill, `scripts/artifacts.sh`, `PROJECT.md` (APPROVED), `REVIEW.md`, FIX-001 and FIX-002 in `TASKS.md`.
+- The diff and messages of 00a4ce9, f99a138 and 3b205f1, the PR description, `compose.yaml`, `compose.rustfs.yaml`, `backup.md`.
+
+## V-02 — The go-back commands fail in zsh
+
+Status: RESOLVED
+
+Evidence:
+- At 00a4ce9, zsh: the stop block and the database block failed for all three databases and the newer data stayed (run).
+- At 3b205f1, zsh: both blocks exit 0 for all three, only the backup's data is left, and `docker compose up -d --wait` succeeds (run). SQLite also in bash and sh.
+- The words of the removed comments are now in the text above the blocks, including what `db` is for and why the journal files are removed (read).
+
+Regression test: `internal/installer/commands_text_test.go` fails without the fix for the reported reason (run). It checks for comments in the named sections, not that the commands work.
+
+Remaining risks: V-05. The backup was not made by a real `museion update`.
+
+## V-03 — The install block of the README has a comment after `curl`
+
+Status: RESOLVED
+
+Evidence:
+- At 00a4ce9, zsh printed `curl: (3)` and two `curl: (6)` errors for `#`, `or` and `museion-linux-arm64` (run).
+- At 3b205f1, no error in the three shells, and the right program ran for amd64 and for arm64 with the name replaced in every line, as the new sentence says (run).
+
+Regression test: the same test fails at f99a138 for this comment (run).
+
+Remaining risks: there is no release yet, so no real download or checksum.
+
+## V-04 — The proposed correction of FIX-002 quotes the line that caused R-018
+
+Status: RESOLVED
+
+Evidence:
+- 00a4ce9 changed the text of FIX-002 to `bin=museion-linux-amd64` without a comment, with the arm64 value in the sentence above the block (read). This is what 1eafd23 delivers.
+
+Regression test: none, a task text.
+
+Remaining risks: none.
+
+## New defects
+
+None introduced by f99a138 or 3b205f1. One older defect was confirmed.
+
+### V-05 — The Restore steps fail in zsh on a new machine
+
+- Severity: P2
+- Decision: PENDING
+- File: `docs/reference/backup.md:62` and `:122` (from 51899d7; the file is the same on master)
+
+**Scenario** — An owner whose zsh has comments off restores on a new machine, or after `docker compose down`, and pastes the block. `docker compose create server   # makes the volume on a new machine` passes `#` as a service name and creates nothing. `ps -aq` is then empty and nothing is unpacked. Line 122 does the same for RustFS, and its block goes on to `docker compose up -d`.
+
+**Evidence** — Run in isolated projects, with a marker file in the backup:
+- Line 62, zsh, new machine: `no such service: #`, then `volumes-from specification cannot be an empty string`, exit 125. After `docker compose up -d` the marker was absent.
+- Line 122, zsh, new machine: the same two errors, then RustFS and the server started and the block ended with status 0. The volume did not have the marker.
+- bash, new machine: both restored the marker.
+- zsh, existing containers (line 62): `no such service: #`, and the marker was restored all the same.
+
+**Impact** — The documented restore does not restore the files when it is needed most. The errors are printed and the archive is not changed, so the data is not lost. But the server can then run with an empty library, and with RustFS the last status reads as success. `backup.md:56` says to try the restore on another machine, which is this case.
+
+**Possible correction** — Move both comments into the text and add `## Restore` and `## Backing up RustFS` to the new test.
+
+Related, same cause, lower effect: in the Backup section the `grep` lines (`:31`, `:38`) end in a comment, so zsh reports each word as a missing file and exits 2, although the line that was looked for is printed (run for one). The `# PostgreSQL` and `# MySQL` lines only print "command not found" (seen in the go-back runs at 00a4ce9).
+
+## Not checked
+
+- A real `museion update` followed by going back, and going back with a changed `DB_NAME`, a `compose.override.yaml` or files under `outside/`.
+- The PostgreSQL and MySQL dump-loading blocks of `backup.md`, and restoring a real library. The restore runs used a marker file.
+- A real arm64 machine, a real release download, fish, and zsh with a user's own configuration.
+- `make install-test`, `make smoke`, browser, dialect and S3 tests locally (CI only).
+- Comments in the other blocks that the PR description names (`development.md`, `routes.md`, compose and proxy sections, other README steps).
+
+Note, not a finding: f99a138 and 3b205f1 carry the trailer `update-command/FIX-002`, while `TASKS.md` has no task for V-02 or V-03; the owner's approval of these findings is in 00a4ce9.
+
+## Recommendation
+
+APPROVE — merge PR 52 into feature/update-command: V-02, V-03 and V-04 are resolved, and the two commits introduced no defect. V-05 is older than this branch and waits for a decision; because going back and restoring are what an owner does after a failure, it is worth correcting before a release. This is a recommendation only: nothing was approved, merged, committed or pushed.
+
+---
+
+## Earlier report, at 1eafd23 and before it (kept unchanged except for heading levels)
+
+## Verification — update-command
+
+- Project: go-museion
+- Feature: update-command
 - Branch: feature/update-command-fixes (pull request LuisHBarros/go-museion#51, base feature/update-command at e3ce04a34a2868fa43ba1fcacac1f1b341594ec0)
 - Stage: 7, verification
 - Reviewed commit: 0c9bdf6e14f7fdf56cfca4e3c8fa225ee7a2d941
@@ -11,7 +131,7 @@
 - Inspection only: listed under "Read, not run" and "Not checked"
 - Checkout: this worktree stayed detached at fe56630; 1eafd23 was tested in throwaway clones under `/tmp/s7b.jsg5`
 
-## Statuses
+### Statuses
 
 | Item | At fe56630 | At 1eafd23 |
 | --- | --- | --- |
@@ -22,7 +142,7 @@
 
 V-01 and R-018 are not findings of `REVIEW.md` on this revision. V-01 comes from the earlier verification; R-018 is named only in the description of PR 51 and was taken from there. Neither has a recorded decision, and none is given here.
 
-## What ran at 1eafd23
+### What ran at 1eafd23
 
 - `.production-line/check.sh` in a clone: exit 0. Total Go coverage 93.7%, 39 web unit tests passed, `manual-check` passed. The log also has Biome warnings and infos.
 - `scripts/release-notes_test.sh`: exit 0 at fe56630 (old test), exit 1 at fac1b75 (new test, old script) and at 263b6a4, both for "want commands without a comment", exit 0 at 1eafd23.
@@ -34,12 +154,12 @@ V-01 and R-018 are not findings of `REVIEW.md` on this revision. V-01 comes from
 - `git diff --check fe56630 1eafd23`: clean. `git diff fe56630 1eafd23` has no Go, web or compose file.
 - From CI, not run here: `gh pr view 51` showed head 1eafd23, `MERGEABLE` and `CLEAN`, every check successful and `loadtest` skipped.
 
-## Read, not run
+### Read, not run
 
 - `production-line.md`, `prompts/7-verification.md`, the fix-verification skill, `scripts/artifacts.sh`, `PROJECT.md` (APPROVED), `REVIEW.md`, `TASKS.md`.
 - The diff and messages of 263b6a4, fac1b75 and 1eafd23, the PR description, `deleteFiles`, the scanner's `addFile`, and `storage.md` and `ingest.md` on deleted books.
 
-## V-01 — The go-back text and scanned books
+### V-01 — The go-back text and scanned books
 
 Status: RESOLVED
 
@@ -53,7 +173,7 @@ Regression test: none, as approved (documentation).
 
 Remaining risks: none found. Only SQLite and local storage were run.
 
-## The upgrade commands in zsh — R-018
+### The upgrade commands in zsh — R-018
 
 Status: RESOLVED
 
@@ -67,11 +187,11 @@ Regression test: `scripts/release-notes_test.sh` fails without the fix for the r
 
 Remaining risks: V-02, V-03.
 
-## New findings
+### New findings
 
 V-02 and V-03 are older than the three new commits. V-04 is a task text that 1eafd23 left behind.
 
-### V-02 — The go-back commands fail in zsh
+#### V-02 — The go-back commands fail in zsh
 
 - Severity: P2
 - Decision: APPROVED
@@ -85,7 +205,7 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 
 **Possible correction** — Move the comments out of the blocks, and test it for these blocks too.
 
-### V-03 — The install block of the README has a comment after `curl`
+#### V-03 — The install block of the README has a comment after `curl`
 
 - Severity: P3
 - Decision: APPROVED
@@ -97,7 +217,7 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 
 **Impact** — Error messages on a new owner's first command; the installation still goes on. With network, `or` and `museion-linux-arm64` are looked up as host names.
 
-### V-04 — The proposed correction of FIX-002 still quotes the line that caused R-018
+#### V-04 — The proposed correction of FIX-002 still quotes the line that caused R-018
 
 - Severity: P3
 - Decision: APPROVED
@@ -109,7 +229,7 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 
 **Possible correction** — The person updates the text. Related, for the person to confirm: 263b6a4 changed an acceptance criterion in `TASKS.md`, while stage 6 may change only the box of a task. The new criterion is correct, but nothing in the files says that a person approved it.
 
-## Not checked
+### Not checked
 
 - A real `museion update` followed by going back, and the go-back blocks with real Docker. The PostgreSQL and MySQL go-back blocks were not run.
 - PostgreSQL, MySQL, S3 and RustFS by hand; `make install-test`, `make smoke` and browser tests locally (CI only).
@@ -117,15 +237,15 @@ V-02 and V-03 are older than the three new commits. V-04 is a task text that 1ea
 - The other shell blocks of the docs with comments, such as those of `backup.md` and the compose commands of `deployment.md`; they are outside this fix.
 - The Codex review on PR 51 is of fe56630, not of 1eafd23.
 
-## Recommendation
+### Recommendation
 
 APPROVE — merge PR 51 into feature/update-command: R-016, R-017, V-01 and R-018 as reported are resolved, and the three new commits introduced no defect that has to be corrected. V-02 is older than these commits and waits for a decision; it is worth correcting before the feature is released. This is a recommendation only: nothing was approved, merged, committed or pushed.
 
 ---
 
-## Earlier report, at fe56630 (kept unchanged except for heading levels)
+### Earlier report, at fe56630 (kept unchanged except for heading levels)
 
-### Verification — update-command
+#### Verification — update-command
 
 - Project: go-museion
 - Feature: update-command
@@ -136,7 +256,7 @@ APPROVE — merge PR 51 into feature/update-command: R-016, R-017, V-01 and R-01
 - Executed: listed under "What ran"
 - Inspection only: listed under "Not checked"
 
-#### What ran
+##### What ran
 
 All runs used throwaway clones and data under `/tmp/s7.4tBSWm`.
 
@@ -147,14 +267,14 @@ All runs used throwaway clones and data under `/tmp/s7.4tBSWm`.
 - `git diff --check e3ce04a fe56630`: clean.
 - From CI, not run here: `gh pr view 51` showed head fe56630, every check successful and `loadtest` skipped.
 
-#### What was read
+##### What was read
 
 - `production-line.md`, `prompts/7-verification.md`, the fix-verification skill, `scripts/artifacts.sh`, the verification template and example.
 - `PROJECT.md` (APPROVED) and its agent instructions: `docs/reference/README.md`, "Changing the code" in `development.md`, and the pages for this area (`deployment.md` around the upgrade and go-back steps, `backup.md`, `storage.md`, `ingest.md`).
 - `PLAN.md`, `TASKS.md`, `REVIEW.md`, the diff e3ce04a..fe56630 and its three commits.
 - `internal/modules/library/delete.go`, the import path in `internal/modules/ingest/service.go` and `scanner.go`.
 
-#### Not checked
+##### Not checked
 
 - The go-back shell blocks with Docker, and a real `museion update` followed by going back. The reproduction replaced the SQLite file directly.
 - PostgreSQL, MySQL, S3 and RustFS, by hand. The reproduction used only SQLite and local storage.
@@ -162,7 +282,7 @@ All runs used throwaway clones and data under `/tmp/s7.4tBSWm`.
 - `make install-test`, `make smoke` and the browser tests, apart from the CI results above.
 - A run of `release-notes.sh` for a published release.
 
-#### R-016 — The go-back steps say that deleted books do not come back
+##### R-016 — The go-back steps say that deleted books do not come back
 
 Status: RESOLVED
 
@@ -180,7 +300,7 @@ Regression test:
 Remaining risks:
 - V-01: an owner with scan folders may not see that scanned books are affected.
 
-#### R-017 — The upgrade commands run only the amd64 program
+##### R-017 — The upgrade commands run only the amd64 program
 
 Status: RESOLVED
 
@@ -196,11 +316,11 @@ Regression test:
 Remaining risks:
 - none
 
-#### New defects
+##### New defects
 
 No defect introduced by the fixes: no sentence that they added was found to be false. One gap is left in the wording of FIX-001 and in its criterion.
 
-##### V-01 — The go-back text does not say that scanned books also stop opening
+###### V-01 — The go-back text does not say that scanned books also stop opening
 
 - Severity: P3
 - Decision: APPROVED
@@ -218,6 +338,6 @@ No defect introduced by the fixes: no sentence that they added was found to be f
 
 **Possible correction** — Name scanned books beside uploaded ones, and say that a new scan does not put the file back. The criterion in `TASKS.md` needs the same correction, by the person. A changed `deployment.md` would need its anchor and wording checked again.
 
-#### Recommendation
+##### Recommendation
 
 APPROVE — R-016 and R-017 are resolved and the fixes made no false statement or code change that has to be corrected. V-01 is a P3 gap in the wording that waits for the owner's decision; it is worth correcting before a release if scan folders are in use.
