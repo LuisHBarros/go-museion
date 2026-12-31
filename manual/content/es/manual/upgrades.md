@@ -1,6 +1,6 @@
 # Actualizar
 
-Salió una versión nueva. Haz una copia, descárgala y revisa que todo esté bien. Si no lo está, puedes volver atrás.
+Salió una versión nueva. Haz una copia, instala la versión y revisa que todo esté bien. Si no lo está, puedes volver atrás.
 
 Lee primero las notas de la [versión](https://github.com/LuisHBarros/go-museion/releases), y las de las que te saltaste. Solo la última versión recibe correcciones.
 
@@ -8,9 +8,25 @@ Lee primero las notas de la [versión](https://github.com/LuisHBarros/go-museion
 
 Siempre, y antes que nada. Consulta [Copia de seguridad](backup.md).
 
+## Con el instalador
+
+¿Montaste tu biblioteca con `museion install`? Entonces su programa también la actualiza. En la máquina del servidor, descarga el de la versión nueva y ejecútalo:
+
+```sh
+url=https://github.com/LuisHBarros/go-museion/releases/latest/download
+curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+  sha256sum -c --ignore-missing SHA256SUMS &&
+  chmod +x museion-linux-amd64 &&
+  ./museion-linux-amd64 update
+```
+
+Pregunta cuál es la carpeta y no cambia nada hasta que confirmas. Después copia la base de datos a `update-backups`, en esa carpeta, y arranca la versión nueva. No copia los libros, ni una base de datos que esté en un servidor tuyo.
+
+Si se detiene a medias, ejecútalo otra vez. Los detalles están en [Actualizaciones](../../../../docs/reference/deployment.md#with-museion-update).
+
 ## Descarga y arranca
 
-En la carpeta donde está `compose.yaml`:
+Esto es para una biblioteca que montaste a mano. En la carpeta donde está `compose.yaml`:
 
 ```sh
 docker compose pull && docker compose up -d
@@ -35,11 +51,13 @@ Si no eliges, recibes `latest`. Está bien para probar, y da sorpresas en una bi
 MUSEION_VERSION=1.4.2
 ```
 
-Una versión completa nunca se mueve. Para actualizar, cambia el número, descarga y arranca. Una corta, como `1.4`, sigue sus versiones de parche. Antes de la 1.0, una versión menor nueva puede romper programas que usan la API.
+Una versión completa nunca se mueve. Para actualizar, cambia el número, descarga y arranca. El instalador fija la versión por ti, y `museion update` la cambia. Una corta, como `1.4`, sigue sus versiones de parche. Antes de la 1.0, una versión menor nueva puede romper programas que usan la API.
 
 ## Vuelve atrás
 
-Lo más seguro es [restaurar](../../../../docs/reference/backup.md#restore) la copia de antes de actualizar, con el `MUSEION_VERSION` anterior. Pierdes lo que pasó desde entonces.
+Después de `museion update`, vuelve a poner la copia que hizo: [estos pasos](../../../../docs/reference/deployment.md#go-back-with-the-backup-of-an-update) tienen todos los comandos.
+
+Después de actualizar a mano, lo más seguro es [restaurar](../../../../docs/reference/backup.md#restore) la copia de antes, con el `MUSEION_VERSION` anterior. De las dos formas, pierdes lo que pasó desde entonces.
 
 La otra vía revierte los cambios que la versión nueva hizo en la base de datos y elimina lo que añadieron. Debe hacerse **antes** de cambiar `MUSEION_VERSION`, porque solo la versión nueva sabe cómo. Sigue [Actualizaciones](../../../../docs/reference/deployment.md#upgrades) al pie de la letra.
 

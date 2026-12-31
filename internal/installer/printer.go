@@ -160,11 +160,9 @@ func (p *printer) done(a answers, s3Problem string) {
   docker compose stop             # stop it
   docker compose up -d            # start it again
 
-To upgrade: back up, set MUSEION_VERSION in .env to the new version, and replace
-compose.yaml, and whichever of compose.postgres.yaml, compose.mysql.yaml and
-compose.rustfs.yaml the folder has, by those of the new release. Never replace
-compose.override.yaml. Then
-  docker compose pull && docker compose up -d
+To upgrade, download the program of the newer release and run its command update
+(museion update) with this folder. How to do that, and how to go back, is at
+  ` + readme + `/deployment.md#upgrades
 The documentation, with the backup guide and the TLS section, is at
   ` + readme)
 }
