@@ -313,6 +313,10 @@ func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
 			overrideFile:  "include:\n  - path: own/db.yaml\n    project_directory: .\n",
 			"own/db.yaml": extends("compose.postgres.yaml"),
 		},
+		"a path with spaces": {
+			overrideFile: "include:\n  - path: my files/db.yaml\n", "my files/db.yaml": "include:\n  - path: ../my files/pg.yaml # mine\n",
+			"my files/pg.yaml": "services: {db: {extends: {file: ../my files/../compose.postgres.yaml, service: db}}}\n",
+		},
 		// Its variables can come from another file than .env.
 		"another file with variables": {
 			overrideFile: "include: [own/db.yaml]\n", "own/db.yaml": "include: ['../compose.${KIND}.yaml']\n",
