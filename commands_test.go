@@ -161,6 +161,33 @@ func TestInstallWithoutTerminal(t *testing.T) {
 	}
 }
 
+func TestUsageNamesUpdate(t *testing.T) {
+	for _, args := range [][]string{{"serve"}, {"update", "extra"}} {
+		code, out := runServer(t, args)
+		if code != 2 || !strings.Contains(out, " | install | update | healthcheck | version]") {
+			t.Errorf("%v: exit code %d, want 2 and a usage with update; output:\n%s", args, code, out)
+		}
+	}
+}
+
+// As the installer, an update needs a terminal, and says so as plain text.
+func TestUpdateWithoutTerminal(t *testing.T) {
+	code, out := runServer(t, []string{"update"}, "TERM=dumb", "HOME="+t.TempDir())
+	if code != 1 || !strings.Contains(out, "\nthe installer needs a terminal") || strings.Contains(out, "museion failed") {
+		t.Errorf("update: exit code %d, want 1 and a plain line; output:\n%s", code, out)
+	}
+	if !strings.Contains(out, "Update museion to edge") {
+		t.Errorf("update does not say its version as an image tag; output:\n%s", out)
+	}
+	// Also here, so that the coverage counts it. The input of a test is empty.
+	t.Setenv("TERM", "dumb")
+	t.Setenv("HOME", t.TempDir())
+	err := command([]string{"update"})
+	if _, ok := errors.AsType[installError](err); !ok || !strings.Contains(err.Error(), "needs a terminal") {
+		t.Errorf("command update = %v, want an installError about the terminal", err)
+	}
+}
+
 func TestImageTag(t *testing.T) {
 	for version, want := range map[string]string{"dev": "edge", "v0.1.0": "0.1.0", "0.1.0": "0.1.0", "edge": "edge"} {
 		if got := imageTag(version); got != want {

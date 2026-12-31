@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"log/slog"
 	"net"
@@ -22,8 +23,13 @@ import (
 // how a real process starts and stops.
 const runMainEnv = "MUSEION_TEST_RUN_MAIN"
 
+// versionEnv, if set, is the version of that server. A test binary is a development build,
+// which cannot update anything.
+const versionEnv = "MUSEION_TEST_VERSION"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnv) == "1" {
+		version = cmp.Or(os.Getenv(versionEnv), version)
 		main()
 		os.Exit(0)
 	}
