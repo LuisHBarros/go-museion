@@ -116,43 +116,242 @@ func TestUpdateChecksTheNewFiles(t *testing.T) {
 	}
 }
 
-// A folder that was there before the update is not of this update, whatever its name: the
-// server can have its database in it.
-func TestUpdateKeepsFoldersOfOthers(t *testing.T) {
-	outcomes := map[string]struct {
-		prepare func(b *updateBench)
-		want    func(err error) bool
-	}{
-		"answered no": {
-			func(b *updateBench) { b.questions.confirm = func() error { return ErrCancelled } },
-			func(err error) bool { return errors.Is(err, ErrCancelled) },
-		},
-		"downloaded": {func(*updateBench) {}, func(err error) bool { return err != nil }}, // until T04
-		"refused": {
-			func(b *updateBench) { b.in.opts.Compose = releaseFiles("new", releaseImages{postgres: "postgres:19"}) },
-			func(err error) bool { return err != nil && strings.Contains(err.Error(), "postgres:19") },
-		},
-		"a file is missing": {
-			func(b *updateBench) { b.in.opts.Compose = fstest.MapFS{} },
-			func(err error) bool { return err != nil && !errors.Is(err, ErrCancelled) },
-		},
+// addFiles writes files, by their path in the installation folder.
+func (b *updateBench) addFiles(t *testing.T, files map[string]string) {
+	t.Helper()
+	for path, content := range files {
+		addFile(t, filepath.Join(b.dir, path), content)
 	}
-	for name, tc := range outcomes {
+}
+
+func addFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(content), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A folder with the name of the staging folder is of the owner if museion did not mark it:
+// the server can have its database in it.
+func TestUpdateStopsAtFolderOfOwner(t *testing.T) {
+	staging := func(b *updateBench) string { return filepath.Join(b.dir, testStagingName) }
+	for name, prepare := range map[string]func(*testing.T, *updateBench){
+		"data": func(t *testing.T, b *updateBench) {
+			b.addFiles(t, map[string]string{
+				testStagingName + "/museion.db": "SQLite format 3", testStagingName + "/books/one.epub": "a book",
+			})
+		},
+		"names of the installer": func(t *testing.T, b *updateBench) {
+			b.addFiles(t, map[string]string{
+				testStagingName + "/" + composeFile: "mine", testStagingName + "/" + envFile: "mine",
+			})
+		},
+		"empty": func(t *testing.T, b *updateBench) {
+			if err := os.Mkdir(staging(b), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a file": func(t *testing.T, b *updateBench) { b.addFiles(t, map[string]string{testStagingName: "mine"}) },
+		"a link": func(t *testing.T, b *updateBench) {
+			b.addFiles(t, map[string]string{"data/museion.db": "SQLite format 3"})
+			if err := os.Symlink("data", staging(b)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refusalCase{from: "1.2.3", to: "1.3.0", want: []string{testStagingName, "nothing was changed"}, prepare: prepare}.run(t)
+		})
+	}
+}
+
+// killedUpdate leaves what an update has in the folder when it is killed during the
+// question, with the secrets in it.
+func (b *updateBench) killedUpdate(t *testing.T) {
+	t.Helper()
+	kept := t.TempDir()
+	b.questions.confirm = func() error {
+		if err := os.CopyFS(kept, os.DirFS(b.dir)); err != nil {
+			t.Fatal(err)
+		}
+		return ErrCancelled
+	}
+	if err := b.update(t); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("update = %v, want ErrCancelled", err)
+	}
+	left := filepath.Join(kept, testStagingName)
+	if err := os.CopyFS(filepath.Join(b.dir, testStagingName), os.DirFS(left)); err != nil {
+		t.Fatalf("no staging folder %s while it asks: %v", testStagingName, err)
+	}
+	if !b.hasStagedSecret(t) {
+		t.Fatal("the killed update left no secret, so this tests nothing")
+	}
+	b.questions.confirmed = nil
+	b.questions.confirm = func() error { return nil }
+}
+
+// hasStagedSecret reports whether a file under a staging folder has the setup token.
+func (b *updateBench) hasStagedSecret(t *testing.T) bool {
+	t.Helper()
+	for path, content := range b.files(t) {
+		rel, err := filepath.Rel(b.dir, path)
+		if err == nil && strings.HasPrefix(rel, testStagingName) && strings.Contains(content, "SETUP_TOKEN=") {
+			return true
+		}
+	}
+	return false
+}
+
+// stagingFolders are the names in the installation folder that begin as the staging folder.
+func (b *updateBench) stagingFolders(t *testing.T) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(b.dir, testStagingName+"*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, path := range found {
+		if name := filepath.Base(path); name != testLockName {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func TestUpdateRemovesWhatAKilledOneLeft(t *testing.T) {
+	b := downloadCase{}.bench(t)
+	before := b.files(t)
+	b.killedUpdate(t)
+	b.questions.confirm = func() error {
+		b.wantsStaged(t, composeFile, postgresFile)
+		if found := b.stagingFolders(t); !slices.Equal(found, []string{testStagingName}) {
+			t.Errorf("staged in %q, want only %s", found, testStagingName)
+		}
+		return nil
+	}
+	if err := b.update(t); err == nil || len(b.questions.confirmed) != 1 {
+		t.Errorf("update = %v after the confirmations %q, want one", err, b.questions.confirmed)
+	}
+	b.wantsOnlyDownloads(t, before)
+}
+
+// The owner mounted what a killed update left, and the server wrote there. The mark is
+// still in it, but the data is not of museion.
+func TestUpdateKeepsDataInMarkedFolder(t *testing.T) {
+	for name, place := range map[string]func(t *testing.T, staging string) string{
+		"beside the mark":       func(_ *testing.T, staging string) string { return staging },
+		"in the deepest folder": deepestFolder,
+	} {
 		t.Run(name, func(t *testing.T) {
 			b := downloadCase{}.bench(t)
-			for path, content := range map[string]string{
-				"museion.db": "SQLite format 3", "books/one.epub": "a book",
-				composeFile: "of another update", envFile: "of another update",
-			} {
-				path = filepath.Join(b.dir, testStagingName, path)
-				if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(content), 0o644)); err != nil {
-					t.Fatal(err)
-				}
+			b.killedUpdate(t)
+			folder := place(t, filepath.Join(b.dir, testStagingName))
+			database, book := filepath.Join(folder, "museion.db"), filepath.Join(folder, "books", "one.epub")
+			addFile(t, database, "SQLite format 3")
+			addFile(t, book, "a book")
+			b.stopsAtStagingFolder(t)
+			b.stopsAtStagingFolder(t) // the first one did not make it a folder of museion
+			files := b.files(t)
+			if !strings.HasSuffix(files[database], " SQLite format 3") || !strings.HasSuffix(files[book], " a book") {
+				t.Errorf("the database is %q and the book %q", files[database], files[book])
 			}
-			tc.prepare(b)
+			if b.hasStagedSecret(t) {
+				t.Error("the secrets of the killed update are still there")
+			}
+		})
+	}
+}
+
+func (b *updateBench) stopsAtStagingFolder(t *testing.T) {
+	t.Helper()
+	err := b.update(t)
+	if err == nil || !strings.Contains(err.Error(), testStagingName) || len(b.questions.confirmed) > 0 {
+		t.Errorf("update = %v after the confirmations %q, want that it stops at the folder", err, b.questions.confirmed)
+	}
+}
+
+func deepestFolder(t *testing.T, staging string) string {
+	t.Helper()
+	deepest := staging
+	err := filepath.WalkDir(staging, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			deepest = path
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deepest
+}
+
+// A file of the owner that takes in one of the installer reads the old one, so nobody would
+// know what the new one makes of it.
+func TestUpdateRefusesFilesThatTakeInOldOnes(t *testing.T) {
+	extends := func(file string) string {
+		return "services:\n  db:\n    extends:\n      file: " + file + "\n      service: db\n"
+	}
+	for name, files := range map[string]map[string]string{
+		"extends":              {overrideFile: extends("compose.postgres.yaml")},
+		"extends with a dot":   {overrideFile: extends("./compose.postgres.yaml # the database")},
+		"extends in quotes":    {overrideFile: extends(`"./compose.postgres.yaml"`)},
+		"extends in braces":    {overrideFile: "services: {db: {extends: {file: ./compose.postgres.yaml, service: db}}}\n"},
+		"extends in JSON":      {overrideFile: `{"services":{"db":{"extends":{"file":"compose.postgres.yaml","service":"db"}}}}`},
+		"extends by variable":  {overrideFile: extends("compose.${OWN_DB}.yaml")},
+		"extends the server":   {overrideFile: "services:\n  other:\n    extends: {file: compose.yaml, service: server}\n"},
+		"extends by a parent":  {overrideFile: extends("../museion/compose.postgres.yaml")},
+		"extends by a link":    {overrideFile: extends("link.yaml")},
+		"include":              {overrideFile: "include: [compose.postgres.yaml]\n"},
+		"include in a list":    {overrideFile: "include:\n  - ./compose.postgres.yaml\n"},
+		"include with a path":  {overrideFile: "include:\n  - path: compose.postgres.yaml\n"},
+		"include in JSON":      {overrideFile: `{"include":["compose.postgres.yaml"],"services":{}}`},
+		"through another file": {overrideFile: extends("own/db.yaml"), "own/db.yaml": extends("../compose.postgres.yaml")},
+		"included by another": {
+			overrideFile: "include: [own/db.yaml]\n", "own/db.yaml": "include:\n  - ../compose.postgres.yaml\n",
+		},
+		"with a project directory": {
+			overrideFile:  "include:\n  - path: own/db.yaml\n    project_directory: .\n",
+			"own/db.yaml": extends("compose.postgres.yaml"),
+		},
+		// Its variables can come from another file than .env.
+		"another file with variables": {
+			overrideFile: "include: [own/db.yaml]\n", "own/db.yaml": "include: ['../compose.${KIND}.yaml']\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refusalCase{
+				from: "1.2.3", to: "1.3.0", want: []string{"extends or include", overrideFile, testManualSteps},
+				prepare: func(t *testing.T, b *updateBench) {
+					b.overrides(t, nil)
+					b.addToEnv(t, "OWN_DB=postgres")
+					b.addFiles(t, files)
+					if err := os.Symlink(postgresFile, filepath.Join(b.dir, "link.yaml")); err != nil {
+						t.Fatal(err)
+					}
+				},
+			}.run(t)
+		})
+	}
+}
+
+func TestUpdateTakesOtherExtends(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"a file of the owner": {
+			overrideFile: "services:\n  proxy:\n    extends: {file: own.yaml, service: base}\n    image: caddy:${TAG:-2}\n",
+			"own.yaml":   "services:\n  base:\n    image: caddy:${TAG:-2}\n",
+		},
+		"include of the owner": {overrideFile: "include: [own.yaml]\n", "own.yaml": "services: {}\n"},
+		"the same file":        {overrideFile: "services:\n  a:\n    extends: {service: b}\n  b:\n    image: caddy:2\n"},
+		"a comment":            {overrideFile: "# extends: {file: compose.yaml}\nservices: {}\n"},
+		"a volume":             {overrideFile: "services:\n  a:\n    volumes: [./compose.yaml:/compose.yaml:ro]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := downloadCase{}.bench(t)
+			b.overrides(t, nil)
+			b.addFiles(t, files)
 			before := b.files(t)
-			if err := b.update(t); !tc.want(err) {
-				t.Errorf("update = %v", err)
+			if err := b.update(t); len(b.questions.confirmed) != 1 {
+				t.Errorf("update = %v after the confirmations %q, want one", err, b.questions.confirmed)
 			}
 			b.wantsOnlyDownloads(t, before)
 		})

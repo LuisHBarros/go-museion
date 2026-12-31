@@ -318,7 +318,10 @@ func (call composeCommand) project() (fakeProject, error) {
 		})
 		var read fakeProject
 		if err := json.Unmarshal([]byte(text), &read); err != nil {
-			return fakeProject{}, fmt.Errorf("%s: %w", file, err)
+			if strings.HasPrefix(text, "{") {
+				return fakeProject{}, fmt.Errorf("%s: %w", file, err)
+			}
+			continue // YAML of the owner: this compose knows only that it is there
 		}
 		for name, service := range read.Services {
 			project.Services[name] = project.Services[name].with(service)
