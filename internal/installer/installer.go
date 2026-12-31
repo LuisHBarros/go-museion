@@ -26,6 +26,9 @@ type Options struct {
 	CheckPassword func(string) error
 	// Out is the terminal.
 	Out io.Writer
+	// CleaningUp, if not nil, is called before an update that failed puts the containers back,
+	// which a closed terminal must not interrupt. The update ends after that.
+	CleaningUp func()
 }
 
 // questions asks the user. Each method starts from the values in the answers, and changes

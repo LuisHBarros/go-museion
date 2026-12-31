@@ -758,6 +758,72 @@ func TestContinue(t *testing.T) {
 	}
 }
 
+// An installation is not updated by the way: only update makes a backup first.
+func TestInstallPointsToUpdate(t *testing.T) {
+	for _, versions := range [][2]string{{"1.2.3", "1.3.0"}, {"1.9.0", "1.10.0"}, {"1.3.0-rc.1", "1.3.0"}} {
+		from, to := versions[0], versions[1]
+		t.Run(from+" to "+to, func(t *testing.T) {
+			b := newUpdateBench(t, from, to)
+			b.server.needsSetup = false
+			before := b.files(t)
+			wantsPointer(t, b.run(t), b.dir, from, to)
+			b.wantsUntouched(t, before)
+			if len(b.server.requests) > 0 {
+				t.Errorf("asked the server %q", b.server.requests)
+			}
+		})
+	}
+}
+
+// wantsPointer fails unless err says that the folder dir has the version from, and that museion
+// update brings it to version to.
+func wantsPointer(t *testing.T, err error, dir, from, to string) {
+	t.Helper()
+	if err == nil || errors.Is(err, ErrCancelled) {
+		t.Errorf("run = %v, want that it points to update", err)
+		return
+	}
+	for _, want := range []string{dir, from, to, "museion update"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("run = %q, want %q in it", err, want)
+		}
+	}
+	// The hint for what the installer can go on with.
+	if strings.Contains(err.Error(), "run the installer again") {
+		t.Errorf("run = %q, and the installer would only say the same again", err)
+	}
+}
+
+func TestInstallResumesWhenNotOlder(t *testing.T) {
+	for _, versions := range [][2]string{
+		{"1.3.0", "1.3.0"},
+		{"1.4.0", "1.3.0"},
+		{"1.3.0", "1.3.0-rc.1"},
+		// One that is not exact says nothing about which is older.
+		{"latest", "1.3.0"},
+		{"edge", "1.3.0"},
+		{"1.2", "1.3.0"},
+		{"", "1.3.0"},
+		{"1.2.3", "edge"},
+	} {
+		from, to := versions[0], versions[1]
+		b := newBench(t)
+		b.existing(t)
+		b.server.needsSetup = false
+		b.in.opts.Version = to
+		if err := setEnv(b.dir, map[string]string{"MUSEION_VERSION": from}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.run(t); err != nil {
+			t.Errorf("version %q with the installer of %q: run = %v, want that it continues", from, to, err)
+		}
+		b.wants(t, "compose up -d", 1, "GET /setup", 1)
+		if got := b.env(t, "MUSEION_VERSION"); got != from {
+			t.Errorf("version %q with the installer of %q: .env has now %q", from, to, got)
+		}
+	}
+}
+
 type failureCase struct {
 	name    string
 	prepare func(t *testing.T, b *bench)

@@ -21,6 +21,7 @@ image it is `/server`; `make build` writes it to `bin/museion`.
 |-------------------------------------------|-------------------------------------------------|
 | `server`                                  | Serves the API and the web app                  |
 | `server install`                          | Sets up a server here with Docker Compose       |
+| `server update`                           | Updates a server that `server install` set up to the version of the binary |
 | `server migrate up`, `down [N]`, `status` | Applies, rolls back or lists the migrations     |
 | `server healthcheck`                      | Exits 0 if the server on this machine and its database answer, or 1 |
 | `server version`                          | Prints the version, commit and build date       |

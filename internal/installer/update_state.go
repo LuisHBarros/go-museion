@@ -61,49 +61,69 @@ func restoreState(dir string, before []updateState) error {
 }
 
 // readUpdates are the updates of the record in dir, the last one first: a backup that was
-// made while an earlier update was not finished has the record of that one.
-func readUpdates(dir string) (updates []updateState, err error) {
+// made while an earlier update was not finished has the record of that one. If the backup of
+// the last one in updates is not there, gone is its path, and nobody knows of earlier ones.
+func readUpdates(dir string) (updates []updateState, gone string, err error) {
 	for folder := dir; ; {
 		state, found, err := readUpdateState(folder)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if !found || slices.Contains(updates, state) {
-			return updates, nil
+			return updates, "", nil
 		}
 		updates = append(updates, state)
 		folder = filepath.Join(dir, state.Backup)
+		if !isFolder(folder) {
+			return updates, folder, nil
+		}
 	}
 }
 
+func isFolder(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 // findUnfinished are the updates that did not finish, the last one first, which is one to
-// version, the installed one. It removes the record of one that finished.
-func findUnfinished(ctx context.Context, d docker, config composeConfig, version string) ([]updateState, error) {
-	updates, err := readUpdates(d.dir)
+// version, the installed one. finished is true if there is a record of one that did. A backup
+// that is not there is an error, unless the server is healthy with version: then all is
+// finished.
+func findUnfinished(
+	ctx context.Context, d docker, config composeConfig, version string,
+) (unfinished []updateState, finished bool, err error) {
+	updates, gone, err := readUpdates(d.dir)
 	if err != nil {
-		return nil, fmt.Errorf("an earlier update left a record in %s that cannot be used, so nobody knows whether it"+
+		return nil, false, fmt.Errorf("an earlier update left a record in %s that cannot be used, so nobody knows whether it"+
 			" finished or where its backup is: %w; %s", d.dir, err, byHand)
 	}
 	// The later ones switched nothing, or the user went back.
-	for len(updates) > 0 && updates[0].To != version {
-		updates = updates[1:]
+	unfinished = updates
+	for len(unfinished) > 0 && unfinished[0].To != version {
+		unfinished = unfinished[1:]
 	}
-	if len(updates) == 0 {
-		return nil, nil
+	if len(unfinished) == 0 && gone == "" {
+		return nil, false, nil
 	}
 	containers, err := d.containers(ctx, config.project)
 	if err != nil {
-		return nil, fmt.Errorf("%w; nothing was changed", err)
+		return nil, false, fmt.Errorf("%w; nothing was changed", err)
 	}
 	if server := containers["server"]; server.runs() && server.healthy && server.image == config.images["server"] {
-		return nil, restoreState(d.dir, nil)
+		return nil, len(unfinished) > 0, nil
 	}
-	state := updates[0]
-	if info, err := os.Stat(filepath.Join(d.dir, state.Backup)); err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("the update from %s to %s did not finish, and its backup %s is not in %s any more: put it"+
-			" back and run this again; %s", state.From, state.To, state.Backup, d.dir, byHand)
+	if gone != "" {
+		state := updates[len(updates)-1]
+		wayOut := ""
+		// Then this can also be an installation of which nobody knows that it is halfway.
+		if len(unfinished) == 0 {
+			wayOut = fmt.Sprintf("; or, if you went back to version %s by hand, start the server with \"docker compose up -d\""+
+				" in %s first", version, d.dir)
+		}
+		return nil, false, fmt.Errorf("an earlier update did not finish, and the backup of the one from %s to %s is not there any"+
+			" more, or is not a folder: put %s back and run museion update%s; %s", state.From, state.To, gone, wayOut, byHand)
 	}
-	return updates, nil
+	return unfinished, false, nil
 }
 
 // syncDir waits until the names in dir are on the disk, where the system can do that for a

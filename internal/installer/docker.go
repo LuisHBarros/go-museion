@@ -82,11 +82,24 @@ func (t terminalRunner) output(ctx context.Context, dir string, args ...string) 
 	return stdout.String(), nil
 }
 
-// show passes out straight on: if it is a file, docker sees the terminal itself.
+// show passes a terminal straight on, so that docker sees it itself. Anything else can be a pipe
+// that nobody reads any more, which would end docker at its next line.
 func (t terminalRunner) show(ctx context.Context, dir string, args ...string) error {
 	cmd := t.command(ctx, dir, args)
-	cmd.Stdout, cmd.Stderr = t.out, t.out
+	out := t.out
+	if !isTerminal(out) {
+		out = patientWriter{out}
+	}
+	cmd.Stdout, cmd.Stderr = out, out
 	return run(ctx, cmd)
+}
+
+// patientWriter takes all that is written to it, also when out does not any more.
+type patientWriter struct{ out io.Writer }
+
+func (w patientWriter) Write(p []byte) (int, error) {
+	_, _ = w.out.Write(p)
+	return len(p), nil
 }
 
 func (t terminalRunner) stream(ctx context.Context, dir string, w io.Writer, args ...string) error {

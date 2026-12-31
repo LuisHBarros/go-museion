@@ -7,6 +7,7 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -33,7 +35,7 @@ import (
 
 const (
 	itVersion  = "install-test"
-	itImage    = "ghcr.io/luishbarros/go-museion:" + itVersion
+	itImage    = testImage + ":" + itVersion
 	itPassword = "Install-test-1!" // the account's
 	itSample   = "../../bruno/samples/sample.cbz"
 	// itRustKey and itRustSecret are those of the README, under Development.
@@ -43,37 +45,40 @@ const (
 )
 
 func TestInstall(t *testing.T) {
-	cases := []struct {
-		name string
-		run  func(*testing.T)
-	}{
-		{"sqlite", itSQLite},
-		{driverPostgres, func(t *testing.T) { itContainerDB(t, driverPostgres) }},
-		{driverMySQL, func(t *testing.T) { itContainerDB(t, driverMySQL) }},
-		{existingPostgres, itExistingPostgres},
-		{"rustfs", itRustFSInCompose},
-		{"rustfs-folder", itRustFSInFolder},
-		{"existing-rustfs", itExistingRustFS},
+	run := map[string]func(*testing.T){
+		"sqlite":          itSQLite,
+		driverPostgres:    func(t *testing.T) { itContainerDB(t, driverPostgres) },
+		driverMySQL:       func(t *testing.T) { itContainerDB(t, driverMySQL) },
+		existingPostgres:  itExistingPostgres,
+		"rustfs":          itRustFSInCompose,
+		"rustfs-folder":   itRustFSInFolder,
+		"existing-rustfs": itExistingRustFS,
+
+		updatePrefix + "sqlite":            itUpdateSQLite,
+		updatePrefix + "postgres":          func(t *testing.T) { itUpdateContainerDB(t, driverPostgres) },
+		updatePrefix + "mysql":             func(t *testing.T) { itUpdateContainerDB(t, driverMySQL) },
+		updatePrefix + "existing-postgres": itUpdateExistingPostgres,
+		updatePrefix + "rustfs-folder":     itUpdateRustFSInFolder,
 	}
-	only := os.Getenv("INSTALL_CASE")
-	if only != "" && !slices.ContainsFunc(cases, func(c struct {
-		name string
-		run  func(*testing.T)
-	},
-	) bool {
-		return c.name == only
-	}) {
-		t.Fatalf("unknown INSTALL_CASE %q", only)
+	if names := slices.Sorted(maps.Keys(run)); !slices.Equal(names, slices.Sorted(slices.Values(installCases))) {
+		t.Fatalf("the cases are %q, want those of installCases, %q", names, installCases)
+	}
+	cases := installCases
+	if only := os.Getenv("INSTALL_CASE"); only != "" {
+		if !slices.Contains(installCases, only) {
+			t.Fatalf("unknown INSTALL_CASE %q", only)
+		}
+		cases = []string{only}
 	}
 	// Without it compose would try to pull a tag that was never published.
 	itDocker(t, "image", "inspect", "-f", "{{.Id}}", itImage)
-	for _, c := range cases {
-		if only != "" && c.name != only {
-			continue
-		}
-		t.Run(c.name, func(t *testing.T) {
+	if slices.ContainsFunc(cases, func(name string) bool { return strings.HasPrefix(name, updatePrefix) }) {
+		itTagVersions(t)
+	}
+	for _, name := range cases {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel() // each has its own folder, project and ports
-			c.run(t)
+			run[name](t)
 		})
 	}
 }
@@ -431,7 +436,11 @@ func itCheckBook(t *testing.T, port, token string) {
 	if books.Total != 1 || len(books.Items) != 1 {
 		t.Fatalf("the library has %d books, want 1", books.Total)
 	}
-	itGet(t, port, "/library/books/"+strconv.Itoa(books.Items[0].ID)+"/file", token, nil)
+	var file []byte
+	itGet(t, port, "/library/books/"+strconv.Itoa(books.Items[0].ID)+"/file", token, &file)
+	if string(file) != itRead(t, itSample) {
+		t.Errorf("the book has %d bytes that are not those of the sample", len(file))
+	}
 }
 
 // itCheckFilesOwner: the files in the folder belong to the user who installed.
@@ -469,6 +478,7 @@ func itProjectVolumes(t *testing.T, project string) string {
 type itQuestions struct {
 	t          *testing.T
 	dir        string
+	version    string // to install, or "" for itVersion
 	calls      []string
 	onSettings func(*answers, string) error
 	onDatabase func(*answers, string) error
@@ -534,7 +544,7 @@ func itAnswers(t *testing.T, dir string, db database) answers {
 func itInstall(t *testing.T, q *itQuestions) (string, error) {
 	var out bytes.Buffer
 	in := &installer{
-		opts:      Options{Version: itVersion, Compose: os.DirFS("../.."), Out: &out},
+		opts:      Options{Version: cmp.Or(q.version, itVersion), Compose: os.DirFS("../.."), Out: &out},
 		ask:       q,
 		runner:    &terminalRunner{out: &out},
 		out:       newPrinter(&out),
@@ -749,6 +759,10 @@ func itCall(t *testing.T, method, port, path, token, contentType string, body io
 	if out == nil {
 		return
 	}
+	if raw, ok := out.(*[]byte); ok { // for an answer that is no JSON
+		*raw = answer
+		return
+	}
 	if err := json.Unmarshal(answer, out); err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -911,9 +925,14 @@ func itRemoveProject(t *testing.T, dir, project string) {
 	}
 }
 
-// itCleanCompose runs docker compose as a user would, without the variables of this
-// process.
+// itCleanCompose runs docker compose as a user would.
 func itCleanCompose(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := itComposeCommand(ctx, dir, args...).CombinedOutput()
+	return string(out), err
+}
+
+// itComposeCommand is docker compose without the variables of this process.
+func itComposeCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "docker", append([]string{"compose"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PWD=" + dir}
@@ -922,8 +941,7 @@ func itCleanCompose(ctx context.Context, dir string, args ...string) (string, er
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}
 	}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return cmd
 }
 
 func itCompose(t *testing.T, dir string, args ...string) string {

@@ -235,24 +235,31 @@ func TestUpdateNamesTheEarlierBackupUntilItIsFinished(t *testing.T) {
 	})
 }
 
-// The update to 1.4.0 was killed when it had written its record, and before the version.
+// onlyRecorded is an update to 1.4.0 that was killed when it had written its record, and before
+// the version, after one to 1.3.0 that did not finish. It returns the later backup.
+func onlyRecorded(t *testing.T) (b *updateBench, later string) {
+	t.Helper()
+	b = downloadCase{}.bench(t)
+	b.unfinished(t, "1.3.0")
+	old := map[string]string{}
+	for _, name := range []string{envFile, composeFile, postgresFile} {
+		old[name] = b.contents(t, []string{name})[0]
+	}
+	b.in.opts.Version = "1.4.0"
+	b.compose.sick = []string{"server"}
+	later = b.wantsHalfSwitched(t, b.update(t))
+	b.addFiles(t, old)
+	b.compose.sick = nil
+	serverIs(testOldImage, stateExited, "")(t, b)
+	b.compose.backedUp = nil
+	b.out.Reset()
+	return b, later
+}
+
 func TestUpdateAfterANewerOneThatOnlyWroteItsRecord(t *testing.T) {
 	bench := func(t *testing.T) *updateBench {
 		t.Helper()
-		b := downloadCase{}.bench(t)
-		b.unfinished(t, "1.3.0")
-		old := map[string]string{}
-		for _, name := range []string{envFile, composeFile, postgresFile} {
-			old[name] = b.contents(t, []string{name})[0]
-		}
-		b.in.opts.Version = "1.4.0"
-		b.compose.sick = []string{"server"}
-		b.wantsHalfSwitched(t, b.update(t))
-		b.addFiles(t, old)
-		b.compose.sick = nil
-		serverIs(testOldImage, stateExited, "")(t, b)
-		b.compose.backedUp = nil
-		b.out.Reset()
+		b, _ := onlyRecorded(t)
 		return b
 	}
 	t.Run("the same version", func(t *testing.T) {

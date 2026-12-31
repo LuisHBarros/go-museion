@@ -512,6 +512,9 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 	if err := checkOwnProject(ctx, d, cmp.Or(env["COMPOSE_PROJECT_NAME"], projectName(a.Dir))); err != nil {
 		return err
 	}
+	if err := in.checkNoUpdate(ctx, d); err != nil {
+		return err
+	}
 	in.hint = fmt.Sprintf(hintBroken, a.Dir)
 	in.out.busy("Starting the server")
 	if err := d.up(ctx); err != nil {
@@ -531,6 +534,33 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 		}
 	}
 	return in.finishSetup(ctx, d, a, env["SETUP_TOKEN"], env[s3Key] == s3Pending)
+}
+
+// checkNoUpdate refuses to continue what only an update can: an installation of an older
+// version, and one whose update did not finish, which can have compose files of two versions.
+// It reads both as an update does. Files that compose refuses and versions that cannot be
+// compared are no reason to stop here.
+func (in *installer) checkNoUpdate(ctx context.Context, d docker) error {
+	config, err := d.config(ctx)
+	if err != nil {
+		return nil //nolint:nilerr // up says what is wrong with the files
+	}
+	from := imageTag(config.images["server"])
+	if older, err := isUpdate(d.dir, from, in.opts.Version); err == nil && older {
+		return fmt.Errorf("%s has version %s, and this program is the newer %s; nothing was changed: to update it, with a"+
+			" backup first, run museion update", d.dir, from, in.opts.Version)
+	}
+	unfinished, _, err := findUnfinished(ctx, d, config, from)
+	if err != nil {
+		return fmt.Errorf("only museion update can finish an update that stopped halfway, so the installation does not"+
+			" go on: %w", err)
+	}
+	if len(unfinished) > 0 {
+		last := unfinished[0]
+		return fmt.Errorf("the update of %s from version %s to %s did not finish; nothing was changed: to finish it, run"+
+			" museion update with the program of version %s or a newer one", d.dir, last.From, last.To, last.To)
+	}
+	return nil
 }
 
 // checkOwnProject refuses to go on if the containers of the project were made from

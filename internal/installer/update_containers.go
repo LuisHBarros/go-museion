@@ -66,6 +66,9 @@ func (d docker) startForBackup(ctx context.Context, before map[string]container,
 
 // putBack undoes what startForBackup did, also after Ctrl+C, and stopServer if stopped is set.
 func (in *installer) putBack(ctx context.Context, d docker, before map[string]container, kind string, stopped bool) error {
+	if in.opts.CleaningUp != nil {
+		in.opts.CleaningUp()
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartTimeout)
 	defer cancel()
 	var failed error
