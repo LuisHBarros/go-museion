@@ -124,7 +124,7 @@ and the quality gates pass.
 
 ## Review fixes
 
-- [ ] FIX-001 — Say that deleted books are listed again after going back
+- [x] FIX-001 — Say that deleted books are listed again after going back
 
   Finding: R-016
   Severity: P3
