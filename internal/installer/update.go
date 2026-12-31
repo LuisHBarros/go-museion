@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -40,6 +41,9 @@ func (in *installer) update(ctx context.Context) error {
 	err := in.updateFolder(ctx)
 	// Whatever failed after Ctrl-C failed because of it.
 	if err != nil && ctx.Err() != nil {
+		if left, ok := errors.AsType[leftError](err); ok {
+			in.out.fail("The update was interrupted", left.Error())
+		}
 		return ErrCancelled
 	}
 	return err
@@ -74,51 +78,75 @@ func (in *installer) updateFolder(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !newer {
+	// Before the versions count as the same: an update that stopped halfway has changed that
+	// of .env already.
+	unfinished, err := findUnfinished(ctx, d, config, from)
+	if err != nil {
+		return err
+	}
+	run := updateRun{from: from, current: config, unfinished: unfinished}
+	switch {
+	case unfinished != nil:
+		in.out.step("The update from version " + unfinished.From + " to " + unfinished.To + " did not finish; the backup" +
+			" from before it is in " + filepath.Join(dir, unfinished.Backup))
+		if !newer {
+			run.from = unfinished.From
+		}
+	case !newer:
 		in.out.step(dir + " already has version " + from + ": there is nothing to update")
 		return nil
 	}
-	return in.updateFrom(ctx, d, from, config)
+	return in.updateFrom(ctx, d, run)
 }
 
-// updateFrom updates the installation of d, which has version from and the configuration
-// current.
-func (in *installer) updateFrom(ctx context.Context, d docker, from string, current composeConfig) (err error) {
+// updateFrom updates the installation of d.
+func (in *installer) updateFrom(ctx context.Context, d docker, run updateRun) (err error) {
 	staging, err := makeStaging(d.dir)
 	if err != nil {
 		return fmt.Errorf("%w; nothing was changed", err)
 	}
 	defer func() { err = errors.Join(err, removeStaging(d.dir)) }()
+	if run.resumes(in.opts.Version) {
+		return in.resumeUpdate(ctx, d, staging, run)
+	}
+	staged, err := in.getReady(ctx, d, staging, run)
+	if err != nil {
+		return err
+	}
+	state, err := in.switchVersion(ctx, d, run, staged.installed)
+	if err != nil {
+		return err
+	}
+	if err := in.startNew(ctx, d, staged.names); err != nil {
+		return notFinished(d.dir, state, run.unfinished, err)
+	}
+	return in.updated(d, state)
+}
+
+// getReady does all that changes neither the files nor the containers of the installation:
+// it checks the new files, asks the user and downloads the images.
+func (in *installer) getReady(ctx context.Context, d docker, staging string, run updateRun) (stagedFiles, error) {
 	staged, err := in.stage(ctx, d, staging)
 	if err != nil {
-		return fmt.Errorf("could not prepare the files of version %s: %w; %s", in.opts.Version, err, byHand)
+		return stagedFiles{}, fmt.Errorf("could not prepare the files of version %s: %w; %s", in.opts.Version, err, byHand)
 	}
-	images, err := in.checkStaged(ctx, staged, current)
+	images, err := in.checkStaged(ctx, staged, run.current)
 	if err != nil {
-		return err
+		return stagedFiles{}, err
 	}
-	if err := in.confirmUpdate(ctx, d.dir, from, current.database); err != nil {
-		return err
+	if err := in.confirmUpdate(ctx, d.dir, run); err != nil {
+		return stagedFiles{}, err
 	}
-	if err := in.download(ctx, staged.all, images); err != nil {
-		return err
-	}
-	folder, err := in.backUp(ctx, d, from, current.database, staged.installed)
-	if err != nil {
-		return err
-	}
-	// Until the version can be switched, the old server goes on.
-	return errors.Join(errors.New("the update is not available yet; the backup is in "+folder+"; "+byHand),
-		in.startAgain(ctx, d))
+	return staged, in.download(ctx, staged.all, images)
 }
 
 // confirmUpdate asks whether to go on, and for a database that backUp cannot copy, whether
-// the user has a backup.
-func (in *installer) confirmUpdate(ctx context.Context, dir, from string, db databaseSettings) error {
-	if err := in.askUpdate.confirmUpdate(ctx, dir, from, in.opts.Version); err != nil {
+// the user has a backup. For an update that is resumed, they said so before it began.
+func (in *installer) confirmUpdate(ctx context.Context, dir string, run updateRun) error {
+	if err := in.askUpdate.confirmUpdate(ctx, dir, run.from, in.opts.Version); err != nil {
 		return err
 	}
-	if db.kind() != "" {
+	if run.current.database.kind() != "" || run.resumes(in.opts.Version) {
 		return nil
 	}
 	return in.askUpdate.confirmBackup(ctx)
