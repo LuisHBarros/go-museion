@@ -11,8 +11,24 @@ if [[ $tag == v0.* ]]; then
   echo "Before 1.0, a minor version may break the API."
   echo
 fi
-echo "Back up first, then run \`docker compose pull && docker compose up -d\`."
-echo
+cat <<EOF
+Back up first. In a folder that the installer made, \`museion update\` copies the database
+itself, but not the books, nor a database on a server that the installer did not start. Run
+it on the machine of the server, with the program of this release:
+
+\`\`\`sh
+url=https://github.com/LuisHBarros/go-museion/releases/download/$tag
+curl -fLO \$url/museion-linux-amd64 -fLO \$url/SHA256SUMS &&   # or museion-linux-arm64
+  sha256sum -c --ignore-missing SHA256SUMS &&
+  chmod +x museion-linux-amd64 &&
+  ./museion-linux-amd64 update
+\`\`\`
+
+For any other installation, set \`MUSEION_VERSION\` to \`${tag#v}\` if your \`.env\` has an exact
+version, and run \`docker compose pull && docker compose up -d\`. See
+[Upgrades](https://github.com/LuisHBarros/go-museion/blob/$tag/docs/reference/deployment.md#upgrades).
+
+EOF
 
 previous=$(./scripts/previous-tag.sh "$tag")
 if [[ -z $previous ]]; then

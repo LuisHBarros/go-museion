@@ -105,7 +105,7 @@ and the quality gates pass.
     (not in check.sh nor the test report; report each case), and the CI job `install`.
   - The project tree comment in architecture.md and the command table in development.md.
 
-- [ ] T06 — Document the update
+- [x] T06 — Document the update
 
   Requirements: AC-14
   Depends on: T05

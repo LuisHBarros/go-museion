@@ -1,6 +1,6 @@
 # Upgrade
 
-A new version is out. Back up, pull it, look that all is well. If it is not, you can go back.
+A new version is out. Back up, install it, look that all is well. If it is not, you can go back.
 
 Read the notes of the [release](https://github.com/LuisHBarros/go-museion/releases) first, and of those you skipped. Only the latest release gets fixes.
 
@@ -8,9 +8,25 @@ Read the notes of the [release](https://github.com/LuisHBarros/go-museion/releas
 
 Always, and first. See [Back up and restore](backup.md).
 
+## With the installer
+
+Did `museion install` set up your library? Then its program also upgrades it. On the server's machine, download the one of the new release and run it:
+
+```sh
+url=https://github.com/LuisHBarros/go-museion/releases/latest/download
+curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+  sha256sum -c --ignore-missing SHA256SUMS &&
+  chmod +x museion-linux-amd64 &&
+  ./museion-linux-amd64 update
+```
+
+It asks for the folder, and changes nothing until you confirm. Then it copies the database to `update-backups` in that folder, and starts the new version. It does not copy the books, nor a database on a server of your own.
+
+If it stops halfway, run it again. [Upgrades](../../../../docs/reference/deployment.md#with-museion-update) has the details.
+
 ## Pull and start
 
-In the folder with `compose.yaml`:
+This is for a library that you set up by hand. In the folder with `compose.yaml`:
 
 ```sh
 docker compose pull && docker compose up -d
@@ -35,11 +51,13 @@ Without a choice you get `latest`. That is good for trying, and surprising for a
 MUSEION_VERSION=1.4.2
 ```
 
-A full version never moves. To upgrade, change the number, then pull and start. A short one, such as `1.4`, follows its patch releases. Before 1.0, a new minor version may break programs that use the API.
+A full version never moves. To upgrade, change the number, then pull and start. The installer pins the version for you, and `museion update` changes it. A short one, such as `1.4`, follows its patch releases. Before 1.0, a new minor version may break programs that use the API.
 
 ## Go back
 
-The safest way is to [restore](../../../../docs/reference/backup.md#restore) the backup from before the upgrade, with the old `MUSEION_VERSION`. You lose what happened since.
+After `museion update`, put back the copy that it made: [these steps](../../../../docs/reference/deployment.md#go-back-with-the-backup-of-an-update) have every command.
+
+After an upgrade by hand, the safest way is to [restore](../../../../docs/reference/backup.md#restore) the backup from before it, with the old `MUSEION_VERSION`. Either way, you lose what happened since.
 
 The other way rolls back the database changes of the new version, and deletes what they added. It must happen **before** you change `MUSEION_VERSION`, because only the new version knows how. Follow [Upgrades](../../../../docs/reference/deployment.md#upgrades) exactly.
 
