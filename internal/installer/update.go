@@ -69,7 +69,7 @@ func (in *installer) updateFolder(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	from := imageTag(config.serverImage)
+	from := imageTag(config.images["server"])
 	newer, err := isUpdate(dir, from, in.opts.Version)
 	if err != nil {
 		return err
@@ -78,7 +78,25 @@ func (in *installer) updateFolder(ctx context.Context) error {
 		in.out.step(dir + " already has version " + from + ": there is nothing to update")
 		return nil
 	}
-	if err := in.askUpdate.confirmUpdate(ctx, dir, from, in.opts.Version); err != nil {
+	return in.updateFrom(ctx, d, from, config)
+}
+
+// updateFrom updates the installation of d, which has version from and the configuration
+// current.
+func (in *installer) updateFrom(ctx context.Context, d docker, from string, current composeConfig) (err error) {
+	defer func() { err = errors.Join(err, removeStaging(d.dir)) }()
+	staged, err := in.stage(d)
+	if err != nil {
+		return fmt.Errorf("could not prepare the files of version %s: %w; %s", in.opts.Version, err, byHand)
+	}
+	next, err := in.checkStaged(ctx, staged, current)
+	if err != nil {
+		return err
+	}
+	if err := in.askUpdate.confirmUpdate(ctx, d.dir, from, in.opts.Version); err != nil {
+		return err
+	}
+	if err := in.download(ctx, staged, next); err != nil {
 		return err
 	}
 	return errors.New("the update is not available yet; " + byHand)
@@ -148,6 +166,17 @@ func isUpdate(dir, from, to string) (bool, error) {
 
 // majorChanged reports whether the second image of a database has another major version than
 // the first, or may have one because a tag does not say it.
-func majorChanged(_, _ string) bool {
-	return false
+func majorChanged(oldImage, newImage string) bool {
+	if oldImage == newImage {
+		return false
+	}
+	from := majorVersion(oldImage)
+	return from == "" || from != majorVersion(newImage)
+}
+
+// majorVersion is the number that the tag of an image starts with, or "".
+func majorVersion(image string) string {
+	name, _, _ := strings.Cut(image, "@") // a digest has a colon too
+	tag := imageTag(name)
+	return tag[:len(tag)-len(strings.TrimLeft(tag, "0123456789"))]
 }

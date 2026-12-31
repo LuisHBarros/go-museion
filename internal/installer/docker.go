@@ -104,6 +104,13 @@ func run(ctx context.Context, cmd *exec.Cmd) error {
 type docker struct {
 	run runner
 	dir string
+	// files are the flags of compose that name other files than those of the installation.
+	files []string
+}
+
+// compose has the arguments of docker for a command of compose that reads d.files.
+func (d docker) compose(args ...string) []string {
+	return slices.Concat([]string{"compose"}, d.files, args)
 }
 
 func (d docker) check(ctx context.Context) error {
@@ -221,28 +228,43 @@ func (d docker) hasVolume(ctx context.Context, name string) (bool, error) {
 }
 
 // composeConfig is what compose makes of the files of an installation.
-type composeConfig struct{ project, serverImage string }
+type composeConfig struct {
+	project string
+	// images are those of the services, by the name of the service.
+	images map[string]string
+}
 
 // errConfig has no message of compose, which can quote a secret of .env.
 var errConfig = errors.New("docker compose cannot tell its project; run \"docker compose config --quiet\" in the folder to see why")
 
-// config reads the files in dir as up would. The answer has all secrets.
+// config reads the files in dir as up would.
 func (d docker) config(ctx context.Context) (composeConfig, error) {
-	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "json")
+	config, ok := d.readFiles(ctx)
+	if ok && config.project == "" {
+		config.project = d.configName(ctx)
+	}
+	if !ok || config.project == "" {
+		return composeConfig{}, errConfig
+	}
+	return config, nil
+}
+
+// readFiles is config, but with compose 2.17 the project is empty. ok is false if compose
+// refuses the files: its message can have a secret, and its answer has them all.
+func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
+	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
 	var read struct {
 		Name     string
 		Services map[string]struct{ Image string }
 	}
 	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
-		return composeConfig{}, errConfig
+		return composeConfig{}, false
 	}
-	if read.Name == "" {
-		read.Name = d.configName(ctx)
+	config = composeConfig{project: read.Name, images: map[string]string{}}
+	for name, service := range read.Services {
+		config.images[name] = service.Image
 	}
-	if read.Name == "" {
-		return composeConfig{}, errConfig
-	}
-	return composeConfig{project: read.Name, serverImage: read.Services["server"].Image}, nil
+	return config, true
 }
 
 // configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.
