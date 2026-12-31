@@ -139,6 +139,9 @@ func runUpdate() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
+	// In a pipe such as "| tee log", Ctrl+C ends the reader as well. Without this, the next line
+	// that is printed would end the update before it has put the server back.
+	signal.Ignore(syscall.SIGPIPE)
 	opts := installerOptions()
 	// The signal often comes twice, and to docker too. What this process ignores, the
 	// programs that it starts from then on ignore as well.

@@ -552,7 +552,8 @@ func (in *installer) checkNoUpdate(ctx context.Context, d docker) error {
 	}
 	unfinished, _, err := findUnfinished(ctx, d, config, from)
 	if err != nil {
-		return err
+		return fmt.Errorf("only museion update can finish an update that stopped halfway, so the installation does not"+
+			" go on: %w", err)
 	}
 	if len(unfinished) > 0 {
 		last := unfinished[0]

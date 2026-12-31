@@ -114,8 +114,14 @@ func findUnfinished(
 	}
 	if gone != "" {
 		state := updates[len(updates)-1]
+		wayOut := ""
+		// Then this can also be an installation of which nobody knows that it is halfway.
+		if len(unfinished) == 0 {
+			wayOut = fmt.Sprintf("; or, if you went back to version %s by hand, start the server with \"docker compose up -d\""+
+				" in %s first", version, d.dir)
+		}
 		return nil, false, fmt.Errorf("an earlier update did not finish, and the backup of the one from %s to %s is not there any"+
-			" more, or is not a folder: put %s back and run this again; %s", state.From, state.To, gone, byHand)
+			" more, or is not a folder: put %s back and run museion update%s; %s", state.From, state.To, gone, wayOut, byHand)
 	}
 	return unfinished, false, nil
 }
