@@ -35,8 +35,14 @@ release v1.0.1
 fail=0
 # check <tag> <previous tag> <end of the notes>
 check() {
-  local got
+  local got want
   got=$(./scripts/release-notes.sh "$1")
+  # For a folder of the installer, the program of this same release: "latest" is never a
+  # pre-release, and is another one later. For the other installations, the steps by hand.
+  for want in installer "/releases/download/$1" museion-linux-amd64 museion-linux-arm64 \
+    "./museion-linux-amd64 update" "ack up" "docker compose pull && docker compose up -d"; do
+    [[ $got == *"$want"* ]] || { printf 'notes of %s:\n%s\nwant in them: %s\n' "$1" "$got" "$want"; fail=1; }
+  done
   [[ $got == *"$3" ]] || { printf 'notes of %s:\n%s\nwant at the end:\n%s\n' "$1" "$got" "$3"; fail=1; }
   got=$(./scripts/previous-tag.sh "$1") || fail=1
   [[ $got == "$2" ]] || { echo "tag before $1: '$got', want '$2'"; fail=1; }
