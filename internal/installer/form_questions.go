@@ -88,6 +88,8 @@ func (f *form) confirmUpdate(ctx context.Context, dir, from, to string) error {
 	return nil
 }
 
+func (f *form) confirmBackup(context.Context) error { return errors.New("not implemented") }
+
 // settings works on a copy: a changes only if the user chooses to install. The user can
 // go back from each screen, and from the summary to any step.
 func (f *form) settings(ctx context.Context, a *answers) error {

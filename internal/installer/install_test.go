@@ -82,9 +82,25 @@ type scriptedDocker struct {
 	onUp     func()
 	// other, if set, answers what outputs does not have, and all of show but up and down.
 	other func(dir string, args []string) (string, error)
+	// onStream answers stream.
+	onStream func(dir string, w io.Writer, args []string) error
 }
 
-func (f *scriptedDocker) output(_ context.Context, dir string, args ...string) (string, error) {
+func (f *scriptedDocker) stream(ctx context.Context, dir string, w io.Writer, args ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	f.calls = append(f.calls, strings.Join(args, " "))
+	if f.onStream == nil {
+		return errors.New("unexpected stream")
+	}
+	return f.onStream(dir, w, args)
+}
+
+func (f *scriptedDocker) output(ctx context.Context, dir string, args ...string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err() // docker does not even start
+	}
 	call := strings.Join(args, " ")
 	f.calls = append(f.calls, call)
 	for prefix, err := range f.errors {
@@ -104,7 +120,10 @@ func (f *scriptedDocker) output(_ context.Context, dir string, args ...string) (
 	return "", nil
 }
 
-func (f *scriptedDocker) show(_ context.Context, dir string, args ...string) error {
+func (f *scriptedDocker) show(ctx context.Context, dir string, args ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	call := strings.Join(args, " ")
 	f.calls = append(f.calls, call)
 	if strings.HasPrefix(call, "compose down") {

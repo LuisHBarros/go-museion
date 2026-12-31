@@ -52,6 +52,8 @@ type updateQuestions interface {
 	updateFolder(ctx context.Context, dir *string) error
 	// confirmUpdate shows the folder and both versions, and returns nil to go on.
 	confirmUpdate(ctx context.Context, dir, from, to string) error
+	// confirmBackup returns nil if the user has a backup of their own database server.
+	confirmBackup(ctx context.Context) error
 }
 
 // output is what the user sees between the questions.
@@ -77,4 +79,6 @@ type runner interface {
 	output(ctx context.Context, dir string, args ...string) (string, error)
 	// show lets docker print on the terminal.
 	show(ctx context.Context, dir string, args ...string) error
+	// stream writes what docker prints on stdout to w, and nothing else.
+	stream(ctx context.Context, dir string, w io.Writer, args ...string) error
 }

@@ -89,6 +89,10 @@ func (t terminalRunner) show(ctx context.Context, dir string, args ...string) er
 	return run(ctx, cmd)
 }
 
+func (terminalRunner) stream(context.Context, string, io.Writer, ...string) error {
+	return errors.New("not implemented")
+}
+
 // run reports a cancelled context as such, not as the way docker ended.
 func run(ctx context.Context, cmd *exec.Cmd) error {
 	err := cmd.Run()

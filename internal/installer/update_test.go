@@ -25,12 +25,14 @@ const (
 )
 
 // fakeUpdateQuestions gives dir as the folder, unless leave is set, and answers the
-// confirmation with confirm.
+// confirmations with confirm and hasBackup.
 type fakeUpdateQuestions struct {
 	dir       string
 	leave     bool
 	confirm   func() error
 	confirmed [][3]string // the folder and both versions of each confirmation
+	hasBackup error
+	asked     int // how often it was asked about a backup
 }
 
 func (f *fakeUpdateQuestions) updateFolder(_ context.Context, dir *string) error {
@@ -46,6 +48,11 @@ func (f *fakeUpdateQuestions) confirmUpdate(_ context.Context, dir, from, to str
 	return f.confirm()
 }
 
+func (f *fakeUpdateQuestions) confirmBackup(context.Context) error {
+	f.asked++
+	return f.hasBackup
+}
+
 // updateBench is a bench whose folder has an installation of version from, and whose
 // binary has version to and the files of a newer release. The user confirms nothing.
 type updateBench struct {
@@ -56,12 +63,15 @@ type updateBench struct {
 
 func newUpdateBench(t *testing.T, from, to string) *updateBench {
 	t.Helper()
-	b := &updateBench{bench: newBench(t), compose: &fakeCompose{}}
-	b.docker.other = b.compose.docker
+	b := &updateBench{bench: newBench(t), compose: &fakeCompose{fakeContainers: newFakeContainers(from)}}
+	b.docker.other, b.docker.onStream = b.compose.docker, b.compose.stream
+	b.docker.onUp = func() { _, _ = b.compose.docker(b.dir, []string{"compose", "up"}) } // upErrors has the error
 	b.installs(t, from, func(*answers) {})
 	b.in.opts.Version = to
 	b.in.opts.Compose = releaseFiles("new", newImages)
-	b.questions = &fakeUpdateQuestions{dir: b.dir, confirm: func() error { return ErrCancelled }}
+	b.questions = &fakeUpdateQuestions{
+		dir: b.dir, confirm: func() error { return ErrCancelled }, hasBackup: ErrCancelled,
+	}
 	b.in.askUpdate = b.questions
 	return b
 }
@@ -646,6 +656,29 @@ func TestFormConfirmUpdate(t *testing.T) {
 				if !strings.Contains(out.String(), shown) {
 					t.Errorf("%q is not shown:\n%s", shown, out)
 				}
+			}
+		})
+	}
+}
+
+func TestFormConfirmBackup(t *testing.T) {
+	for name, tc := range map[string]struct {
+		typed string
+		want  error
+	}{
+		"yes":            {"y\n", nil},
+		"no":             {"n\n", ErrCancelled},
+		"only Enter":     {"\n", ErrCancelled},
+		"the input ends": {"", errNoTerminal},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, out := realForm(strings.NewReader(tc.typed))
+			var ask updateQuestions = f
+			if err := ask.confirmBackup(t.Context()); !errors.Is(err, tc.want) {
+				t.Errorf("confirmBackup = %v, want %v", err, tc.want)
+			}
+			if !strings.Contains(out.String(), "backup") {
+				t.Errorf("the question does not name the backup:\n%s", out)
 			}
 		})
 	}
