@@ -74,7 +74,7 @@ func (b *bench) setEnv(t *testing.T, key, value string) {
 
 func (b *updateBench) update(t *testing.T) error {
 	t.Helper()
-	if _, set := b.docker.outputs["compose config"]; !set {
+	if !b.composeAnswers() {
 		b.readsEnv(t)
 	}
 	err := b.in.update(t.Context())
@@ -87,6 +87,16 @@ func (b *updateBench) update(t *testing.T) error {
 		}
 	}
 	return err
+}
+
+// composeAnswers reports whether the test says what `compose config` answers.
+func (b *updateBench) composeAnswers() bool {
+	for call := range b.docker.outputs {
+		if strings.HasPrefix(call, "compose config") {
+			return true
+		}
+	}
+	return false
 }
 
 // readsEnv makes compose read the .env of the folder, if it has one. It knows only what
@@ -389,6 +399,63 @@ func TestUpdateRefusesWhatComposeCannotRead(t *testing.T) {
 		},
 		"no JSON":    func(b *updateBench) { b.docker.outputs["compose config"] = "SETUP_TOKEN: SETUPTOKEN234567" },
 		"no project": func(b *updateBench) { b.docker.outputs["compose config"] = "{}" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			refusalCase{
+				from: "1.2.3", to: "1.3.0", want: []string{"docker compose config", testManualSteps},
+				prepare: func(_ *testing.T, b *updateBench) { prepare(b) },
+			}.run(t)
+		})
+	}
+}
+
+// oldComposeReads is composeReads for compose 2.17.0, the oldest that the installer takes.
+// Its JSON has no name; its YAML starts with nameLine.
+func (b *updateBench) oldComposeReads(nameLine string) {
+	delete(b.docker.outputs, "compose config")
+	services := `"services":{"server":{"image":"` + testImage + `:1.2.3"}}`
+	b.docker.outputs["compose config --format json"] = `{"networks":{"default":{"name":"other_default"}},` + services + `}`
+	b.docker.outputs["compose config --format yaml"] = nameLine +
+		"services:\n  server:\n    environment:\n      SETUP_TOKEN: SETUPTOKEN234567\n    image: " + testImage + ":1.2.3\n" +
+		"networks:\n  default:\n    name: other_default\n"
+}
+
+func TestUpdateWithOldCompose(t *testing.T) {
+	b := newUpdateBench(t, "1.2.3", "1.3.0")
+	b.oldComposeReads("name: museion\n")
+	before := b.files(t)
+	if err := b.update(t); !errors.Is(err, ErrCancelled) {
+		t.Errorf("update = %v, want that it asks and the user cancels", err)
+	}
+	if want := [][3]string{{b.dir, "1.2.3", "1.3.0"}}; !slices.Equal(b.questions.confirmed, want) {
+		t.Errorf("asked to confirm %q, want %q", b.questions.confirmed, want)
+	}
+	b.wantsUntouched(t, before)
+}
+
+// YAML has quotes around a name that would be a number or a date without them.
+func TestUpdateRefusesProjectOfAnotherFolderWithOldCompose(t *testing.T) {
+	for name, line := range map[string]string{"before": "name: before\n", "123": "name: \"123\"\n"} {
+		t.Run(name, func(t *testing.T) {
+			refusalCase{
+				from: "1.2.3", to: "1.3.0", want: []string{`"` + name + `"`, "from another one", testManualSteps},
+				prepare: func(t *testing.T, b *updateBench) {
+					file := projectCases()[0].file(t, b.bench)
+					b.docker.outputs["compose ls"] = composeLS(t, name, file)
+					b.oldComposeReads(line)
+				},
+			}.run(t)
+		})
+	}
+}
+
+func TestUpdateRefusesOldComposeWithoutProject(t *testing.T) {
+	for name, prepare := range map[string]func(b *updateBench){
+		"no name": func(b *updateBench) { b.oldComposeReads("") },
+		"compose fails": func(b *updateBench) {
+			b.oldComposeReads("name: museion\n")
+			b.docker.errors["compose config --format yaml"] = errors.New(`unterminated quoted value "SETUPTOKEN234567`)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			refusalCase{
