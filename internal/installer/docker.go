@@ -220,6 +220,46 @@ func (d docker) hasVolume(ctx context.Context, name string) (bool, error) {
 	return false, nil
 }
 
+// composeConfig is what compose makes of the files of an installation.
+type composeConfig struct{ project, serverImage string }
+
+// errConfig has no message of compose, which can quote a secret of .env.
+var errConfig = errors.New("docker compose cannot tell its project; run \"docker compose config --quiet\" in the folder to see why")
+
+// config reads the files in dir as up would. The answer has all secrets.
+func (d docker) config(ctx context.Context) (composeConfig, error) {
+	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "json")
+	var read struct {
+		Name     string
+		Services map[string]struct{ Image string }
+	}
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
+		return composeConfig{}, errConfig
+	}
+	if read.Name == "" {
+		read.Name = d.configName(ctx)
+	}
+	if read.Name == "" {
+		return composeConfig{}, errConfig
+	}
+	return composeConfig{project: read.Name, serverImage: read.Services["server"].Image}, nil
+}
+
+// configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.
+// It is the first line, with quotes if it would be a number or the like without them.
+func (d docker) configName(ctx context.Context) string {
+	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "yaml")
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(out, "\n")
+	name, found := strings.CutPrefix(line, "name: ")
+	if !found {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(name), `"'`)
+}
+
 // up also takes flags, such as --remove-orphans.
 func (d docker) up(ctx context.Context, flags ...string) error {
 	args := []string{"compose", "up", "-d", "--wait", "--wait-timeout", upWaitSeconds}

@@ -35,7 +35,10 @@ type form struct {
 	wizard *navigator
 }
 
-var _ questions = (*form)(nil)
+var (
+	_ questions       = (*form)(nil)
+	_ updateQuestions = (*form)(nil)
+)
 
 func newForm(opts Options) *form {
 	f := &form{

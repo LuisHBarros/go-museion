@@ -839,6 +839,14 @@ func projectCases() []projectCase {
 	return []projectCase{
 		{name: "another folder", file: other("museion"), refused: true},
 		{name: "another folder with a comma", file: other("a,b"), refused: true},
+		{name: "another folder without compose.yaml", file: func(t *testing.T, b *bench) string {
+			t.Helper()
+			file := other("museion")(t, b)
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			return file
+		}, refused: true},
 		{name: "this folder", file: func(_ *testing.T, b *bench) string { return filepath.Join(b.dir, composeFile) }},
 		{name: "a link to this folder", file: func(t *testing.T, b *bench) string {
 			link := filepath.Join(t.TempDir(), "link")
