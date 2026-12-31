@@ -48,12 +48,14 @@ func releaseFiles(release string, images releaseImages) fstest.MapFS {
 		return &fstest.MapFile{Data: []byte(fakeProject{Release: release, Services: services}.text())}
 	}
 	museion := fakeService{
-		Image:       testImage + ":${MUSEION_VERSION:-latest}",
-		Environment: map[string]string{"DB_DRIVER": "sqlite", "SETUP_TOKEN": "${SETUP_TOKEN:-}"},
+		Image: testImage + ":${MUSEION_VERSION:-latest}",
+		Environment: map[string]string{
+			"DB_DRIVER": "sqlite", "DB_NAME": testSQLitePath, "SETUP_TOKEN": "${SETUP_TOKEN:-}",
+		},
 	}
 	database := func(driver, image string) *fstest.MapFile {
 		client := fakeService{Environment: map[string]string{
-			"DB_DRIVER": driver, "DB_HOST": "db", "DB_PASSWORD": "${DB_PASSWORD}",
+			"DB_DRIVER": driver, "DB_HOST": "db", "DB_NAME": "museion", "DB_USER": "museion", "DB_PASSWORD": "${DB_PASSWORD}",
 		}}
 		return file(map[string]fakeService{"migrate": client, "server": client, "db": {Image: image}})
 	}
@@ -79,6 +81,7 @@ func (b *updateBench) overrides(t *testing.T, services map[string]fakeService) {
 // fakeCompose answers `docker compose config` and `pull` from the files that they name, as
 // compose does, and the docker commands about images. It takes only flags of compose 2.17.0.
 type fakeCompose struct {
+	fakeContainers
 	old    bool     // like 2.17.0, without the name in the JSON
 	local  []string // the images on this machine
 	pulled []string // also those that failed
@@ -139,7 +142,7 @@ func (c *fakeCompose) runCompose(dir string, args []string) (string, error) {
 	case "pull":
 		return "", c.pullServices(call)
 	}
-	return "", nil
+	return "", c.runContainers(dir, call)
 }
 
 func (c *fakeCompose) config(call composeCommand) (string, error) {
@@ -296,7 +299,7 @@ func parseCompose(dir string, args []string) (composeCommand, error) {
 	if len(args) > 0 {
 		call.command, call.args = args[0], args[1:]
 	}
-	if call.command != "config" && call.command != "pull" {
+	if !slices.Contains([]string{"config", "pull", "up"}, call.command) {
 		return call, nil // it reads no files
 	}
 	return call.withDefaults(dir)

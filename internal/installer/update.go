@@ -97,13 +97,31 @@ func (in *installer) updateFrom(ctx context.Context, d docker, from string, curr
 	if err != nil {
 		return err
 	}
-	if err := in.askUpdate.confirmUpdate(ctx, d.dir, from, in.opts.Version); err != nil {
+	if err := in.confirmUpdate(ctx, d.dir, from, current.database); err != nil {
 		return err
 	}
 	if err := in.download(ctx, staged.all, images); err != nil {
 		return err
 	}
-	return errors.New("the update is not available yet; " + byHand)
+	folder, err := in.backUp(ctx, d, from, current.database, staged.installed)
+	if err != nil {
+		return err
+	}
+	// Until the version can be switched, the old server goes on.
+	return errors.Join(errors.New("the update is not available yet; the backup is in "+folder+"; "+byHand),
+		in.startAgain(ctx, d))
+}
+
+// confirmUpdate asks whether to go on, and for a database that backUp cannot copy, whether
+// the user has a backup.
+func (in *installer) confirmUpdate(ctx context.Context, dir, from string, db databaseSettings) error {
+	if err := in.askUpdate.confirmUpdate(ctx, dir, from, in.opts.Version); err != nil {
+		return err
+	}
+	if db.kind() != "" {
+		return nil
+	}
+	return in.askUpdate.confirmBackup(ctx)
 }
 
 // checkInstallation refuses a folder that the installer did not make, and one whose

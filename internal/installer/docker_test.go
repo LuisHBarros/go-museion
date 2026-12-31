@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -41,6 +43,12 @@ func (r *scriptedRunner) output(_ context.Context, _ string, args ...string) (st
 func (r *scriptedRunner) show(ctx context.Context, dir string, args ...string) error {
 	_, err := r.output(ctx, dir, args...)
 	return err
+}
+
+func (r *scriptedRunner) stream(ctx context.Context, dir string, w io.Writer, args ...string) error {
+	out, err := r.output(ctx, dir, args...)
+	_, writeErr := io.WriteString(w, out)
+	return errors.Join(err, writeErr)
 }
 
 const (
@@ -332,6 +340,41 @@ func TestTerminalRunner(t *testing.T) {
 		t.Fatalf("shown = %q", got)
 	}
 	checkError(t, r.show(t.Context(), dir, "fail"), "docker fail")
+}
+
+// What docker says beside the dump would break it.
+func TestTerminalRunnerStreams(t *testing.T) {
+	fakeDocker(t, `echo "$1 $PWD [$SETUP_TOKEN]"; echo warning >&2; [ "$1" != fail ]`)
+	t.Setenv("SETUP_TOKEN", "from-the-shell")
+	dir := t.TempDir()
+	var shown, streamed bytes.Buffer
+	var r runner = terminalRunner{out: &shown}
+
+	if err := r.stream(t.Context(), dir, &streamed, "exec"); err != nil {
+		t.Errorf("stream = %v", err)
+	}
+	if got, want := streamed.String(), "exec "+dir+" []\n"; got != want {
+		t.Errorf("streamed %q, want %q", got, want)
+	}
+
+	shown.Reset()
+	err := r.stream(t.Context(), dir, io.Discard, "fail")
+	checkError(t, err, "docker fail")
+	if err != nil && !strings.Contains(shown.String()+err.Error(), "warning") {
+		t.Errorf("stream = %v and showed %q, want what docker said", err, shown.String())
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
+// Docker itself ends well: only the copy of what it prints knows that the disk is full.
+func TestTerminalRunnerStreamsToAFullDisk(t *testing.T) {
+	fakeDocker(t, "echo dump")
+	if err := (terminalRunner{}).stream(t.Context(), t.TempDir(), fullDisk{}, "exec"); !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("stream = %v, want %v", err, syscall.ENOSPC)
+	}
 }
 
 func TestTerminalRunnerWithoutDocker(t *testing.T) {

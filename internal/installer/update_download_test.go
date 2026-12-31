@@ -227,12 +227,12 @@ func TestUpdateRemovesWhatAKilledOneLeft(t *testing.T) {
 		if found := b.stagingFolders(t); !slices.Equal(found, []string{testStagingName}) {
 			t.Errorf("staged in %q, want only %s", found, testStagingName)
 		}
-		return nil
+		return ErrCancelled
 	}
-	if err := b.update(t); err == nil || len(b.questions.confirmed) != 1 {
+	if err := b.update(t); !errors.Is(err, ErrCancelled) || len(b.questions.confirmed) != 1 {
 		t.Errorf("update = %v after the confirmations %q, want one", err, b.questions.confirmed)
 	}
-	b.wantsOnlyDownloads(t, before)
+	b.wantsUntouched(t, before)
 }
 
 // The owner mounted what a killed update left, and the server wrote there. The mark is
@@ -450,11 +450,12 @@ func TestUpdateTakesOtherExtends(t *testing.T) {
 			b := downloadCase{}.bench(t)
 			b.addOwnerFiles(t, files)
 			t.Setenv("HOME", filepath.Dir(b.dir))
+			b.questions.confirm = func() error { return ErrCancelled }
 			before := b.files(t)
-			if err := b.update(t); len(b.questions.confirmed) != 1 {
+			if err := b.update(t); !errors.Is(err, ErrCancelled) || len(b.questions.confirmed) != 1 {
 				t.Errorf("update = %v after the confirmations %q, want one", err, b.questions.confirmed)
 			}
-			b.wantsOnlyDownloads(t, before)
+			b.wantsUntouched(t, before)
 		})
 	}
 }
@@ -531,13 +532,12 @@ func TestUpdateChecksTheFilesThatComposeFinds(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			before := b.files(t)
+			b.wantsServerDuringDownloads(t)
 			err := b.update(t)
 			slices.Sort(b.compose.pulled)
 			if !slices.Equal(b.compose.pulled, images) {
 				t.Errorf("downloaded %q, want %q; update = %v", b.compose.pulled, images, err)
 			}
-			b.wantsOnlyDownloads(t, before)
 		})
 	}
 }
@@ -629,13 +629,12 @@ func TestUpdateDownloadsRustFSWrittenByHand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := downloadCase{answers: useRustFS}.bench(t)
 			b.listsFiles(t, listLines(b.dir, composeFile, rustfsFile)[name])
-			before := b.files(t)
+			b.wantsServerDuringDownloads(t)
 			err := b.update(t)
 			slices.Sort(b.compose.pulled)
 			if want := []string{testNewImage, newImages.rustfs}; !slices.Equal(b.compose.pulled, want) {
 				t.Errorf("downloaded %q, want %q; update = %v", b.compose.pulled, want, err)
 			}
-			b.wantsOnlyDownloads(t, before)
 		})
 	}
 }
@@ -748,23 +747,29 @@ func (tc downloadCase) bench(t *testing.T) *updateBench {
 	if tc.prepare != nil {
 		tc.prepare(b)
 	}
-	b.questions.confirm = func() error { return nil }
+	b.questions.confirm, b.questions.hasBackup = func() error { return nil }, nil
 	return b
+}
+
+// wantsServerDuringDownloads makes the update fail the test if the old server does not run
+// on its files, as they are now, while an image is downloaded.
+func (b *updateBench) wantsServerDuringDownloads(t *testing.T) {
+	t.Helper()
+	before := b.files(t)
+	b.compose.onPull = func(image string) error {
+		if len(b.questions.confirmed) != 1 {
+			t.Errorf("downloads %s after the confirmations %q, want one", image, b.questions.confirmed)
+		}
+		b.wantsOnlyDownloads(t, before, testLockName, testStagingName+"*")
+		return nil
+	}
 }
 
 func TestUpdateDownloadsTheNewImages(t *testing.T) {
 	for name, tc := range downloadCases() {
 		t.Run(name, func(t *testing.T) {
 			b := tc.bench(t)
-			before := b.files(t)
-			// While they are downloaded, the old server runs on its files.
-			b.compose.onPull = func(image string) error {
-				if len(b.questions.confirmed) != 1 {
-					t.Errorf("downloads %s after the confirmations %q, want one", image, b.questions.confirmed)
-				}
-				b.wantsOnlyDownloads(t, before, testLockName, testStagingName+"*")
-				return nil
-			}
+			b.wantsServerDuringDownloads(t)
 			err := b.update(t)
 			slices.Sort(b.compose.pulled)
 			if !slices.Equal(b.compose.pulled, tc.want) {
@@ -777,20 +782,20 @@ func TestUpdateDownloadsTheNewImages(t *testing.T) {
 // An image that is only on this machine is in no registry.
 func TestUpdateLeavesTheImagesOfTheOwner(t *testing.T) {
 	b := downloadCase{override: map[string]fakeService{"proxy": {Image: "proxy:mine"}, "db": {Image: "db:mine"}}}.bench(t)
+	before := b.files(t)
 	b.compose.onPull = func(image string) error {
+		b.wantsOnlyDownloads(t, before, testLockName, testStagingName+"*")
 		if strings.HasSuffix(image, ":mine") {
 			return errors.New("pull access denied for " + image)
 		}
 		return nil
 	}
-	before := b.files(t)
-	if err := b.update(t); err == nil || strings.Contains(err.Error(), "download") {
+	if err := b.update(t); err != nil && strings.Contains(err.Error(), "download") {
 		t.Errorf("update = %v, want that the download worked", err)
 	}
 	if want := []string{testNewImage}; !slices.Equal(b.compose.pulled, want) {
 		t.Errorf("downloaded %q, want %q", b.compose.pulled, want)
 	}
-	b.wantsOnlyDownloads(t, before)
 }
 
 func TestUpdateDownloadFails(t *testing.T) {

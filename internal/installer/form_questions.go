@@ -88,6 +88,22 @@ func (f *form) confirmUpdate(ctx context.Context, dir, from, to string) error {
 	return nil
 }
 
+func (f *form) confirmBackup(ctx context.Context) error {
+	var has bool
+	err := f.show(ctx, f.yesNo(question{
+		title: "Do you have a current backup of the database?",
+		help: "The database is on a server that museion install did not start, so this program does not back it up. " +
+			"The update can change it, and only a backup brings it back. Nothing has been changed yet.",
+	}, &has))
+	if err != nil {
+		return err
+	}
+	if !has {
+		return ErrCancelled
+	}
+	return nil
+}
+
 // settings works on a copy: a changes only if the user chooses to install. The user can
 // go back from each screen, and from the summary to any step.
 func (f *form) settings(ctx context.Context, a *answers) error {
