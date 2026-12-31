@@ -35,7 +35,7 @@ release v1.0.1
 fail=0
 # check <tag> <previous tag> <end of the notes>
 check() {
-  local got want
+  local got want block
   got=$(./scripts/release-notes.sh "$1")
   # For a folder of the installer, the program of this same release: "latest" is never a
   # pre-release, and is another one later. Its name is chosen once: on arm64, only bin changes.
@@ -45,6 +45,10 @@ check() {
     "ack up" "docker compose pull && docker compose up -d"; do
     [[ $got == *"$want"* ]] || { printf 'notes of %s:\n%s\nwant in them: %s\n' "$1" "$got" "$want"; fail=1; }
   done
+  # zsh has comments off when typed into: it runs the # after bin=, and bin stays empty.
+  block=$(sed -n '/^```sh$/,/^```$/p' <<<"$got")
+  [[ $block == *bin=* && $block != *"#"* ]] ||
+    { printf 'notes of %s:\n%s\nwant commands without a comment\n' "$1" "$got"; fail=1; }
   [[ $got == *"$3" ]] || { printf 'notes of %s:\n%s\nwant at the end:\n%s\n' "$1" "$got" "$3"; fail=1; }
   got=$(./scripts/previous-tag.sh "$1") || fail=1
   [[ $got == "$2" ]] || { echo "tag before $1: '$got', want '$2'"; fail=1; }
