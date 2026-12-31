@@ -44,18 +44,36 @@ func TestInstallPointsToAnUnfinishedUpdate(t *testing.T) {
 		if err := os.RemoveAll(backup); err != nil {
 			t.Fatal(err)
 		}
-		b.installStops(t, backup)
+		b.installStops(t, backup, "museion update")
 	})
 	t.Run("its record cannot be read", func(t *testing.T) {
 		b := unfinished("1.3.0", asItIs)(t)
 		b.addFiles(t, map[string]string{testRecordName: "{"})
-		b.installStops(t, testRecordName)
+		b.installStops(t, testRecordName, "museion update")
+	})
+	// This looks the same as an earlier unfinished update that only the lost backup names. So the
+	// owner, who knows, starts the server.
+	t.Run("the owner went back, and the backup is gone", func(t *testing.T) {
+		b := unfinished("1.2.3", asItIs)(t)
+		b.setEnv(t, "MUSEION_VERSION", "1.2.3")
+		backup := filepath.Join(b.dir, testBackupsName, testUnfinished)
+		if err := os.RemoveAll(backup); err != nil {
+			t.Fatal(err)
+		}
+		b.installStops(t, backup, "museion update", "docker compose up -d", b.dir)
 	})
 
 	// A record alone is no reason to stop.
 	for name, prepare := range map[string]func(*testing.T, *updateBench){
 		"the update finished": serverIs(testNewImage, stateRunning, "healthy"),
 		"the owner went back": func(t *testing.T, b *updateBench) { b.setEnv(t, "MUSEION_VERSION", "1.2.3") },
+		"the owner went back, and started the server without the backup": func(t *testing.T, b *updateBench) {
+			b.setEnv(t, "MUSEION_VERSION", "1.2.3")
+			serverIs(testOldImage, stateRunning, "healthy")(t, b)
+			if err := os.RemoveAll(filepath.Join(b.dir, testBackupsName, testUnfinished)); err != nil {
+				t.Fatal(err)
+			}
+		},
 	} {
 		b := unfinished("1.3.0", prepare)(t)
 		b.in.opts.Version = b.env(t, "MUSEION_VERSION")

@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -64,6 +65,11 @@ config() {
 state= made=
 [ -f "$here/server" ] && read -r state made <"$here/server"
 becomes() { echo "$1 ${made:-$(image .env)}" >"$here/server"; }
+# Docker ends if nobody reads what it says, also if its parent ignores SIGPIPE.
+says() {
+	echo "$1" || exit 141
+	echo "$1" >&2 || exit 141
+}
 
 case "$*" in
 version* | "compose version"*) echo 29.0.0 ;;
@@ -81,19 +87,29 @@ ps*)
 	*) echo "server|False|$state|Exited (0) 5 seconds ago|$made" ;;
 	esac
 	;;
-"compose stop server") [ -z "$state" ] || becomes exited ;;
+"compose stop server")
+	says "Container museion-server-1 Stopping"
+	[ -z "$state" ] || becomes exited
+	;;
 "compose cp server:/data/museion.db "*) printf 'SQLite format 3\000 a book' >"$4" ;;
 "compose cp "*)
 	echo "Could not find the file $3" >&2
 	exit 1
 	;;
 "compose up "*--no-start*) [ -n "$state" ] || becomes created ;;
-"compose up "*--no-recreate*) becomes running ;;
+"compose up "*--no-recreate*)
+	says "Container museion-server-1 Starting"
+	becomes running
+	;;
 "compose up "*)
+	says "Container museion-server-1 Recreate"
 	made=
 	becomes running
 	;;
-"compose rm "*) rm -f "$here/server" ;;
+"compose rm "*)
+	says "Container museion-server-1 Removing"
+	rm -f "$here/server"
+	;;
 "compose logs"*) ;;
 *)
 	echo "unexpected: docker $*" >&2
@@ -185,7 +201,9 @@ func startProcess(t *testing.T, cmd *exec.Cmd) *process {
 		t.Fatal(err)
 	}
 	// A file, as a terminal is one: docker then writes to it itself.
-	cmd.Stdout, cmd.Stderr = out, out
+	if cmd.Stdout == nil {
+		cmd.Stdout, cmd.Stderr = out, out
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -351,6 +369,86 @@ func TestUpdateHangup(t *testing.T) {
 		p.signals(t, hangup)
 		p.exits(t, 1)
 		b.wantsAsBefore(t, files, runsOld)
+	})
+}
+
+// updateInPipe starts an update whose output goes to a pipe, until readerLeaves.
+func (b *hangupBench) updateInPipe(t *testing.T, gates ...string) (p *process, readerLeaves func()) {
+	t.Helper()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		_, _ = io.Copy(io.Discard, read)
+	}()
+	cmd := b.command(t, "~/museion\ny\n", gates...)
+	cmd.Stdout, cmd.Stderr = write, write
+	p = b.start(t, cmd)
+	if err := write.Close(); err != nil { // the process has its own
+		t.Fatal(err)
+	}
+	return p, func() {
+		_ = read.Close()
+		<-gone
+	}
+}
+
+// interruptedAt sends the signal while docker is at each of the gates. Only the first one is
+// what the signal interrupts: docker goes on at the others.
+func (p *process) interruptedAt(t *testing.T, s syscall.Signal, gates int) {
+	t.Helper()
+	for n := 1; n <= gates; n++ {
+		p.waitsAt(t, n)
+		p.signals(t, s)
+		if n > 1 {
+			p.opens(t, n)
+		}
+	}
+}
+
+// As with "2>&1 | tee log", where Ctrl+C or a lost terminal ends tee as well. Neither the update
+// nor docker can say anything after that.
+func TestUpdateWhoseReaderIsGone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		signal syscall.Signal
+		gates  []string // the signal comes at each of them
+		down   bool     // there is no container before
+	}{
+		"Ctrl+C during the backup":          {syscall.SIGINT, []string{"compose cp *"}, false},
+		"a hangup during the backup":        {syscall.SIGHUP, []string{"compose cp *"}, false},
+		"SIGTERM during the backup":         {syscall.SIGTERM, []string{"compose cp *"}, false},
+		"Ctrl+C while the server stops":     {syscall.SIGINT, []string{"compose stop *"}, false},
+		"a hangup, and again at the start":  {syscall.SIGHUP, []string{"compose cp *", "compose up *"}, false},
+		"Ctrl+C with a container to remove": {syscall.SIGINT, []string{"compose cp *"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newHangupBench(t)
+			if tc.down {
+				if err := os.Remove(filepath.Join(b.docker, "server")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files, server := b.files(t), b.server(t)
+			p, readerLeaves := b.updateInPipe(t, tc.gates...)
+			p.waitsAt(t, 1)
+			readerLeaves()
+			p.interruptedAt(t, tc.signal, len(tc.gates))
+			p.exits(t, 1)
+			b.wantsAsBefore(t, files, server)
+		})
+	}
+	// Whoever only stops reading did not stop the update.
+	t.Run("without a signal", func(t *testing.T) {
+		b := newHangupBench(t)
+		p, readerLeaves := b.updateInPipe(t, "compose cp *")
+		p.waitsAt(t, 1)
+		readerLeaves()
+		p.opens(t, 1)
+		p.exits(t, 0)
+		b.wantsUpdated(t)
 	})
 }
 
