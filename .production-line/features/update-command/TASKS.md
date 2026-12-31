@@ -123,3 +123,79 @@ and the quality gates pass.
     `make manual manual-check`.
 
 ## Review fixes
+
+- [ ] FIX-001 — Say that deleted books are listed again after going back
+
+  Finding: R-016
+  Severity: P3
+  Risk: Low
+  Complexity: Low
+  Affected files: docs/reference/deployment.md
+  May change: none
+  Red exceptions: none
+
+  Root cause:
+  The go-back text (docs/reference/deployment.md:173-175) reads the backup as if leaving the
+  books out of it left deleted books out of the library. The restored database has their rows
+  again, while deleting a book had already removed the uploaded file and the generated covers
+  (internal/modules/library/delete.go, `deleteFiles`).
+
+  Expected behavior:
+  The text says that books deleted since the backup are listed again, that uploaded ones do
+  not open until their files are restored from the owner's own backup of the books, and links
+  to where backup.md explains restoring.
+
+  Proposed correction:
+  Replace only the words about deleted books in the first paragraph of "Go back with the
+  backup of an update". No new restore procedure and no new dependency.
+
+  Acceptance criteria:
+  - The text no longer says that deleted books do not come back.
+  - It does not say that every deleted book fails to open: only uploaded files are deleted,
+    so a book from a library folder keeps its file. A generated cover can be missing.
+  - The link to backup.md does not suggest that its Restore section brings back files alone:
+    it also replaces the database, which would undo the go-back if that backup is from
+    another day.
+  - What the text says about books added since stays.
+
+  Regression test:
+  none — documentation text. Verify by comparing the text with `deleteFiles` and by following
+  the link's anchor in backup.md.
+
+- [ ] FIX-002 — Choose the name of the upgrade program once
+
+  Finding: R-017
+  Severity: P3
+  Risk: Low
+  Complexity: Low
+  Affected files: scripts/release-notes.sh, scripts/release-notes_test.sh, README.md,
+  docs/reference/deployment.md, manual/content/en/manual/upgrades.md,
+  manual/content/es/manual/upgrades.md, manual/content/pt/manual/upgrades.md
+  May change: none
+  Red exceptions: none
+
+  Root cause:
+  The upgrade commands write `museion-linux-amd64` in the download, `chmod` and run lines, and
+  name arm64 only in a comment on the download line (scripts/release-notes.sh:21-24, the same
+  block in deployment.md and the three manual chapters). README.md:43 names only amd64.
+
+  Expected behavior:
+  On arm64, an owner who makes the one change that the text asks for runs the arm64 program.
+
+  Proposed correction:
+  In the release notes, deployment.md and the three chapters, set
+  `bin=museion-linux-amd64   # or museion-linux-arm64` once and use `$bin` in the `curl`,
+  `chmod` and run lines, keeping the `&&` chain. In the upgrade sentence of README.md, say to
+  use `museion-linux-arm64` in every one of those lines on arm64. The install commands of
+  README.md stay as they are. No new dependency.
+
+  Acceptance criteria:
+  - In each of the five blocks, changing only the value of `bin` is enough for arm64.
+  - The three manual chapters have the same commands, and `make manual manual-check` passes.
+  - The steps for installations that are not from the installer do not change.
+
+  Regression test:
+  scripts/release-notes_test.sh: in place of `./museion-linux-amd64 update`, the notes must
+  have `bin=museion-linux-amd64`, `$url/$bin`, `chmod +x $bin` and `./$bin update`, and still
+  name `museion-linux-arm64`. It fails on the current script. None for the other texts —
+  documentation.
