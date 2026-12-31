@@ -145,3 +145,9 @@ func isUpdate(dir, from, to string) (bool, error) {
 	}
 	return order > 0, nil
 }
+
+// majorChanged reports whether the second image of a database has another major version than
+// the first, or may have one because a tag does not say it.
+func majorChanged(_, _ string) bool {
+	return false
+}

@@ -80,9 +80,11 @@ type scriptedDocker struct {
 	errors   map[string]error
 	outputs  map[string]string
 	onUp     func()
+	// other, if set, answers what outputs does not have, and all of show but up and down.
+	other func(dir string, args []string) (string, error)
 }
 
-func (f *scriptedDocker) output(_ context.Context, _ string, args ...string) (string, error) {
+func (f *scriptedDocker) output(_ context.Context, dir string, args ...string) (string, error) {
 	call := strings.Join(args, " ")
 	f.calls = append(f.calls, call)
 	for prefix, err := range f.errors {
@@ -96,14 +98,21 @@ func (f *scriptedDocker) output(_ context.Context, _ string, args ...string) (st
 			return out, nil
 		}
 	}
+	if f.other != nil {
+		return f.other(dir, args)
+	}
 	return "", nil
 }
 
-func (f *scriptedDocker) show(_ context.Context, _ string, args ...string) error {
+func (f *scriptedDocker) show(_ context.Context, dir string, args ...string) error {
 	call := strings.Join(args, " ")
 	f.calls = append(f.calls, call)
 	if strings.HasPrefix(call, "compose down") {
 		return f.errors["compose down"]
+	}
+	if f.other != nil && !strings.HasPrefix(call, "compose up") {
+		_, err := f.other(dir, args)
+		return err
 	}
 	env, err := os.ReadFile(filepath.Join(f.dir, envFile))
 	if err != nil {
