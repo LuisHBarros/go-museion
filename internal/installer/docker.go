@@ -274,12 +274,23 @@ var overrideFiles = []string{
 	"compose.override.yml", overrideFile, "docker-compose.override.yml", "docker-compose.override.yaml",
 }
 
-// probeFile is the name of the file that expand writes.
+// probeFile is the name of the file that probe writes.
 const probeFile = "probe.yaml"
 
-// expand fills the variables in values as compose does in a file of the installation. Only
-// compose knows all the ways to write .env, so it is asked, with a file in the folder
-// scratch. The error has no message of compose, as in errConfig.
+// probe is what compose makes of a file with content and the .env of the installation. Only
+// compose knows all the ways to write YAML and .env, so it is asked, with a file in the
+// folder scratch. Neither the answer nor the error is for the user: both can have a secret.
+func (d docker) probe(ctx context.Context, scratch string, content []byte, flags ...string) (string, error) {
+	if err := writeFile(scratch, probeFile, content); err != nil {
+		return "", err
+	}
+	d.files = []string{
+		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, probeFile),
+	}
+	return d.run.output(ctx, d.dir, d.compose(append([]string{"config", "--format", "json"}, flags...)...)...)
+}
+
+// expand fills the variables in values as compose does in a file of the installation.
 func (d docker) expand(ctx context.Context, scratch string, values map[string]string) (map[string]string, error) {
 	type service struct {
 		Image       string            `json:"image"`
@@ -293,13 +304,7 @@ func (d docker) expand(ctx context.Context, scratch string, values map[string]st
 	if err != nil {
 		return nil, fmt.Errorf("ask docker compose for variables: %w", err)
 	}
-	if err := writeFile(scratch, probeFile, data); err != nil {
-		return nil, err
-	}
-	d.files = []string{
-		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, probeFile),
-	}
-	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
+	out, err := d.probe(ctx, scratch, data)
 	var read project
 	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
 		return nil, errors.New("docker compose cannot fill in the variables of .env")
