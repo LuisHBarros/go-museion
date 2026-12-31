@@ -10,11 +10,11 @@ Always, and first. See [Back up and restore](backup.md).
 
 ## With the installer
 
-Did `museion install` set up your library? Then its program also upgrades it. On the server's machine, download the one of the new release and run it:
+Did `museion install` set up your library? Then its program also upgrades it. On the server's machine, download the one of the new release and run it. On arm64, set `bin` to `museion-linux-arm64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-bin=museion-linux-amd64   # or museion-linux-arm64
+bin=museion-linux-amd64
 curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
   chmod +x $bin &&

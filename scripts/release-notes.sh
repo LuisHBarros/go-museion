@@ -14,11 +14,12 @@ fi
 cat <<EOF
 Back up first. In a folder that the installer made, \`museion update\` copies the database
 itself, but not the books, nor a database on a server that the installer did not start. Run
-it on the machine of the server, with the program of this release:
+it on the machine of the server, with the program of this release. On arm64, set \`bin\` to
+\`museion-linux-arm64\`:
 
 \`\`\`sh
 url=https://github.com/LuisHBarros/go-museion/releases/download/$tag
-bin=museion-linux-amd64   # or museion-linux-arm64
+bin=museion-linux-amd64
 curl -fLO \$url/\$bin -fLO \$url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
   chmod +x \$bin &&

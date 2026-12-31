@@ -138,11 +138,12 @@ a version, such as `1.4.2`, never moves.
 ### With museion update
 
 `museion update` brings the folder to the version of the program that runs it. On the
-server's machine, not in the container, download the program of the new release and run it:
+server's machine, not in the container, download the program of the new release and run it.
+On arm64, set `bin` to `museion-linux-arm64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-bin=museion-linux-amd64   # or museion-linux-arm64
+bin=museion-linux-amd64
 curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
   chmod +x $bin &&

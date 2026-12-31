@@ -10,11 +10,11 @@ Sempre, e antes de tudo. Veja [Backup e restauração](backup.md).
 
 ## Com o instalador
 
-Foi o `museion install` que montou a sua biblioteca? Então o programa dele também a atualiza. Na máquina do servidor, baixe o da release nova e execute:
+Foi o `museion install` que montou a sua biblioteca? Então o programa dele também a atualiza. Na máquina do servidor, baixe o da release nova e execute. Em arm64, troque o valor de `bin` por `museion-linux-arm64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-bin=museion-linux-amd64   # or museion-linux-arm64
+bin=museion-linux-amd64
 curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
   chmod +x $bin &&
