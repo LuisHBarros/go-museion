@@ -15,7 +15,10 @@ var museionServices = []string{"server", "migrate"}
 
 // stagedFiles are the files of an update. The docker all reads those of the new version and
 // those of the owner, and release only those of the new version.
-type stagedFiles struct{ all, release docker }
+type stagedFiles struct {
+	all, release docker
+	installed    []string // the paths of the compose files of the installation
+}
 
 // stage writes the compose files that the installation uses, as the new version has them,
 // and its .env with the new version to the folder staging. The files of the owner are read
@@ -53,8 +56,9 @@ func (in *installer) stage(ctx context.Context, d docker, staging string) (stage
 		all = append(all, "-f", path)
 	}
 	return stagedFiles{
-		all:     docker{run: d.run, dir: d.dir, files: all},
-		release: docker{run: d.run, dir: d.dir, files: release},
+		all:       docker{run: d.run, dir: d.dir, files: all},
+		release:   docker{run: d.run, dir: d.dir, files: release},
+		installed: files,
 	}, nil
 }
 

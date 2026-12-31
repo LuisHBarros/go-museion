@@ -46,7 +46,7 @@ and the quality gates pass.
   - Unit tests of `majorChanged` and, with the fake runner, of the staged commands, the pull
     failure and a refused configuration.
 
-- [ ] T03 — Back up the database and the files
+- [x] T03 — Back up the database and the files
 
   Requirements: AC-08, AC-09
   Depends on: T02

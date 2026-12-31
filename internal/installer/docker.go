@@ -62,7 +62,7 @@ func environ(env []string, dir string) []string {
 type terminalRunner struct{ out io.Writer }
 
 func (terminalRunner) command(ctx context.Context, dir string, args []string) *exec.Cmd {
-	// The arguments are those of this file, never text of the user.
+	// The arguments are those of this package, or paths and names of the user that no shell reads.
 	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // see above
 	cmd.Dir = dir
 	cmd.Env = environ(os.Environ(), dir)
@@ -89,8 +89,14 @@ func (t terminalRunner) show(ctx context.Context, dir string, args ...string) er
 	return run(ctx, cmd)
 }
 
-func (terminalRunner) stream(context.Context, string, io.Writer, ...string) error {
-	return errors.New("not implemented")
+func (t terminalRunner) stream(ctx context.Context, dir string, w io.Writer, args ...string) error {
+	var stderr bytes.Buffer
+	cmd := t.command(ctx, dir, args)
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := run(ctx, cmd); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 // run reports a cancelled context as such, not as the way docker ended.
@@ -239,6 +245,8 @@ type composeConfig struct {
 	images map[string]string
 	// built has the services that compose builds here.
 	built map[string]bool
+	// database is that of the server.
+	database databaseSettings
 }
 
 // errConfig has no message of compose, which can quote a secret of .env.
@@ -263,8 +271,9 @@ func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
 	var read struct {
 		Name     string
 		Services map[string]struct {
-			Image string
-			Build any
+			Image       string
+			Build       any
+			Environment map[string]string
 		}
 	}
 	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
@@ -274,6 +283,14 @@ func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
 	for name, service := range read.Services {
 		config.images[name] = service.Image
 		config.built[name] = service.Build != nil
+	}
+	setting := func(key string) string {
+		return strings.ReplaceAll(read.Services["server"].Environment[key], "$$", "$") // as in expand
+	}
+	_, container := read.Services["db"]
+	config.database = databaseSettings{
+		driver: setting("DB_DRIVER"), host: setting("DB_HOST"), name: setting("DB_NAME"), user: setting("DB_USER"),
+		container: container,
 	}
 	return config, true
 }
