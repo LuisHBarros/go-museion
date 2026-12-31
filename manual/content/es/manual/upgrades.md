@@ -10,14 +10,15 @@ Siempre, y antes que nada. Consulta [Copia de seguridad](backup.md).
 
 ## Con el instalador
 
-¿Montaste tu biblioteca con `museion install`? Entonces su programa también la actualiza. En la máquina del servidor, descarga el de la versión nueva y ejecútalo:
+¿Montaste tu biblioteca con `museion install`? Entonces su programa también la actualiza. En la máquina del servidor, descarga el de la versión nueva y ejecútalo. En arm64, cambia el valor de `bin` por `museion-linux-arm64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+bin=museion-linux-amd64
+curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
-  chmod +x museion-linux-amd64 &&
-  ./museion-linux-amd64 update
+  chmod +x $bin &&
+  ./$bin update
 ```
 
 Pregunta cuál es la carpeta y no cambia nada hasta que confirmas. Después copia la base de datos a `update-backups`, en esa carpeta, y arranca la versión nueva. No copia los libros, ni una base de datos que esté en un servidor tuyo.

@@ -40,7 +40,8 @@ compose files, starts the server and creates your account. See
 [Compose](docs/reference/deployment.md#compose) for what it asks and writes.
 
 To upgrade later, download the program of the new release in the same way and run
-`./museion-linux-amd64 update`. See [Upgrades](docs/reference/deployment.md#upgrades).
+`./museion-linux-amd64 update`. On arm64, use `museion-linux-arm64` in every one of those
+lines. See [Upgrades](docs/reference/deployment.md#upgrades).
 
 To do it by hand instead, download `compose.yaml` from the
 [latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into an empty

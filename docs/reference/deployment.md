@@ -138,14 +138,16 @@ a version, such as `1.4.2`, never moves.
 ### With museion update
 
 `museion update` brings the folder to the version of the program that runs it. On the
-server's machine, not in the container, download the program of the new release and run it:
+server's machine, not in the container, download the program of the new release and run it.
+On arm64, set `bin` to `museion-linux-arm64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+bin=museion-linux-amd64
+curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
-  chmod +x museion-linux-amd64 &&
-  ./museion-linux-amd64 update
+  chmod +x $bin &&
+  ./$bin update
 ```
 
 It asks for the folder, and changes nothing until you confirm. It downloads the images while
@@ -172,7 +174,12 @@ have secrets.
 
 This puts the database back as it was before the update: what changed since is lost. Books
 are not in the backup: those added since are no longer in the library, though their files
-stay, and those deleted since do not come back.
+stay. Those deleted since are listed again, but their files are not put back. An uploaded or
+scanned book does not open, and can have no cover, until you restore its files from your own
+backup of the books. A new scan does not repair a scanned book, even if the original is still
+in its folder: it skips a book that is listed. [Restore](backup.md#restore) explains how to
+use such a backup, but do not run its commands as they are for this: they replace all files,
+and the database too.
 
 Use the folder that `museion update` named. If it named more than one, use the one that it
 says is from before all updates. The database in it is `museion.db` for SQLite, with a

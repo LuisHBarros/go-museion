@@ -10,14 +10,15 @@ Always, and first. See [Back up and restore](backup.md).
 
 ## With the installer
 
-Did `museion install` set up your library? Then its program also upgrades it. On the server's machine, download the one of the new release and run it:
+Did `museion install` set up your library? Then its program also upgrades it. On the server's machine, download the one of the new release and run it. On arm64, set `bin` to `museion-linux-arm64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS &&   # or museion-linux-arm64
+bin=museion-linux-amd64
+curl -fLO $url/$bin -fLO $url/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS &&
-  chmod +x museion-linux-amd64 &&
-  ./museion-linux-amd64 update
+  chmod +x $bin &&
+  ./$bin update
 ```
 
 It asks for the folder, and changes nothing until you confirm. Then it copies the database to `update-backups` in that folder, and starts the new version. It does not copy the books, nor a database on a server of your own.
