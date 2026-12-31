@@ -211,7 +211,7 @@ func (b *updateBench) stagingFolders(t *testing.T) []string {
 	}
 	var names []string
 	for _, path := range found {
-		if name := filepath.Base(path); name != testLockName {
+		if name := filepath.Base(path); name != testLockName && name != testRecordName {
 			names = append(names, name)
 		}
 	}
