@@ -725,7 +725,17 @@ func downloadCases() map[string]downloadCase {
 				"proxy": {Image: "proxy:${MUSEION_VERSION}", Build: "proxy"}, "worker": {Build: "worker"},
 				"db": {Build: "db"}, "server": {Build: "server"},
 			},
-			want: []string{testNewImage}, // for migrate
+			want: nil, // migrate runs the image that is built for the server
+		},
+		"a built image that another service of the owner runs": {
+			answers: useSQLite, override: map[string]fakeService{
+				"proxy": {Image: "proxy:${MUSEION_VERSION}", Build: "proxy"}, "worker": {Image: "proxy:${MUSEION_VERSION}"},
+			},
+			want: []string{testNewImage},
+		},
+		"a built image that another service of the release runs": {
+			answers: useRustFS, override: map[string]fakeService{"rustfs": {Build: "rustfs"}},
+			want: []string{testNewImage},
 		},
 		"compose 2.17": {
 			prepare: func(b *updateBench) { b.compose.old = true },

@@ -115,13 +115,20 @@ type downloads struct {
 
 // imagesToGet are the images of next that the installation needs and may not have. release
 // is what the files of the new version say without those of the owner. An image of the owner
-// that stays the same is here, or can be only here, and one that is built is in no registry.
+// that stays the same is here, or can be only here. One that a service builds is in no
+// registry, also for the other services that run it: up builds it for all of them.
 func imagesToGet(current, release, next composeConfig) downloads {
+	built := map[string]bool{}
+	for name, image := range next.images {
+		if next.built[name] {
+			built[image] = true
+		}
+	}
 	var get downloads
 	for _, name := range slices.Sorted(maps.Keys(next.images)) {
 		image := next.images[name]
 		switch {
-		case image == "" || next.built[name]:
+		case image == "" || built[image]:
 		case slices.Contains(museionServices, name) || image != current.images[name] && image != release.images[name]:
 			if !slices.Contains(get.exact, image) {
 				get.exact = append(get.exact, image)
