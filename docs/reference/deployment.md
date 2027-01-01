@@ -24,8 +24,11 @@ PostgreSQL or MySQL, new or existing), the data (a volume or a folder), where th
 is recommended and which it can start for you, Amazon S3 or another service), a folder to
 import from, the port, whether an HTTPS proxy runs on this machine, and the administrator
 account. After you confirm, it writes the files, starts the server and creates the account.
-If it stops half way, run it again and give the same folder to continue. It takes the
-keyboard and the mouse; for a screen reader, run it with `ACCESSIBLE=1`.
+If it stops half way, run it again and give the same folder to continue: it reads `.env` as
+Docker Compose does, so any way of writing it that Compose takes is fine. If Compose cannot
+read the files, it changes nothing and offers to run `docker compose config --quiet` to show
+why; that message may show a password from `.env`. The installer takes the keyboard and the
+mouse; for a screen reader, run it with `ACCESSIBLE=1`.
 
 It writes `compose.yaml`, the files of a database and of RustFS in containers, a
 `compose.override.yaml` when your answers need one, and `.env`. `.env` holds the secrets:
@@ -166,6 +169,8 @@ files to `update-backups/<from>-to-<to>-<time>/` in the folder, and starts the n
 - It never removes a finished backup. Each one has the secrets of `.env`: keep it private.
 - What it cannot update it refuses, and says why: for example a `MUSEION_VERSION` that is not
   exact, such as `latest`, or a new major version of PostgreSQL or MySQL.
+- If Compose cannot read the files, it changes nothing and offers to run
+  `docker compose config --quiet` to show why; that message may show a password from `.env`.
 
 If the update is killed, by a power cut or `kill -9`, the server can stay stopped, and a
 folder whose name ends in `.partial` can stay in `update-backups/`. That is not a complete
