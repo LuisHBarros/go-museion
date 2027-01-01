@@ -189,10 +189,13 @@ func (c *fakeCompose) config(call composeCommand) (string, error) {
 	if c.old {
 		project.Name = ""
 	}
-	return project.text(), nil
+	return escaped(project.text()), nil
 }
 
 var fakeExtension = regexp.MustCompile(`(?ms)\A(?:services: .*?\n)?(x-[\w-]+):\n(.*)\z`)
+
+// escaped is how compose prints a configuration: a $ that is left is written $$.
+func escaped(config string) string { return strings.ReplaceAll(config, "$", "$$") }
 
 // extension answers for a file with a field that begins with x-, with the YAML of another
 // file in it. Compose reads that as data, and fills in the variables if it is not told not to.
@@ -224,7 +227,7 @@ func (c *fakeCompose) extension(call composeCommand) (answer string, ok bool, er
 		if err != nil {
 			return "", true, err
 		}
-		parsed = fill(string(env), parsed)
+		parsed = escaped(fill(string(env), parsed))
 	}
 	return `{"services":{},"` + match[1] + `":` + parsed + `}`, true, nil
 }
@@ -232,9 +235,21 @@ func (c *fakeCompose) extension(call composeCommand) (answer string, ok bool, er
 // fill puts the values of env in the place of the variables of text.
 func fill(env, text string) string {
 	return fakeVariable.ReplaceAllStringFunc(text, func(variable string) string {
-		parts := fakeVariable.FindStringSubmatch(variable)
-		return cmp.Or(lastValue(env, parts[1]), parts[2])
+		return valueOf(variable, func(name string) string { return lastValue(env, name) })
 	})
+}
+
+// valueOf is what compose puts in the place of $$, of a variable, which value knows, or of
+// an escape between double quotes.
+func valueOf(found string, value func(name string) string) string {
+	switch {
+	case found == "$$":
+		return "$"
+	case found[0] == '\\':
+		return found[1:]
+	}
+	parts := fakeVariable.FindStringSubmatch(found)
+	return cmp.Or(value(parts[1]), parts[2])
 }
 
 func (c *fakeCompose) pullServices(call composeCommand) error {
@@ -368,7 +383,11 @@ func exists(path string) bool {
 	return err == nil
 }
 
-var fakeVariable = regexp.MustCompile(`\$\{(\w+)(?::-([^}]*))?\}`)
+var (
+	fakeVariable = regexp.MustCompile(`\$\$|\$\{(\w+)(?::-([^}]*))?\}`)
+	// fakeQuoted also finds the escapes between double quotes.
+	fakeQuoted = regexp.MustCompile(`\\[\\"$]|` + fakeVariable.String())
+)
 
 // project is what compose makes of the files: a later one wins, and .env fills them in.
 func (call composeCommand) project() (fakeProject, error) {
@@ -409,20 +428,20 @@ func (s fakeService) with(later fakeService) fakeService {
 	return merged
 }
 
-var fakeEnvLine = regexp.MustCompile(`^(?:export\s+)?(\w+)\s*[=:]\s*(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$`)
+var fakeEnvLine = regexp.MustCompile(`^(?:export\s+)?(\w+)\s*[=:]\s*(?:"((?:\\.|[^"\\])*)"|'([^']*)'|(.*?))(?:\s+#.*)?$`)
 
 // lastValue is the value of key in the text of a .env, without the quotes, the export and
 // the comment that compose takes, and with the variables of earlier lines filled in, but
 // not between single quotes. The last line of a key wins.
 func lastValue(env, key string) string {
 	values := map[string]string{}
+	earlier := func(name string) string { return values[name] }
 	for line := range strings.Lines(env) {
 		if m := fakeEnvLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-			filled := fakeVariable.ReplaceAllStringFunc(m[2]+m[4], func(variable string) string {
-				parts := fakeVariable.FindStringSubmatch(variable)
-				return cmp.Or(values[parts[1]], parts[2])
-			})
-			values[m[1]] = filled + m[3]
+			filled := func(found string) string { return valueOf(found, earlier) }
+			// Of the three ways to write it, one is not empty.
+			values[m[1]] = fakeQuoted.ReplaceAllStringFunc(m[2], filled) + m[3] +
+				fakeVariable.ReplaceAllStringFunc(m[4], filled)
 		}
 	}
 	return values[key]

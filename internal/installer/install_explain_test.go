@@ -159,7 +159,13 @@ func TestWizardAsksToShowWhy(t *testing.T) {
 			p := newPilot(t, 100, 30)
 			screen := &relay{send: func(m tea.Msg) { p.send(m) }}
 			b.in.ask, b.in.out = p.wizardForm(), screen
-			p.plan = []visit{{"Installation folder", enter}, {"to see why?", tc.do}}
+			p.plan = []visit{{"Installation folder", enter}, {"to see why?", func(p *pilot) {
+				// The folder cannot be changed any more.
+				if strings.Contains(p.view(), "← Back") {
+					t.Errorf("there is a way back:\n%s", p.view())
+				}
+				tc.do(p)
+			}}}
 
 			err := b.in.run(t.Context())
 

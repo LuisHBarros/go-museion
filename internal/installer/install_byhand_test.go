@@ -97,6 +97,34 @@ func (b *bench) wantsEffective(t *testing.T, values map[string]string) {
 	}
 }
 
+// Compose prints a $ as $$, which is not part of the key.
+func TestContinueReadsADollarWrittenByHand(t *testing.T) {
+	for name, line := range map[string]string{
+		"single quotes": `AWS_SECRET_ACCESS_KEY='HAND$SECRET'`,
+		"escaped":       `AWS_SECRET_ACCESS_KEY="HAND\$SECRET"`,
+		"doubled":       `AWS_SECRET_ACCESS_KEY=HAND$$SECRET`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			if err := generatedRustFS(&b.answers); err != nil {
+				t.Fatal(err)
+			}
+			b.existing(t)
+			b.editByHand(t, "AWS_SECRET_ACCESS_KEY", line)
+			b.ask.script["account"] = []step{func(a *answers) error { a.Account = b.answers.Account; return nil }}
+			var offered s3
+			b.ask.script["storage"] = []step{func(a *answers) error { offered = a.S3; return nil }}
+			if err := b.run(t); err != nil {
+				t.Fatal(err)
+			}
+			if offered.SecretKey != "HAND$SECRET" {
+				t.Errorf("offered the secret key %q", offered.SecretKey)
+			}
+			b.wantsEffective(t, map[string]string{"AWS_SECRET_ACCESS_KEY": "HAND$SECRET"})
+		})
+	}
+}
+
 // The database file stays when a storage is chosen.
 func TestContinueKeepsTheFilesWrittenByHand(t *testing.T) {
 	const listed = "compose.yaml:compose.postgres.yaml"
