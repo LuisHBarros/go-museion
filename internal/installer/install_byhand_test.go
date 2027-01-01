@@ -188,15 +188,24 @@ func TestContinueRemovesItsFolder(t *testing.T) {
 			if failing {
 				b.docker.errors["compose --project-directory"] = errors.New("SETUPTOKEN234567")
 			}
-			err := b.run(t)
-			if (err != nil) != failing || err != nil && strings.Contains(err.Error(), "SETUPTOKEN") {
-				t.Errorf("run = %v", err)
-			}
+			wantsReadOrRefused(t, b.run(t), failing)
 			if ups := b.docker.count("compose up -d"); (ups == 0) != failing {
 				t.Errorf("%d ups", ups)
 			}
 			b.wantsOnlyTheUpdateFolder(t, other)
 		})
+	}
+}
+
+// wantsReadOrRefused fails unless err is nil, or, if compose failed, says that nothing was
+// changed without the message of compose.
+func wantsReadOrRefused(t *testing.T, err error, failing bool) {
+	t.Helper()
+	if failing && (err == nil || !strings.Contains(err.Error(), "nothing was changed")) {
+		t.Errorf("run = %v, want that nothing was changed", err)
+	}
+	if (err != nil) != failing || err != nil && strings.Contains(err.Error(), "SETUPTOKEN") {
+		t.Errorf("run = %v", err)
 	}
 }
 
@@ -214,4 +223,23 @@ func (b *bench) wantsOnlyTheUpdateFolder(t *testing.T, other string) {
 	if got := readFile(t, other); got != "x" {
 		t.Errorf("the file of the update has %q", got)
 	}
+}
+
+func TestContinueWithoutRoomForItsFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may do anything")
+	}
+	b := newBench(t)
+	b.existing(t)
+	if err := os.Chmod(b.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(b.dir, 0o700) }) // for the removal of the test folder
+	err := b.run(t)
+	for _, want := range []string{"could not make a temporary folder in " + b.dir, "nothing was changed"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("run = %v, want %q in it", err, want)
+		}
+	}
+	b.wants(t, "compose up -d", 0, "GET /setup", 0)
 }

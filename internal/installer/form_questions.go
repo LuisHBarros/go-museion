@@ -110,8 +110,8 @@ func (f *form) confirmShowConfig(ctx context.Context, dir string) (bool, error) 
 	var show bool
 	err := f.show(ctx, f.yesNo(question{
 		title: "Run docker compose config --quiet to see why?",
-		help: "Docker Compose cannot read the files in " + dir + "; it changes nothing, " +
-			"but its message may show a password from .env.",
+		help: "Docker Compose cannot read the files in " + dir + ". Nothing has been changed. " +
+			"The command only checks the files, but its message may show a password from .env.",
 	}, &show))
 	return show, err
 }

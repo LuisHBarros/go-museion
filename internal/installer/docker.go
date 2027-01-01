@@ -388,7 +388,7 @@ func (d docker) envValues(ctx context.Context, keys ...string) (values map[strin
 	// A folder of its own, as that of an update can be in use. Docker from a snap cannot see /tmp.
 	scratch, err := os.MkdirTemp(d.dir, ".museion-read-*")
 	if err != nil {
-		return nil, fmt.Errorf("read .env: %w", err)
+		return nil, fmt.Errorf("could not make a temporary folder in %s: %w", d.dir, err)
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
 	variables := make(map[string]string, len(keys))

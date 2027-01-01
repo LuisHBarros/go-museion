@@ -518,7 +518,7 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 	// Before up, so that nothing has started if compose cannot tell them.
 	env, err := d.envValues(ctx, "MUSEION_PORT", proxyKey, "TRUSTED_PROXIES", "SETUP_TOKEN", s3Key)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w; nothing was changed", err)
 	}
 	in.hint = fmt.Sprintf(hintBroken, a.Dir)
 	in.out.busy("Starting the server")
