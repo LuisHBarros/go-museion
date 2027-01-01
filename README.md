@@ -24,11 +24,12 @@ machine of yours, and opens them in the browser of any other.
 ## Quick start
 
 You need Linux and [Docker with Compose](https://docs.docker.com/compose/install/). The
-installer is the server binary itself:
+installer is the server binary itself. On arm64, write `museion-linux-arm64` in every line that
+has `museion-linux-amd64`:
 
 ```sh
 url=https://github.com/LuisHBarros/go-museion/releases/latest/download
-curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS   # or museion-linux-arm64
+curl -fLO $url/museion-linux-amd64 -fLO $url/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 chmod +x museion-linux-amd64
 ./museion-linux-amd64 install
@@ -39,13 +40,17 @@ While the image is private, run `docker login ghcr.io` first, with a token that 
 compose files, starts the server and creates your account. See
 [Compose](docs/reference/deployment.md#compose) for what it asks and writes.
 
+To upgrade later, download the program of the new release in the same way and run
+`./museion-linux-amd64 update`. On arm64, use `museion-linux-arm64` in every one of those
+lines. See [Upgrades](docs/reference/deployment.md#upgrades).
+
 To do it by hand instead, download `compose.yaml` from the
 [latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into an empty
-folder. Then:
+folder. Then start the server, and find the setup token for the first account in its log:
 
 ```sh
 docker compose up -d
-docker compose logs server | grep setup_token   # for the first account
+docker compose logs server | grep setup_token
 ```
 
 Then open `http://localhost:8000` on the same machine, choose *Set up this library* and paste

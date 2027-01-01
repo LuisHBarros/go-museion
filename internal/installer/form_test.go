@@ -537,10 +537,14 @@ func TestPrinterDone(t *testing.T) {
 			a, "",
 			[]string{
 				"http://localhost:8123", "robert", "cd '/srv/my books'", "Only this computer",
-				"docker compose stop", "docker compose logs server", "MUSEION_VERSION",
-				"compose.yaml", "compose.rustfs.yaml", "compose.override.yaml", "docker compose pull && docker compose up -d", readme,
+				"docker compose stop", "docker compose logs server", "docker compose up -d",
+				"museion update", "release", readme,
 			},
-			[]string{"HTTPS proxy", "S3", "hunter2-pw", "\x1b"},
+			[]string{
+				"HTTPS proxy", "S3", "hunter2-pw", "\x1b",
+				// The steps by hand are for the other installations.
+				"MUSEION_VERSION", "compose.postgres.yaml", "compose.rustfs.yaml", "docker compose pull",
+			},
 		},
 		"proxy": {
 			proxied, "",

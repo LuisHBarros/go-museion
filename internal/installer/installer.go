@@ -26,6 +26,9 @@ type Options struct {
 	CheckPassword func(string) error
 	// Out is the terminal.
 	Out io.Writer
+	// CleaningUp, if not nil, is called before an update that failed puts the containers back,
+	// which a closed terminal must not interrupt. The update ends after that.
+	CleaningUp func()
 }
 
 // questions asks the user. Each method starts from the values in the answers, and changes
@@ -43,6 +46,17 @@ type questions interface {
 	// storage asks for S3 again: where the books go. Without object storage, they stay
 	// with the other data.
 	storage(ctx context.Context, a *answers, problem string) error
+}
+
+// updateQuestions asks the user about an update. The methods return ErrCancelled if the
+// user leaves.
+type updateQuestions interface {
+	// updateFolder asks for the folder of the installation, starting from dir.
+	updateFolder(ctx context.Context, dir *string) error
+	// confirmUpdate shows the folder and both versions, and returns nil to go on.
+	confirmUpdate(ctx context.Context, dir, from, to string) error
+	// confirmBackup returns nil if the user has a backup of their own database server.
+	confirmBackup(ctx context.Context) error
 }
 
 // output is what the user sees between the questions.
@@ -68,4 +82,6 @@ type runner interface {
 	output(ctx context.Context, dir string, args ...string) (string, error)
 	// show lets docker print on the terminal.
 	show(ctx context.Context, dir string, args ...string) error
+	// stream writes what docker prints on stdout to w, and nothing else.
+	stream(ctx context.Context, dir string, w io.Writer, args ...string) error
 }

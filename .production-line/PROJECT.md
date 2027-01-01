@@ -1,7 +1,7 @@
 # Project — go-museion
 
 - Status: APPROVED
-- Discovered at: 025631a7e5184dbd4939737caa63c8dc6533016e
+- Discovered at: ef8babe8f2a94af597bf76cff484dae9c9e50ee1
 
 <!-- Only a person changes the status to APPROVED. That also approves the commands below. -->
 
@@ -22,7 +22,7 @@ was run. What has no source goes only under Assumptions.
 
 ## Languages and frameworks
 
-- Go 1.27.5: one static binary with a JSON API and the `install`, `migrate`, `healthcheck` and `version` commands (go.mod; docs/reference/development.md, "Commands of the binary").
+- Go 1.27.5: one static binary with a JSON API and the `install`, `update`, `migrate`, `healthcheck` and `version` commands (go.mod; docs/reference/development.md, "Commands of the binary").
 - The installer is a terminal UI on Bubble Tea, Huh and Lip Gloss (go.mod; internal/installer/).
 - TypeScript and React 19 web app built with Vite, on Node 26, embedded in the binary (web/package.json; docs/reference/architecture.md, "Web app").
 - A static manual in English, Portuguese and Spanish (manual/build.mjs; `make manual`).
@@ -63,15 +63,15 @@ was run. What has no source goes only under Assumptions.
 - `make cover-check`: tests with the race detector, at least 65% in total and 50% of each function (Makefile).
 - `make web-check build`: generated API types, Biome (also on the manual), web unit tests, build, size limits (Makefile; web/package.json).
 - `make manual manual-check`: broken links, missing pictures, unknown routes (Makefile).
-- `make cover-check` writes coverage.out, which .gitignore does not list (`git status --short` after the run).
-- Last run: exit 0, 56 s with warm caches, on 025631a (`.production-line/check.sh`). Not part of it and not run: browser tests, PostgreSQL and MySQL, S3, `make smoke`, `make install-test`, image build, load tests.
+- `make cover-check` writes coverage.out, which .gitignore lists (.gitignore; `git status --short` after the run).
+- Last run: exit 0, 55 s with warm caches, on ef8babe (`.production-line/check.sh`). Not part of it and not run: browser tests, PostgreSQL and MySQL, S3, `make smoke`, `make install-test`, image build, load tests.
 
 ## Tests
 
 - Conventions: Go tests are beside the code in `*_test.go`; tests of the whole app are in the root package and go through `newApp` (docs/reference/development.md, "Tests"; main.go).
 - `dbtest.Open` gives each test its own database (internal/platform/db/dbtest/dbtest.go). Tests that need PostgreSQL or MySQL end in `Dialect` (docs/reference/development.md).
 - Installer tests with real Docker have the build tag `installtest` (internal/installer/install_docker_test.go).
-- The report ran twice with the same results: 1568 passed, 3 skipped (`TestMigrateDialect`, `TestMigrateCancelDialect`, `storage.TestS3`). Added failing, skipped and unloadable Go and web tests were reported as `failed`, `skipped` and `error` (.production-line/test-report.sh, run with scripts/test-report.sh of the production line).
+- The report ran twice with the same results: 2026 passed, 3 skipped (`TestMigrateDialect`, `TestMigrateCancelDialect`, `storage.TestS3`). At 025631a, added failing, skipped and unloadable Go and web tests were reported as `failed`, `skipped` and `error` (.production-line/test-report.sh, run with scripts/test-report.sh of the production line).
 
 | Kind of change | Tests it needs | What they need to run |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ was run. What has no source goes only under Assumptions.
 ## CI
 
 - On pull requests, pushes to master, tags and nightly (.github/workflows/ci.yml).
-- Beyond the check: browser tests, the tests on PostgreSQL and MySQL, S3 tests, image for amd64 and arm64, `smoke`, the installer cases `sqlite, postgres, mysql, existing-postgres, rustfs, rustfs-folder, existing-rustfs`, and nightly load tests (.github/workflows/ci.yml).
+- Beyond the check: browser tests, the tests on PostgreSQL and MySQL, S3 tests, image for amd64 and arm64, `smoke`, the installer cases `sqlite, postgres, mysql, existing-postgres, rustfs, rustfs-folder, existing-rustfs, update-sqlite, update-postgres, update-mysql, update-existing-postgres, update-rustfs-folder`, and nightly load tests (.github/workflows/ci.yml).
 - SonarCloud also reports on pull requests (`gh pr checks 38`).
 - A tag publishes the image, the release with compose files and binaries, and notes from scripts/release-notes.sh (.github/workflows/release.yml).
 

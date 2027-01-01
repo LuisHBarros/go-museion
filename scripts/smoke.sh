@@ -61,9 +61,9 @@ request() {
 # $work, and with the compose project of this run.
 guide() (
   commands=$(awk -v section="## $1" -v database="$database" '
-    /^```/ {code = !code; skip = 0; next}
+    /^```/ {code = !code; if (!code) skip = 0; next}
     !code && /^#/ {found = $0 == section}
-    code && /^# (PostgreSQL|MySQL)$/ {skip = index(tolower($2), database) != 1}
+    !code && /^For (PostgreSQL|MySQL):$/ {skip = index(tolower($2), database) != 1}
     code && found && !skip' "$root/docs/reference/backup.md")
   [[ -n $commands ]] || fail "no commands under $1 in docs/reference/backup.md"
   # shellcheck disable=SC2329 # called by the commands

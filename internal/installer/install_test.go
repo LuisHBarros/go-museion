@@ -80,9 +80,41 @@ type scriptedDocker struct {
 	errors   map[string]error
 	outputs  map[string]string
 	onUp     func()
+	// other, if set, answers what outputs does not have, and all of show but down. Then
+	// onUp and upErrors do nothing.
+	other func(dir string, args []string) (string, error)
+	// onStream answers stream.
+	onStream func(dir string, w io.Writer, args []string) error
 }
 
-func (f *scriptedDocker) output(_ context.Context, _ string, args ...string) (string, error) {
+func (f *scriptedDocker) stream(ctx context.Context, dir string, w io.Writer, args ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	f.calls = append(f.calls, strings.Join(args, " "))
+	if f.onStream == nil {
+		return errors.New("unexpected stream")
+	}
+	return f.onStream(dir, contextWriter{ctx, w}, args)
+}
+
+// contextWriter takes nothing once its context is cancelled: docker is then stopped.
+type contextWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (c contextWriter) Write(data []byte) (int, error) {
+	if c.ctx.Err() != nil {
+		return 0, c.ctx.Err()
+	}
+	return c.w.Write(data)
+}
+
+func (f *scriptedDocker) output(ctx context.Context, dir string, args ...string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err() // docker does not even start
+	}
 	call := strings.Join(args, " ")
 	f.calls = append(f.calls, call)
 	for prefix, err := range f.errors {
@@ -96,20 +128,34 @@ func (f *scriptedDocker) output(_ context.Context, _ string, args ...string) (st
 			return out, nil
 		}
 	}
+	if f.other != nil {
+		return f.other(dir, args)
+	}
 	return "", nil
 }
 
-func (f *scriptedDocker) show(_ context.Context, _ string, args ...string) error {
+func (f *scriptedDocker) show(ctx context.Context, dir string, args ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	call := strings.Join(args, " ")
 	f.calls = append(f.calls, call)
 	if strings.HasPrefix(call, "compose down") {
 		return f.errors["compose down"]
+	}
+	if f.other != nil && !strings.HasPrefix(call, "compose up") {
+		_, err := f.other(dir, args)
+		return err
 	}
 	env, err := os.ReadFile(filepath.Join(f.dir, envFile))
 	if err != nil {
 		return err
 	}
 	f.envs = append(f.envs, string(env))
+	if f.other != nil {
+		_, err := f.other(dir, args)
+		return err
+	}
 	if f.onUp != nil {
 		f.onUp()
 	}
@@ -712,6 +758,72 @@ func TestContinue(t *testing.T) {
 	}
 }
 
+// An installation is not updated by the way: only update makes a backup first.
+func TestInstallPointsToUpdate(t *testing.T) {
+	for _, versions := range [][2]string{{"1.2.3", "1.3.0"}, {"1.9.0", "1.10.0"}, {"1.3.0-rc.1", "1.3.0"}} {
+		from, to := versions[0], versions[1]
+		t.Run(from+" to "+to, func(t *testing.T) {
+			b := newUpdateBench(t, from, to)
+			b.server.needsSetup = false
+			before := b.files(t)
+			wantsPointer(t, b.run(t), b.dir, from, to)
+			b.wantsUntouched(t, before)
+			if len(b.server.requests) > 0 {
+				t.Errorf("asked the server %q", b.server.requests)
+			}
+		})
+	}
+}
+
+// wantsPointer fails unless err says that the folder dir has the version from, and that museion
+// update brings it to version to.
+func wantsPointer(t *testing.T, err error, dir, from, to string) {
+	t.Helper()
+	if err == nil || errors.Is(err, ErrCancelled) {
+		t.Errorf("run = %v, want that it points to update", err)
+		return
+	}
+	for _, want := range []string{dir, from, to, "museion update"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("run = %q, want %q in it", err, want)
+		}
+	}
+	// The hint for what the installer can go on with.
+	if strings.Contains(err.Error(), "run the installer again") {
+		t.Errorf("run = %q, and the installer would only say the same again", err)
+	}
+}
+
+func TestInstallResumesWhenNotOlder(t *testing.T) {
+	for _, versions := range [][2]string{
+		{"1.3.0", "1.3.0"},
+		{"1.4.0", "1.3.0"},
+		{"1.3.0", "1.3.0-rc.1"},
+		// One that is not exact says nothing about which is older.
+		{"latest", "1.3.0"},
+		{"edge", "1.3.0"},
+		{"1.2", "1.3.0"},
+		{"", "1.3.0"},
+		{"1.2.3", "edge"},
+	} {
+		from, to := versions[0], versions[1]
+		b := newBench(t)
+		b.existing(t)
+		b.server.needsSetup = false
+		b.in.opts.Version = to
+		if err := setEnv(b.dir, map[string]string{"MUSEION_VERSION": from}); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.run(t); err != nil {
+			t.Errorf("version %q with the installer of %q: run = %v, want that it continues", from, to, err)
+		}
+		b.wants(t, "compose up -d", 1, "GET /setup", 1)
+		if got := b.env(t, "MUSEION_VERSION"); got != from {
+			t.Errorf("version %q with the installer of %q: .env has now %q", from, to, got)
+		}
+	}
+}
+
 type failureCase struct {
 	name    string
 	prepare func(t *testing.T, b *bench)
@@ -839,6 +951,14 @@ func projectCases() []projectCase {
 	return []projectCase{
 		{name: "another folder", file: other("museion"), refused: true},
 		{name: "another folder with a comma", file: other("a,b"), refused: true},
+		{name: "another folder without compose.yaml", file: func(t *testing.T, b *bench) string {
+			t.Helper()
+			file := other("museion")(t, b)
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			return file
+		}, refused: true},
 		{name: "this folder", file: func(_ *testing.T, b *bench) string { return filepath.Join(b.dir, composeFile) }},
 		{name: "a link to this folder", file: func(t *testing.T, b *bench) string {
 			link := filepath.Join(t.TempDir(), "link")

@@ -54,6 +54,7 @@ const s3ByHand = "to set up the object storage by hand, see that .env has its ke
 type installer struct {
 	opts      Options
 	ask       questions
+	askUpdate updateQuestions
 	runner    runner
 	out       output
 	newClient func(port string) *client
@@ -511,6 +512,9 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 	if err := checkOwnProject(ctx, d, cmp.Or(env["COMPOSE_PROJECT_NAME"], projectName(a.Dir))); err != nil {
 		return err
 	}
+	if err := in.checkNoUpdate(ctx, d); err != nil {
+		return err
+	}
 	in.hint = fmt.Sprintf(hintBroken, a.Dir)
 	in.out.busy("Starting the server")
 	if err := d.up(ctx); err != nil {
@@ -532,25 +536,63 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 	return in.finishSetup(ctx, d, a, env["SETUP_TOKEN"], env[s3Key] == s3Pending)
 }
 
+// checkNoUpdate refuses to continue what only an update can: an installation of an older
+// version, and one whose update did not finish, which can have compose files of two versions.
+// It reads both as an update does. Files that compose refuses and versions that cannot be
+// compared are no reason to stop here.
+func (in *installer) checkNoUpdate(ctx context.Context, d docker) error {
+	config, err := d.config(ctx)
+	if err != nil {
+		return nil //nolint:nilerr // up says what is wrong with the files
+	}
+	from := imageTag(config.images["server"])
+	if older, err := isUpdate(d.dir, from, in.opts.Version); err == nil && older {
+		return fmt.Errorf("%s has version %s, and this program is the newer %s; nothing was changed: to update it, with a"+
+			" backup first, run museion update", d.dir, from, in.opts.Version)
+	}
+	unfinished, _, err := findUnfinished(ctx, d, config, from)
+	if err != nil {
+		return fmt.Errorf("only museion update can finish an update that stopped halfway, so the installation does not"+
+			" go on: %w", err)
+	}
+	if len(unfinished) > 0 {
+		last := unfinished[0]
+		return fmt.Errorf("the update of %s from version %s to %s did not finish; nothing was changed: to finish it, run"+
+			" museion update with the program of version %s or a newer one", d.dir, last.From, last.To, last.To)
+	}
+	return nil
+}
+
 // checkOwnProject refuses to go on if the containers of the project were made from
-// another folder. If that folder is gone, it is this one, renamed or moved.
+// another folder.
 func checkOwnProject(ctx context.Context, d docker, name string) error {
-	file, found, err := d.project(ctx, name)
-	if err != nil || !found {
+	other, err := projectElsewhere(ctx, d, name)
+	if err != nil || other == "" {
 		return err
 	}
-	theirs, err := os.Stat(file)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil
+	return fmt.Errorf("docker already runs a project named %q from %s, so nothing was changed: run the installer on"+
+		" that folder, or install in a folder with another name", name, other)
+}
+
+// projectElsewhere is the other folder that the containers of the project were made from,
+// or "". If that folder is gone, it is this one, renamed or moved.
+func projectElsewhere(ctx context.Context, d docker, name string) (string, error) {
+	file, found, err := d.project(ctx, name)
+	if err != nil || !found {
+		return "", err
+	}
+	other := filepath.Dir(file)
+	theirs, err := os.Stat(other)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || err == nil && !theirs.IsDir() {
+		return "", nil
 	}
 	if err == nil {
 		var ours fs.FileInfo
-		if ours, err = os.Stat(filepath.Join(d.dir, composeFile)); err == nil && os.SameFile(ours, theirs) {
-			return nil
+		if ours, err = os.Stat(d.dir); err == nil && os.SameFile(ours, theirs) {
+			return "", nil
 		}
 	}
-	return fmt.Errorf("docker already runs a project named %q from %s, so nothing was changed: run the installer on"+
-		" that folder, or install in a folder with another name", name, filepath.Dir(file))
+	return other, nil
 }
 
 // finishSetup makes the account of a continued installation, if it has none. s3Wanted

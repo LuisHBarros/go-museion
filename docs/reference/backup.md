@@ -23,19 +23,22 @@ docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backu
   alpine tar czf /backup/museion-data.tar.gz -C /data .
 ```
 
-SQLite is in that volume. The other databases need a dump as well:
+SQLite is in that volume. The other databases need a dump as well. The last command prints
+nothing if the dump was cut short.
+
+For PostgreSQL:
 
 ```sh
-# PostgreSQL
 docker compose exec -T db pg_dump -U museion museion > museion.sql
-grep -i 'dump complete' museion.sql   # prints nothing if the dump was cut short
+grep -i 'dump complete' museion.sql
 ```
 
+For MySQL:
+
 ```sh
-# MySQL
 docker compose exec -T db \
   sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysqldump --no-tablespaces -u museion museion' > museion.sql
-grep -i 'dump complete' museion.sql   # prints nothing if the dump was cut short
+grep -i 'dump complete' museion.sql
 ```
 
 Start it again:
@@ -55,21 +58,23 @@ longer matches them. Try it once on another machine before you need it.
 
 Go to the folder with the backup, the compose files and `.env`, and set `COMPOSE_FILE` as
 for the backup. To go back to an older version, set its `MUSEION_VERSION` now. Then
-replace the files, which with SQLite include the database:
+replace the files, which with SQLite include the database. On a new machine, the second
+command makes the volume:
 
 ```sh
 docker compose stop server
-docker compose create server   # makes the volume on a new machine
+docker compose create server
 docker run --rm --volumes-from "$(docker compose ps -aq server)" -v "$PWD:/backup" alpine sh -c '
   tar tzf /backup/museion-data.tar.gz > /dev/null &&
   find /data -mindepth 1 -delete &&
   tar xzf /backup/museion-data.tar.gz -C /data'
 ```
 
-Load the dump into a new database. The tables of the old one would be in its way:
+Load the dump into a new database. The tables of the old one would be in its way.
+
+For PostgreSQL:
 
 ```sh
-# PostgreSQL
 docker compose up -d --wait db
 docker compose exec -T db sh -c '
   dropdb -U museion --if-exists --force museion &&
@@ -77,8 +82,9 @@ docker compose exec -T db sh -c '
   psql -U museion -q -o /dev/null -v ON_ERROR_STOP=1 museion' < museion.sql
 ```
 
+For MySQL:
+
 ```sh
-# MySQL
 docker compose up -d --wait db
 docker compose exec -T db sh -c '
   export MYSQL_PWD=$MYSQL_PASSWORD
@@ -115,11 +121,11 @@ docker run --rm --volumes-from "$(docker compose ps -aq rustfs)" -v "$PWD:/backu
 docker compose up -d
 ```
 
-To restore it, along with the rest:
+To restore it, along with the rest (on a new machine, the second command makes the volume):
 
 ```sh
 docker compose stop server rustfs
-docker compose create rustfs   # makes the volume on a new machine
+docker compose create rustfs
 docker run --rm --volumes-from "$(docker compose ps -aq rustfs)" -v "$PWD:/backup" alpine sh -c '
   tar tzf /backup/museion-rustfs.tar.gz > /dev/null &&
   find /data -mindepth 1 -delete &&

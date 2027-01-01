@@ -21,6 +21,7 @@ image it is `/server`; `make build` writes it to `bin/museion`.
 |-------------------------------------------|-------------------------------------------------|
 | `server`                                  | Serves the API and the web app                  |
 | `server install`                          | Sets up a server here with Docker Compose       |
+| `server update`                           | Updates a server that `server install` set up to the version of the binary |
 | `server migrate up`, `down [N]`, `status` | Applies, rolls back or lists the migrations     |
 | `server healthcheck`                      | Exits 0 if the server on this machine and its database answer, or 1 |
 | `server version`                          | Prints the version, commit and build date       |
@@ -123,6 +124,14 @@ Some things must change together:
   (`make lint-deploy`) and [Configuration](configuration.md).
 - A new direct dependency: the `depguard` allow list in [`.golangci.yml`](../../.golangci.yml).
 - A new Go version: `go.mod` and the `Dockerfile` together (`make lint-deploy`).
+
+Commands that owners paste, in the README, [Deployment](deployment.md),
+[Backup](backup.md) and the manual, have no comments: zsh takes the `#` as an argument or a
+command. Put the explanation in the text (`TestCommandsForOwnersHaveNoComments`).
+
+Before you write what survives a delete, a restore or going back to an older version, do it
+with an uploaded, a scanned and a manual book. Look at both the list and the file: nothing
+else checks such a sentence.
 
 ## CI
 

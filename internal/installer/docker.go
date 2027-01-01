@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,7 @@ func environ(env []string, dir string) []string {
 type terminalRunner struct{ out io.Writer }
 
 func (terminalRunner) command(ctx context.Context, dir string, args []string) *exec.Cmd {
-	// The arguments are those of this file, never text of the user.
+	// The arguments are those of this package, or paths and names of the user that no shell reads.
 	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // see above
 	cmd.Dir = dir
 	cmd.Env = environ(os.Environ(), dir)
@@ -81,11 +82,34 @@ func (t terminalRunner) output(ctx context.Context, dir string, args ...string) 
 	return stdout.String(), nil
 }
 
-// show passes out straight on: if it is a file, docker sees the terminal itself.
+// show passes a terminal straight on, so that docker sees it itself. Anything else can be a pipe
+// that nobody reads any more, which would end docker at its next line.
 func (t terminalRunner) show(ctx context.Context, dir string, args ...string) error {
 	cmd := t.command(ctx, dir, args)
-	cmd.Stdout, cmd.Stderr = t.out, t.out
+	out := t.out
+	if !isTerminal(out) {
+		out = patientWriter{out}
+	}
+	cmd.Stdout, cmd.Stderr = out, out
 	return run(ctx, cmd)
+}
+
+// patientWriter takes all that is written to it, also when out does not any more.
+type patientWriter struct{ out io.Writer }
+
+func (w patientWriter) Write(p []byte) (int, error) {
+	_, _ = w.out.Write(p)
+	return len(p), nil
+}
+
+func (t terminalRunner) stream(ctx context.Context, dir string, w io.Writer, args ...string) error {
+	var stderr bytes.Buffer
+	cmd := t.command(ctx, dir, args)
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := run(ctx, cmd); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 // run reports a cancelled context as such, not as the way docker ended.
@@ -104,6 +128,13 @@ func run(ctx context.Context, cmd *exec.Cmd) error {
 type docker struct {
 	run runner
 	dir string
+	// files are the flags of compose that name other files than those of the installation.
+	files []string
+}
+
+// compose has the arguments of docker for a command of compose that reads d.files.
+func (d docker) compose(args ...string) []string {
+	return slices.Concat([]string{"compose"}, d.files, args)
 }
 
 func (d docker) check(ctx context.Context) error {
@@ -218,6 +249,158 @@ func (d docker) hasVolume(ctx context.Context, name string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// composeConfig is what compose makes of the files of an installation.
+type composeConfig struct {
+	project string
+	// images are those of the services, by the name of the service.
+	images map[string]string
+	// built has the services that compose builds here.
+	built map[string]bool
+	// database is that of the server.
+	database databaseSettings
+}
+
+// errConfig has no message of compose, which can quote a secret of .env.
+var errConfig = errors.New("docker compose cannot tell its project; run \"docker compose config --quiet\" in the folder to see why")
+
+// config reads the files in dir as up would.
+func (d docker) config(ctx context.Context) (composeConfig, error) {
+	config, ok := d.readFiles(ctx)
+	if ok && config.project == "" {
+		config.project = d.configName(ctx)
+	}
+	if !ok || config.project == "" {
+		return composeConfig{}, errConfig
+	}
+	return config, nil
+}
+
+// readFiles is config, but with compose 2.17 the project is empty. ok is false if compose
+// refuses the files: its message can have a secret, and its answer has them all.
+func (d docker) readFiles(ctx context.Context) (config composeConfig, ok bool) {
+	out, err := d.run.output(ctx, d.dir, d.compose("config", "--format", "json")...)
+	var read struct {
+		Name     string
+		Services map[string]struct {
+			Image       string
+			Build       any
+			Environment map[string]string
+		}
+	}
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
+		return composeConfig{}, false
+	}
+	config = composeConfig{project: read.Name, images: map[string]string{}, built: map[string]bool{}}
+	for name, service := range read.Services {
+		config.images[name] = service.Image
+		config.built[name] = service.Build != nil
+	}
+	setting := func(key string) string {
+		return strings.ReplaceAll(read.Services["server"].Environment[key], "$$", "$") // as in expand
+	}
+	_, container := read.Services["db"]
+	config.database = databaseSettings{
+		driver: setting("DB_DRIVER"), host: setting("DB_HOST"), name: setting("DB_NAME"), user: setting("DB_USER"),
+		container: container,
+	}
+	return config, true
+}
+
+// overrideFiles are what compose takes with compose.yaml if COMPOSE_FILE is not set: the
+// first of them that is there.
+var overrideFiles = []string{
+	"compose.override.yml", overrideFile, "docker-compose.override.yml", "docker-compose.override.yaml",
+}
+
+// probeFile is the name of the file that probe writes.
+const probeFile = "probe.yaml"
+
+// probe is what compose makes of a file with content and the .env of the installation. Only
+// compose knows all the ways to write YAML and .env, so it is asked, with a file in the
+// folder scratch. Neither the answer nor the error is for the user: both can have a secret.
+func (d docker) probe(ctx context.Context, scratch string, content []byte, flags ...string) (string, error) {
+	if err := writeFile(scratch, probeFile, content); err != nil {
+		return "", err
+	}
+	d.files = []string{
+		"--project-directory", d.dir, "--env-file", filepath.Join(d.dir, envFile), "-f", filepath.Join(scratch, probeFile),
+	}
+	return d.run.output(ctx, d.dir, d.compose(append([]string{"config", "--format", "json"}, flags...)...)...)
+}
+
+// expand fills the variables in values as compose does in a file of the installation.
+func (d docker) expand(ctx context.Context, scratch string, values map[string]string) (map[string]string, error) {
+	type service struct {
+		Image       string            `json:"image"`
+		Environment map[string]string `json:"environment"`
+	}
+	type project struct {
+		Services map[string]service `json:"services"`
+	}
+	// JSON is YAML too.
+	data, err := json.Marshal(project{map[string]service{"probe": {"probe", values}}})
+	if err != nil {
+		return nil, fmt.Errorf("ask docker compose for variables: %w", err)
+	}
+	out, err := d.probe(ctx, scratch, data)
+	var read project
+	if err != nil || json.Unmarshal([]byte(out), &read) != nil {
+		return nil, errors.New("docker compose cannot fill in the variables of .env")
+	}
+	expanded := map[string]string{}
+	for key, value := range read.Services["probe"].Environment {
+		expanded[key] = strings.ReplaceAll(value, "$$", "$") // compose escapes it
+	}
+	return expanded, nil
+}
+
+// composeFiles are the paths of the compose files that up reads in d.dir, in their order.
+func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, error) {
+	listed, err := d.expand(ctx, scratch, map[string]string{
+		"FILES": "${COMPOSE_FILE:-}", "SEPARATOR": "${COMPOSE_PATH_SEPARATOR:-}",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read COMPOSE_FILE: %w", err)
+	}
+	if listed["FILES"] == "" {
+		return d.defaultFiles(), nil
+	}
+	var paths []string
+	for _, path := range strings.Split(listed["FILES"], cmp.Or(listed["SEPARATOR"], string(os.PathListSeparator))) {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(d.dir, path)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+func (d docker) defaultFiles() []string {
+	paths := []string{filepath.Join(d.dir, composeFile)}
+	for _, name := range overrideFiles {
+		path := filepath.Join(d.dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return append(paths, path)
+		}
+	}
+	return paths
+}
+
+// configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.
+// It is the first line, with quotes if it would be a number or the like without them.
+func (d docker) configName(ctx context.Context) string {
+	out, err := d.run.output(ctx, d.dir, "compose", "config", "--format", "yaml")
+	if err != nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(out, "\n")
+	name, found := strings.CutPrefix(line, "name: ")
+	if !found {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(name), `"'`)
 }
 
 // up also takes flags, such as --remove-orphans.

@@ -53,6 +53,57 @@ func (f *form) folder(ctx context.Context, a *answers, problem string) error {
 	return nil
 }
 
+func (f *form) updateFolder(ctx context.Context, dir *string) error {
+	typed := *dir
+	if typed == "" {
+		typed = defaultDir
+	}
+	err := f.show(ctx, f.input(question{
+		title: "Installation folder",
+		help:  "The folder that you gave to museion install. Press Ctrl+C to leave at any time.",
+	}, &typed, func(s string) error {
+		_, err := folderPath(s)
+		return err
+	}))
+	if err != nil {
+		return err
+	}
+	*dir = expandDir(typed)
+	return nil
+}
+
+func (f *form) confirmUpdate(ctx context.Context, dir, from, to string) error {
+	var wanted bool
+	err := f.show(ctx, f.yesNo(question{
+		title: "Update it now?",
+		help: "The installation in " + dir + " has version " + from + ". The new version is " + to + ". " +
+			"Nothing has been changed yet.",
+	}, &wanted))
+	if err != nil {
+		return err
+	}
+	if !wanted {
+		return ErrCancelled
+	}
+	return nil
+}
+
+func (f *form) confirmBackup(ctx context.Context) error {
+	var has bool
+	err := f.show(ctx, f.yesNo(question{
+		title: "Do you have a current backup of the database?",
+		help: "The database is on a server that museion install did not start, so this program does not back it up. " +
+			"The update can change it, and only a backup brings it back. Nothing has been changed yet.",
+	}, &has))
+	if err != nil {
+		return err
+	}
+	if !has {
+		return ErrCancelled
+	}
+	return nil
+}
+
 // settings works on a copy: a changes only if the user chooses to install. The user can
 // go back from each screen, and from the summary to any step.
 func (f *form) settings(ctx context.Context, a *answers) error {

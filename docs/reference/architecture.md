@@ -11,7 +11,7 @@ talk to each other through a small `api` package.
 ```
 main.go                     wires config, database, storage and modules; runs the HTTP server
 api/                        the OpenAPI specification, served at /openapi.yaml
-commands.go                 the subcommands: install, migrate, healthcheck, version
+commands.go                 the subcommands: install, update, migrate, healthcheck, version
 cmd/migrate/                runs the migrations of a folder, for development
 migrations/                 SQL for sqlite, postgres and mysql, built into the server
 deploy/prometheus/          alert rules
