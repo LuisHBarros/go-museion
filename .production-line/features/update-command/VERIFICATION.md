@@ -83,7 +83,7 @@ None introduced by f99a138 or 3b205f1. One older defect was confirmed.
 ### V-05 — The Restore steps fail in zsh on a new machine
 
 - Severity: P2
-- Decision: PENDING
+- Decision: DEFERRED
 - File: `docs/reference/backup.md:62` and `:122` (from 51899d7; the file is the same on master)
 
 **Scenario** — An owner whose zsh has comments off restores on a new machine, or after `docker compose down`, and pastes the block. `docker compose create server   # makes the volume on a new machine` passes `#` as a service name and creates nothing. `ps -aq` is then empty and nothing is unpacked. Line 122 does the same for RustFS, and its block goes on to `docker compose up -d`.
