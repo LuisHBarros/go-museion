@@ -129,6 +129,10 @@ Commands that owners paste, in the README, [Deployment](deployment.md),
 [Backup](backup.md) and the manual, have no comments: zsh takes the `#` as an argument or a
 command. Put the explanation in the text (`TestCommandsForOwnersHaveNoComments`).
 
+Before you write what survives a delete, a restore or going back to an older version, do it
+with an uploaded, a scanned and a manual book. Look at both the list and the file: nothing
+else checks such a sentence.
+
 ## CI
 
 [CI](../../.github/workflows/ci.yml) runs on every pull request, on pushes to `master`,
