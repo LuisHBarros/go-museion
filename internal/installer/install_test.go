@@ -37,6 +37,17 @@ type fakeQuestions struct {
 	t      *testing.T
 	script map[string][]step
 	asked  []string // the question, and its problem
+	// showConfig answers confirmShowConfig; without it, the question is unexpected.
+	showConfig func() (bool, error)
+}
+
+func (f *fakeQuestions) confirmShowConfig(_ context.Context, dir string) (bool, error) {
+	f.asked = append(f.asked, "show config: "+dir)
+	if f.showConfig == nil {
+		f.t.Errorf("unexpected question whether to show the configuration of %s", dir)
+		return false, nil
+	}
+	return f.showConfig()
 }
 
 func (f *fakeQuestions) ask(name string, a *answers, problem string) error {

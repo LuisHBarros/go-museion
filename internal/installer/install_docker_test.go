@@ -587,6 +587,12 @@ func (q *itQuestions) wantCalls(want ...string) {
 	}
 }
 
+// The files of the tests are ones that compose reads, so this is not asked.
+func (q *itQuestions) confirmShowConfig(context.Context, string) (bool, error) {
+	q.t.Error("asked whether to show why compose cannot read the files")
+	return false, nil
+}
+
 // itUse answers all the settings with those of a.
 func itUse(a answers) func(*answers, string) error {
 	return func(into *answers, _ string) error { *into = a; return nil }

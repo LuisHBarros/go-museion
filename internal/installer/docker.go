@@ -263,7 +263,7 @@ type composeConfig struct {
 }
 
 // errConfig has no message of compose, which can quote a secret of .env.
-var errConfig = errors.New("docker compose cannot tell its project; run \"docker compose config --quiet\" in the folder to see why")
+var errConfig = errors.New("docker compose cannot read the files")
 
 // config reads the files in dir as up would.
 func (d docker) config(ctx context.Context) (composeConfig, error) {

@@ -506,7 +506,7 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 	in.out.step("Found an installation in " + a.Dir)
 	config, err := d.config(ctx)
 	if err != nil {
-		return err
+		return in.explain(ctx, d, fmt.Errorf("%w in %s; nothing was changed", err, d.dir), in.ask.confirmShowConfig)
 	}
 	// Before up, which would recreate the containers of that other installation.
 	if err := checkOwnProject(ctx, d, config.project); err != nil {
@@ -539,6 +539,34 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 		}
 	}
 	return in.finishSetup(ctx, d, a, env["SETUP_TOKEN"], env[s3Key] == s3Pending)
+}
+
+// explain returns failed, why the installation of d could not be read. If compose refused
+// the files, it first asks whether to show why: that message can have a secret of .env, so
+// it only goes to the screen, and never into an error.
+func (in *installer) explain(ctx context.Context, d docker, failed error,
+	ask func(ctx context.Context, dir string) (bool, error),
+) error {
+	if !errors.Is(failed, errConfig) {
+		return failed
+	}
+	show, err := ask(ctx, d.dir)
+	if err != nil {
+		return err
+	}
+	if !show {
+		return failed
+	}
+	_, err = d.run.output(ctx, d.dir, d.compose("config", "--quiet")...)
+	switch {
+	case ctx.Err() != nil:
+		return ErrCancelled
+	case err != nil:
+		in.out.fail("docker compose config --quiet answered", err.Error())
+	default:
+		in.out.fail("docker compose config --quiet reported no error", "")
+	}
+	return failed
 }
 
 // checkNoUpdate refuses to continue what only an update can: an installation of an older

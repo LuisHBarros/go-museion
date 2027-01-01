@@ -60,7 +60,7 @@ func (in *installer) updateFolder(ctx context.Context) error {
 		return err
 	}
 	if err := checkInstallation(ctx, d); err != nil {
-		return err
+		return in.explain(ctx, d, err, in.askUpdate.confirmShowConfig)
 	}
 	unlock, err := lockDir(dir)
 	if err != nil {
