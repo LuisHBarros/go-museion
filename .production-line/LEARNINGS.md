@@ -3,14 +3,14 @@
 ## L-001 — Commands that owners paste had comments, which zsh does not treat as comments
 
 - Category: Documentation
-- Status: APPROVED
+- Status: ENFORCED
 - Occurrences: 1
 - Severity: Medium
 - Prevention: test
 - Mechanism: TestCommandsForOwnersHaveNoComments (internal/installer/commands_text_test.go)
 - First observed: 2026-12-31
 - Last observed: 2026-12-31
-- Enforcement commit: none
+- Enforcement commit: d178d3d
 
 ### Evidence
 
@@ -24,7 +24,7 @@ number above. With them there are four observations.
 - update-command/V-02: the go-back blocks of `deployment.md` (Decision: APPROVED, RESOLVED at 3b205f1).
 - update-command/V-03: the install block of `README.md`, older than the branch (Decision: APPROVED, RESOLVED at 3b205f1).
 - update-command/V-05: the restore steps of `backup.md`, older than the branch. Confirmed by a
-  run in VERIFICATION.md. Its Decision is PENDING and this learning does not decide it.
+  run in VERIFICATION.md, and followed in issue 53. Fixed at d178d3d, with this learning.
 
 R-018 has no recorded decision and is not in REVIEW.md. It counts because the verification
 reproduced it and then saw it resolved for the upgrade commands.
@@ -44,26 +44,36 @@ sections by hand, so `backup.md` and any new block are outside it.
 
 ### Action
 
-Make `TestCommandsForOwnersHaveNoComments` take every shell block of the pages that owners
-paste from (`README.md` without the development steps, `deployment.md`, `backup.md`, the
-manual in en, es and pt), with named exceptions, in place of a list of sections. Keep the
-check of `scripts/release-notes_test.sh` for the release notes.
+`TestCommandsForOwnersHaveNoComments` takes every shell block of the pages that owners paste
+from (`README.md`, `deployment.md`, `backup.md`, the whole manual in en, es and pt) in place of
+a list of sections. It fails if one of the three pages, or the manual in one language, has no
+shell block. Its only exception is the
+`make manual manual-serve` block of `README.md`, which is for developers. The check of
+`scripts/release-notes_test.sh` stays for the release notes. The rule is in `development.md`,
+"Changing the code".
 
-Before this can pass, comments in existing blocks have to move into the text. Found by a text
-search, not by a run of the new test: `backup.md:29,31,35,38,62,72,81,122`,
-`deployment.md:40,53,123` and `README.md:53`. Lines 62 and 122 of `backup.md` are V-05, which
-waits for the owner.
+The 12 comments that the test found moved into the text: 8 in `backup.md`, 3 in `deployment.md`
+and 1 in `README.md`. `scripts/smoke.sh` chose the blocks of a database in `backup.md` by such
+a comment, and now does it by the line "For PostgreSQL:" or "For MySQL:" above the block.
 
 ### Verification
 
-- None yet for the proposed extension. The present test was run in the verification: it failed
-  on the old blocks and with comments put back (VERIFICATION.md, "What ran at 3b205f1").
+- The test failed on the 12 comments of the old pages. It also failed with a comment put back in
+  each of the three pages, with a new `bash` block with a comment in the manual in en, es and
+  pt, and when `README.md` had no shell block. Without them it passes.
+- The commands that `scripts/smoke.sh` takes from `backup.md` are the same as before for each
+  database, and it passed on SQLite, PostgreSQL and MySQL.
+- Typed into an interactive zsh with comments off, after the volumes were removed: the old
+  restore blocks of the `data` volume and of RustFS ended with "no such service: #" and without
+  the file of the backup. The new ones brought it back.
 
 ### Effectiveness
 
 - Recurrences after enforcement: 0
 - False positives: 0
-- Remaining limitations: not enforced; a test for comments does not show that the commands work
+- Remaining limitations: a test for comments does not show that the commands work. It does not
+  see a block without a shell language, or a page outside its list. It would refuse a `#` after a
+  space in quotes too, which no page has
 
 ## L-002 — Text about what going back restores was not tried with each kind of book
 
@@ -75,7 +85,7 @@ waits for the owner.
 - Mechanism: docs/reference/development.md, "Changing the code"
 - First observed: 2026-12-31
 - Last observed: 2026-12-31
-- Enforcement commit: none
+- Enforcement commit: 33170a4
 
 ### Evidence
 
@@ -100,14 +110,14 @@ books until the verification ran all three kinds.
 
 ### Action
 
-Add to "Changing the code": a sentence about what survives a delete, a restore or going back is
-checked by doing it with an uploaded, a scanned and a manual book, and by looking at both the
-list and the file.
+`development.md`, "Changing the code", says that a sentence about what survives a delete, a
+restore or going back is tried with an uploaded, a scanned and a manual book, and that both the
+list and the file are looked at.
 
 ### Verification
 
-- None yet. The run that showed V-01 is the one that the instruction describes
-  (VERIFICATION.md, "What ran" at fe56630).
+- Only read: the instruction describes the run that showed V-01 (VERIFICATION.md, "What ran" at
+  fe56630). Nothing checks an instruction, so the status stays APPROVED and not ENFORCED.
 
 ### Effectiveness
 

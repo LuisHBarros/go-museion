@@ -33,11 +33,11 @@ keep it private, and keep a copy with the backup. The rest of this section does 
 hand.
 
 [`compose.yaml`](../../compose.yaml) runs SQLite. Each release has the compose files
-attached. Start the server with:
+attached. Start the server, and find the setup token for the first account in its log:
 
 ```sh
 docker compose up -d
-docker compose logs server   # has the setup token for the first account
+docker compose logs server
 ```
 
 The first account becomes `sudo` and needs a setup token to register. Set `SETUP_TOKEN`
@@ -47,11 +47,13 @@ exists. See [Auth](auth.md).
 For a database server, download its file as well
 ([`compose.postgres.yaml`](../../compose.postgres.yaml) or
 [`compose.mysql.yaml`](../../compose.mysql.yaml)), set `DB_PASSWORD` in `.env` and pass
-both files to every command:
+both files to every command. For PostgreSQL:
 
 ```sh
-docker compose -f compose.yaml -f compose.postgres.yaml up -d   # or compose.mysql.yaml
+docker compose -f compose.yaml -f compose.postgres.yaml up -d
 ```
+
+For MySQL, write `compose.mysql.yaml` in place of `compose.postgres.yaml`.
 
 For object storage next to the server,
 [`compose.rustfs.yaml`](../../compose.rustfs.yaml) adds [RustFS](https://rustfs.com) and a
@@ -120,8 +122,9 @@ the gateway of its Docker network:
 
 ```sh
 docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' $(docker compose ps -q server)
-# 172.18.0.1 -> TRUSTED_PROXIES=172.18.0.1/32
 ```
+
+If it prints `172.18.0.1`, set `TRUSTED_PROXIES=172.18.0.1/32`.
 
 Do this only while `MUSEION_BIND` is `127.0.0.1`. Otherwise other machines can come
 in through the same gateway, and choose their address. See
