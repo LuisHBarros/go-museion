@@ -83,6 +83,8 @@ type scriptedDocker struct {
 	// other, if set, answers what outputs does not have, and all of show but down. Then
 	// onUp and upErrors do nothing.
 	other func(dir string, args []string) (string, error)
+	// files, if other is not set, answers `compose config` from the files of the installation.
+	files *fakeCompose
 	// onStream answers stream.
 	onStream func(dir string, w io.Writer, args []string) error
 }
@@ -130,6 +132,9 @@ func (f *scriptedDocker) output(ctx context.Context, dir string, args ...string)
 	}
 	if f.other != nil {
 		return f.other(dir, args)
+	}
+	if f.files != nil && args[0] == "compose" && slices.Contains(args, "config") {
+		return f.files.runCompose(dir, args[1:])
 	}
 	return "", nil
 }
@@ -253,6 +258,7 @@ func newBench(t *testing.T) *bench {
 	}
 	b.docker = &scriptedDocker{
 		dir:    b.dir,
+		files:  &fakeCompose{},
 		errors: map[string]error{},
 		outputs: map[string]string{
 			"compose up --help": "--wait-timeout",
@@ -1014,6 +1020,24 @@ func TestContinueUsesProjectNameOfEnv(t *testing.T) {
 	}
 }
 
+// Compose also reads a name that was written by hand, and `up` would go by it.
+func TestContinueRefusesProjectWrittenByHand(t *testing.T) {
+	for _, line := range byHandLines("COMPOSE_PROJECT_NAME", "before") {
+		t.Run(line, func(t *testing.T) {
+			b := newBench(t)
+			b.existing(t)
+			b.server.needsSetup = false
+			b.setEnv(t, "COMPOSE_PROJECT_NAME", "museion")
+			b.addToEnv(t, line)
+			b.docker.outputs["compose ls"] = composeLS(t, "before", projectCases()[0].file(t, b))
+			if err := b.run(t); err == nil || !strings.Contains(err.Error(), `"before"`) {
+				t.Errorf("run = %v, want a refusal", err)
+			}
+			b.wants(t, "compose up -d", 0, "GET /setup", 0)
+		})
+	}
+}
+
 // A folder whose name docker already uses is asked for again, and nothing is made in it.
 func TestNameTakenAsksForAnotherFolder(t *testing.T) {
 	b := newBench(t)
@@ -1345,8 +1369,8 @@ func TestRustFSKeysWrittenByHand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, envFile), []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := installedRustFS(dir)
-	if err != nil || s.Kind != storageRustFS || s.AccessKey != "" || s.SecretKey != "" {
-		t.Errorf("%q with keys %v, %v", s.Kind, s.AccessKey != "", err)
+	s, err := installedRustFS(t.Context(), envDocker(dir))
+	if err != nil || s.Kind != storageRustFS || s.AccessKey != "a b" || s.SecretKey != "c" {
+		t.Errorf("%q with the keys %q %q, %v", s.Kind, s.AccessKey, s.SecretKey, err)
 	}
 }

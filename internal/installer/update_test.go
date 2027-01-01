@@ -336,7 +336,7 @@ func TestUpdateSameVersion(t *testing.T) {
 }
 
 // addToEnv adds a line that somebody wrote by hand. The last line of a key wins.
-func (b *updateBench) addToEnv(t *testing.T, line string) {
+func (b *bench) addToEnv(t *testing.T, line string) {
 	t.Helper()
 	path := filepath.Join(b.dir, envFile)
 	data, err := os.ReadFile(path)

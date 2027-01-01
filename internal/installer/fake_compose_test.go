@@ -412,14 +412,20 @@ func (s fakeService) with(later fakeService) fakeService {
 var fakeEnvLine = regexp.MustCompile(`^(?:export\s+)?(\w+)\s*[=:]\s*(?:"([^"]*)"|'([^']*)'|(.*?))(?:\s+#.*)?$`)
 
 // lastValue is the value of key in the text of a .env, without the quotes, the export and
-// the comment that compose takes. The last line of a key wins.
-func lastValue(env, key string) (value string) {
+// the comment that compose takes, and with the variables of earlier lines filled in, but
+// not between single quotes. The last line of a key wins.
+func lastValue(env, key string) string {
+	values := map[string]string{}
 	for line := range strings.Lines(env) {
-		if m := fakeEnvLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil && m[1] == key {
-			value = m[2] + m[3] + m[4]
+		if m := fakeEnvLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			filled := fakeVariable.ReplaceAllStringFunc(m[2]+m[4], func(variable string) string {
+				parts := fakeVariable.FindStringSubmatch(variable)
+				return cmp.Or(values[parts[1]], parts[2])
+			})
+			values[m[1]] = filled + m[3]
 		}
 	}
-	return value
+	return values[key]
 }
 
 func newStagedCheck(call composeCommand) (stagedCheck, error) {

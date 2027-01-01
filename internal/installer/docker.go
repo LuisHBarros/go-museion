@@ -356,6 +356,25 @@ func (d docker) expand(ctx context.Context, scratch string, values map[string]st
 	return expanded, nil
 }
 
+// envValues are the values of keys as compose reads them in .env, "" for one that is not
+// there. A line that somebody wrote by hand can have quotes, export, a comment or a variable.
+func (d docker) envValues(ctx context.Context, keys ...string) (values map[string]string, err error) {
+	// A folder of its own, as that of an update can be in use. Docker from a snap cannot see /tmp.
+	scratch, err := os.MkdirTemp(d.dir, ".museion-read-*")
+	if err != nil {
+		return nil, fmt.Errorf("read .env: %w", err)
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
+	variables := make(map[string]string, len(keys))
+	for _, key := range keys {
+		variables[key] = "${" + key + ":-}"
+	}
+	return d.expand(ctx, scratch, variables)
+}
+
+// pathSeparator is what splits COMPOSE_FILE, where set is COMPOSE_PATH_SEPARATOR.
+func pathSeparator(set string) string { return cmp.Or(set, string(os.PathListSeparator)) }
+
 // composeFiles are the paths of the compose files that up reads in d.dir, in their order.
 func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, error) {
 	listed, err := d.expand(ctx, scratch, map[string]string{
@@ -368,7 +387,7 @@ func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, err
 		return d.defaultFiles(), nil
 	}
 	var paths []string
-	for _, path := range strings.Split(listed["FILES"], cmp.Or(listed["SEPARATOR"], string(os.PathListSeparator))) {
+	for _, path := range strings.Split(listed["FILES"], pathSeparator(listed["SEPARATOR"])) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(d.dir, path)
 		}

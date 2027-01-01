@@ -469,7 +469,7 @@ func (in *installer) giveStorage(ctx context.Context, d docker, running *s3, wan
 	if running != nil && sameContainers(*running, want) {
 		return running, nil
 	}
-	if err := applyStorage(in.opts.Compose, d.dir, want, in.dataUser); err != nil {
+	if err := applyStorage(ctx, in.opts.Compose, d, want, in.dataUser); err != nil {
 		return nil, fmt.Errorf("could not write the files: %w", err)
 	}
 	// Without RustFS in the files, its containers have to go.
@@ -484,19 +484,19 @@ func (in *installer) giveStorage(ctx context.Context, d docker, running *s3, wan
 	return &want, nil
 }
 
-// installedRustFS is the RustFS that the installation in dir runs, to offer it again, or
+// installedRustFS is the RustFS that the installation of d runs, to offer it again, or
 // no storage.
-func installedRustFS(dir string) (s3, error) {
-	env, err := readAll(dir, "COMPOSE_FILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
-	if err != nil || !slices.Contains(strings.Split(env["COMPOSE_FILE"], ":"), rustfsFile) {
+func installedRustFS(ctx context.Context, d docker) (s3, error) {
+	env, err := d.envValues(ctx, "COMPOSE_FILE", "COMPOSE_PATH_SEPARATOR", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+	if err != nil {
 		return s3{}, err
 	}
-	s := newS3(storageRustFS)
-	// Keys that someone wrote with quotes are not read back: new ones are made then.
-	id, secret := env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"]
-	if bareValue.MatchString(id) && bareValue.MatchString(secret) {
-		s.AccessKey, s.SecretKey = id, secret
+	files := strings.Split(env["COMPOSE_FILE"], pathSeparator(env["COMPOSE_PATH_SEPARATOR"]))
+	if !slices.Contains(files, rustfsFile) {
+		return s3{}, nil
 	}
+	s := newS3(storageRustFS)
+	s.AccessKey, s.SecretKey = env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"]
 	return s, nil
 }
 
@@ -504,15 +504,20 @@ func installedRustFS(dir string) (s3, error) {
 // the server does not have yet is asked.
 func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 	in.out.step("Found an installation in " + a.Dir)
-	env, err := readAll(a.Dir, "COMPOSE_PROJECT_NAME", "MUSEION_PORT", proxyKey, "TRUSTED_PROXIES", "SETUP_TOKEN", s3Key)
+	config, err := d.config(ctx)
 	if err != nil {
 		return err
 	}
 	// Before up, which would recreate the containers of that other installation.
-	if err := checkOwnProject(ctx, d, cmp.Or(env["COMPOSE_PROJECT_NAME"], projectName(a.Dir))); err != nil {
+	if err := checkOwnProject(ctx, d, config.project); err != nil {
 		return err
 	}
-	if err := in.checkNoUpdate(ctx, d); err != nil {
+	if err := in.checkNoUpdate(ctx, d, config); err != nil {
+		return err
+	}
+	// Before up, so that nothing has started if compose cannot tell them.
+	env, err := d.envValues(ctx, "MUSEION_PORT", proxyKey, "TRUSTED_PROXIES", "SETUP_TOKEN", s3Key)
+	if err != nil {
 		return err
 	}
 	in.hint = fmt.Sprintf(hintBroken, a.Dir)
@@ -538,13 +543,8 @@ func (in *installer) resume(ctx context.Context, d docker, a *answers) error {
 
 // checkNoUpdate refuses to continue what only an update can: an installation of an older
 // version, and one whose update did not finish, which can have compose files of two versions.
-// It reads both as an update does. Files that compose refuses and versions that cannot be
-// compared are no reason to stop here.
-func (in *installer) checkNoUpdate(ctx context.Context, d docker) error {
-	config, err := d.config(ctx)
-	if err != nil {
-		return nil //nolint:nilerr // up says what is wrong with the files
-	}
+// It reads both as an update does. Versions that cannot be compared are no reason to stop here.
+func (in *installer) checkNoUpdate(ctx context.Context, d docker, config composeConfig) error {
 	from := imageTag(config.images["server"])
 	if older, err := isUpdate(d.dir, from, in.opts.Version); err == nil && older {
 		return fmt.Errorf("%s has version %s, and this program is the newer %s; nothing was changed: to update it, with a"+
@@ -626,7 +626,7 @@ func (in *installer) lateSetup(ctx context.Context, d docker, c *client, a *answ
 		return "", err
 	}
 	in.hint = fmt.Sprintf(hintNoS3, a.Dir)
-	if a.S3, err = installedRustFS(a.Dir); err != nil {
+	if a.S3, err = installedRustFS(ctx, d); err != nil {
 		return "", err
 	}
 	if err := in.ask.storage(ctx, a, ""); err != nil {
@@ -651,16 +651,4 @@ func (in *installer) dropStorage(ctx context.Context, d docker, wanted bool) err
 		return err
 	}
 	return markS3(d.dir, s3Done)
-}
-
-func readAll(dir string, keys ...string) (map[string]string, error) {
-	values := make(map[string]string, len(keys))
-	for _, key := range keys {
-		value, err := readEnv(dir, key)
-		if err != nil {
-			return nil, fmt.Errorf("could not read .env: %w", err)
-		}
-		values[key] = value
-	}
-	return values, nil
 }
