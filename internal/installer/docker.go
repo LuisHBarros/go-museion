@@ -314,6 +314,32 @@ var overrideFiles = []string{
 	"compose.override.yml", overrideFile, "docker-compose.override.yml", "docker-compose.override.yaml",
 }
 
+// defaultNames are the files that compose reads in dir without COMPOSE_FILE.
+func defaultNames(dir string) []string {
+	for _, name := range overrideFiles {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return []string{composeFile, name}
+		}
+	}
+	return []string{composeFile}
+}
+
+// pathIn is the path of an entry of COMPOSE_FILE of the installation in dir.
+func pathIn(dir, entry string) string {
+	if !filepath.IsAbs(entry) {
+		return filepath.Join(dir, entry)
+	}
+	return filepath.Clean(entry)
+}
+
+// entryNames reports whether an entry of COMPOSE_FILE is one of the files names of dir,
+// written bare, with ./ or with the whole path. The file does not have to exist.
+func entryNames(dir string, names ...string) func(entry string) bool {
+	return func(entry string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return pathIn(dir, entry) == pathIn(dir, name) })
+	}
+}
+
 // probeFile is the name of the file that probe writes.
 const probeFile = "probe.yaml"
 
@@ -383,28 +409,15 @@ func (d docker) composeFiles(ctx context.Context, scratch string) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("read COMPOSE_FILE: %w", err)
 	}
-	if listed["FILES"] == "" {
-		return d.defaultFiles(), nil
+	names := defaultNames(d.dir)
+	if listed["FILES"] != "" {
+		names = strings.Split(listed["FILES"], pathSeparator(listed["SEPARATOR"]))
 	}
-	var paths []string
-	for _, path := range strings.Split(listed["FILES"], pathSeparator(listed["SEPARATOR"])) {
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(d.dir, path)
-		}
-		paths = append(paths, path)
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = pathIn(d.dir, name)
 	}
 	return paths, nil
-}
-
-func (d docker) defaultFiles() []string {
-	paths := []string{filepath.Join(d.dir, composeFile)}
-	for _, name := range overrideFiles {
-		path := filepath.Join(d.dir, name)
-		if _, err := os.Stat(path); err == nil {
-			return append(paths, path)
-		}
-	}
-	return paths
 }
 
 // configName is the project in the YAML of compose, or "". Compose 2.17 has it only there.

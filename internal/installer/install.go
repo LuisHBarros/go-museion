@@ -492,7 +492,7 @@ func installedRustFS(ctx context.Context, d docker) (s3, error) {
 		return s3{}, err
 	}
 	files := strings.Split(env["COMPOSE_FILE"], pathSeparator(env["COMPOSE_PATH_SEPARATOR"]))
-	if !slices.Contains(files, rustfsFile) {
+	if !slices.ContainsFunc(files, entryNames(d.dir, rustfsFile)) {
 		return s3{}, nil
 	}
 	s := newS3(storageRustFS)

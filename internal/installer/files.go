@@ -208,27 +208,28 @@ func applyStorage(ctx context.Context, compose fs.FS, d docker, s s3, user strin
 }
 
 // storageFiles is COMPOSE_FILE, which was listed, with or without that of RustFS. The
-// override stays last, so that it wins.
+// override stays last, so that it wins. What the owner wrote keeps its text.
 func storageFiles(dir, listed, separator string, rustfs bool) []string {
 	var names []string
 	if listed != "" {
 		names = strings.Split(listed, separator)
 	} else {
-		// What compose reads without COMPOSE_FILE.
-		names = []string{composeFile}
-		if _, err := os.Stat(filepath.Join(dir, overrideFile)); err == nil {
-			names = append(names, overrideFile)
-		}
+		names = defaultNames(dir)
 	}
-	names = slices.DeleteFunc(names, func(n string) bool { return n == rustfsFile })
+	isRustFS := entryNames(dir, rustfsFile)
+	entry := rustfsFile
+	if at := slices.IndexFunc(names, isRustFS); at >= 0 {
+		entry = names[at]
+	}
+	names = slices.DeleteFunc(names, isRustFS)
 	if !rustfs {
 		return names
 	}
-	at := slices.Index(names, overrideFile)
+	at := slices.IndexFunc(names, entryNames(dir, overrideFiles...))
 	if at < 0 {
 		at = len(names)
 	}
-	return slices.Insert(names, at, rustfsFile)
+	return slices.Insert(names, at, entry)
 }
 
 // addHostAlias replaces a compose.yaml that lets the server reach no endpoint on this
