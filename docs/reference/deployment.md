@@ -53,6 +53,8 @@ both files to every command. For PostgreSQL:
 docker compose -f compose.yaml -f compose.postgres.yaml up -d
 ```
 
+For MySQL, write `compose.mysql.yaml` in place of `compose.postgres.yaml`.
+
 For object storage next to the server,
 [`compose.rustfs.yaml`](../../compose.rustfs.yaml) adds [RustFS](https://rustfs.com) and a
 container that makes the bucket `museion`. The image is about 1.1 GB, and no port of it is
