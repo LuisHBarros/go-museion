@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,23 +13,32 @@ import (
 // an argument, or runs it as a command, and then db=x # why leaves db empty. The release notes
 // have their own test, scripts/release-notes_test.sh.
 func TestCommandsForOwnersHaveNoComments(t *testing.T) {
-	for _, text := range []struct {
-		file, heading string
-		blocks        int
-	}{
-		{"README.md", "## Quick start", 1},
-		{"docs/reference/deployment.md", "### With museion update", 1},
-		{"docs/reference/deployment.md", "### Go back with the backup of an update", 5},
-		{"manual/content/en/manual/upgrades.md", "## With the installer", 1},
-		{"manual/content/es/manual/upgrades.md", "## Con el instalador", 1},
-		{"manual/content/pt/manual/upgrades.md", "## Com o instalador", 1},
+	// Commands on these pages that are for developers.
+	exceptions := []string{
+		"make manual manual-serve   # http://localhost:8080\n",
+	}
+	comment := regexp.MustCompile(`(?m)(^|\s)#.*$`)
+	for _, pages := range []string{
+		"README.md",
+		"docs/reference/deployment.md",
+		"docs/reference/backup.md",
+		"manual/content/en/*/*.md",
+		"manual/content/es/*/*.md",
+		"manual/content/pt/*/*.md",
 	} {
-		t.Run(text.file+" "+text.heading, func(t *testing.T) {
-			commands := commandBlocks(t, text.file, text.heading)
-			if len(commands) != text.blocks {
-				t.Fatalf("found %d blocks of commands, want %d", len(commands), text.blocks)
+		t.Run(pages, func(t *testing.T) {
+			files, err := filepath.Glob(filepath.Join("../..", pages))
+			if err != nil {
+				t.Fatal(err)
 			}
-			comment := regexp.MustCompile(`(?m)(^|\s)#.*$`)
+			var commands []string
+			for _, file := range files {
+				commands = append(commands, commandBlocks(t, file)...)
+			}
+			if len(commands) == 0 {
+				t.Fatal("found no commands")
+			}
+			commands = slices.DeleteFunc(commands, func(c string) bool { return slices.Contains(exceptions, c) })
 			for _, c := range comment.FindAllString(strings.Join(commands, "\n"), -1) {
 				t.Errorf("the commands have the comment %q; put it in the text", strings.TrimSpace(c))
 			}
@@ -36,22 +46,16 @@ func TestCommandsForOwnersHaveNoComments(t *testing.T) {
 	}
 }
 
-// commandBlocks returns the blocks of shell commands below a heading of a file of the
-// repository, up to the next heading or the steps for an installation by hand.
-func commandBlocks(t *testing.T, file, heading string) []string {
+// commandBlocks returns the blocks of shell commands of a page.
+func commandBlocks(t *testing.T, file string) []string {
 	t.Helper()
-	page, err := os.ReadFile(filepath.Join("../..", file))
+	page, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, found := strings.Cut(string(page), "\n"+heading+"\n")
-	if !found {
-		t.Fatalf("%s has no heading %q", file, heading)
-	}
-	section, _, _ = strings.Cut(section, "\n##")
-	section, _, _ = strings.Cut(section, "\nTo do it by hand")
 	var blocks []string
-	for _, m := range regexp.MustCompile("(?ms)^```sh\n(.*?)^```$").FindAllStringSubmatch(section, -1) {
+	fence := regexp.MustCompile("(?ms)^[ \t]*```(?:sh|bash|zsh|shell|console)\\b[^\n]*\n(.*?)^[ \t]*```[ \t]*$")
+	for _, m := range fence.FindAllStringSubmatch(string(page), -1) {
 		blocks = append(blocks, m[1])
 	}
 	return blocks

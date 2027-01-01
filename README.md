@@ -46,11 +46,11 @@ lines. See [Upgrades](docs/reference/deployment.md#upgrades).
 
 To do it by hand instead, download `compose.yaml` from the
 [latest release](https://github.com/LuisHBarros/go-museion/releases/latest) into an empty
-folder. Then:
+folder. Then start the server, and find the setup token for the first account in its log:
 
 ```sh
 docker compose up -d
-docker compose logs server | grep setup_token   # for the first account
+docker compose logs server | grep setup_token
 ```
 
 Then open `http://localhost:8000` on the same machine, choose *Set up this library* and paste

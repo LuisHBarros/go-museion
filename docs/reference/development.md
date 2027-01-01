@@ -125,6 +125,10 @@ Some things must change together:
 - A new direct dependency: the `depguard` allow list in [`.golangci.yml`](../../.golangci.yml).
 - A new Go version: `go.mod` and the `Dockerfile` together (`make lint-deploy`).
 
+Commands that owners paste, in the README, [Deployment](deployment.md),
+[Backup](backup.md) and the manual, have no comments: zsh takes the `#` as an argument or a
+command. Put the explanation in the text (`TestCommandsForOwnersHaveNoComments`).
+
 ## CI
 
 [CI](../../.github/workflows/ci.yml) runs on every pull request, on pushes to `master`,
