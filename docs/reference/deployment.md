@@ -25,8 +25,8 @@ is recommended and which it can start for you, Amazon S3 or another service), a 
 import from, the port, whether an HTTPS proxy runs on this machine, and the administrator
 account. After you confirm, it writes the files, starts the server and creates the account.
 If it stops half way, run it again and give the same folder to continue: it reads `.env`
-through Docker Compose, so quotes, `export` and variables work. A value that runs over several
-lines does not work for the installer's own keys. If Compose cannot read the files, the
+through Docker Compose, so quotes, `export` and variables work. Keep each value on one line:
+the installer can damage one that runs over several. If Compose cannot read the files, the
 installer changes nothing and offers to run `docker compose config --quiet` to show why; that
 message may show a password from `.env`. The installer takes the keyboard and the mouse; for a
 screen reader, run it with `ACCESSIBLE=1`.
