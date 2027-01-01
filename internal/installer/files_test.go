@@ -420,7 +420,7 @@ func TestApplyStorage(t *testing.T) {
 		{"RustFS again", rustfsAnswer(""), with, map[string]string{"AWS_REGION": "", rustfsDataKey: folder}},
 		{"no object storage", s3{}, without, map[string]string{"AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": ""}},
 	} {
-		if err := applyStorage(testCompose, dir, step.s3, own); err != nil {
+		if err := applyStorage(t.Context(), testCompose, envDocker(dir), step.s3, own); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
 		}
 		step.env["COMPOSE_FILE"] = step.files
@@ -437,33 +437,38 @@ func TestApplyStorage(t *testing.T) {
 }
 
 func TestApplyStorageErrors(t *testing.T) {
-	if err := applyStorage(testCompose, t.TempDir(), s3{}, ""); err == nil {
+	if err := applyStorage(t.Context(), testCompose, envDocker(t.TempDir()), s3{}, ""); err == nil {
 		t.Error("without .env: no error")
 	}
 	dir := t.TempDir()
 	if err := writeFiles(testCompose, testAnswers(dir), testGenerated); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyStorage(fstest.MapFS{}, dir, rustfsAnswer(""), ""); err == nil {
+	if err := applyStorage(t.Context(), fstest.MapFS{}, envDocker(dir), rustfsAnswer(""), ""); err == nil {
 		t.Error("without compose.rustfs.yaml: no error")
 	}
-	if err := applyStorage(testCompose, dir, rustfsAnswer(filepath.Join(dir, envFile, "x")), "1:1"); err == nil {
+	if err := applyStorage(t.Context(), testCompose, envDocker(dir), rustfsAnswer(filepath.Join(dir, envFile, "x")), "1:1"); err == nil {
 		t.Error("with a file in the way of the folder: no error")
 	}
 }
 
+// envDocker is a docker whose compose reads the files of dir.
+func envDocker(dir string) docker {
+	return docker{run: &scriptedDocker{files: &fakeCompose{}}, dir: dir}
+}
+
 func TestStorageFiles(t *testing.T) {
 	dir := t.TempDir()
-	if got := storageFiles(dir, "", true); !slices.Equal(got, []string{composeFile, rustfsFile}) {
+	if got := storageFiles(dir, "", ":", true); !slices.Equal(got, []string{composeFile, rustfsFile}) {
 		t.Errorf("without COMPOSE_FILE: %v", got)
 	}
 	if err := os.WriteFile(filepath.Join(dir, overrideFile), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := storageFiles(dir, "", true); !slices.Equal(got, []string{composeFile, rustfsFile, overrideFile}) {
+	if got := storageFiles(dir, "", ":", true); !slices.Equal(got, []string{composeFile, rustfsFile, overrideFile}) {
 		t.Errorf("with an override: %v", got)
 	}
-	got := storageFiles(dir, "compose.yaml:compose.rustfs.yaml:mine.yaml", false)
+	got := storageFiles(dir, "compose.yaml:compose.rustfs.yaml:mine.yaml", ":", false)
 	if !slices.Equal(got, []string{composeFile, "mine.yaml"}) {
 		t.Errorf("without RustFS: %v", got)
 	}
@@ -488,7 +493,7 @@ func TestApplyStorageReplacesAnOldComposeFile(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, composeFile), []byte(tc.old), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := applyStorage(testCompose, dir, tc.s, ""); err != nil {
+		if err := applyStorage(t.Context(), testCompose, envDocker(dir), tc.s, ""); err != nil {
 			t.Fatal(err)
 		}
 		if got := readFile(t, filepath.Join(dir, composeFile)); got != tc.want {

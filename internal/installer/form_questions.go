@@ -104,6 +104,18 @@ func (f *form) confirmBackup(ctx context.Context) error {
 	return nil
 }
 
+func (f *form) confirmShowConfig(ctx context.Context, dir string) (bool, error) {
+	// After the folder, with no way back to it.
+	f.wizard.begin(stepFolder, true)
+	var show bool
+	err := f.show(ctx, f.yesNo(question{
+		title: "Run docker compose config --quiet to see why?",
+		help: "Docker Compose cannot read the files in " + dir + ". Nothing has been changed. " +
+			"The command only checks the files, but its message may show a password from .env.",
+	}, &show))
+	return show, err
+}
+
 // settings works on a copy: a changes only if the user chooses to install. The user can
 // go back from each screen, and from the summary to any step.
 func (f *form) settings(ctx context.Context, a *answers) error {

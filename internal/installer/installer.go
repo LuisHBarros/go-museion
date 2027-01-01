@@ -46,6 +46,8 @@ type questions interface {
 	// storage asks for S3 again: where the books go. Without object storage, they stay
 	// with the other data.
 	storage(ctx context.Context, a *answers, problem string) error
+	// confirmShowConfig asks whether to show why compose cannot read the files in dir.
+	confirmShowConfig(ctx context.Context, dir string) (bool, error)
 }
 
 // updateQuestions asks the user about an update. The methods return ErrCancelled if the
@@ -57,6 +59,8 @@ type updateQuestions interface {
 	confirmUpdate(ctx context.Context, dir, from, to string) error
 	// confirmBackup returns nil if the user has a backup of their own database server.
 	confirmBackup(ctx context.Context) error
+	// confirmShowConfig is that of questions.
+	confirmShowConfig(ctx context.Context, dir string) (bool, error)
 }
 
 // output is what the user sees between the questions.

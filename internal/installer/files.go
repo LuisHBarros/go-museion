@@ -2,6 +2,7 @@ package installer
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -168,12 +169,14 @@ func copyFile(compose fs.FS, dir, name string) error {
 // applyStorage makes the installation in dir use the storage s: the compose files that
 // run, and the keys in .env. It is for a storage that was chosen or changed after
 // writeFiles. user is generated.User. The next up must have --remove-orphans.
-func applyStorage(compose fs.FS, dir string, s s3, user string) error {
-	listed, err := readEnv(dir, "COMPOSE_FILE")
+func applyStorage(ctx context.Context, compose fs.FS, d docker, s s3, user string) error {
+	dir := d.dir
+	read, err := d.envValues(ctx, "COMPOSE_FILE", "COMPOSE_PATH_SEPARATOR")
 	if err != nil {
 		return err
 	}
-	names := storageFiles(dir, listed, s.Kind == storageRustFS)
+	separator := pathSeparator(read["COMPOSE_PATH_SEPARATOR"])
+	names := storageFiles(dir, read["COMPOSE_FILE"], separator, s.Kind == storageRustFS)
 	if err := makeRustFSDir(s, user); err != nil {
 		return err
 	}
@@ -186,7 +189,7 @@ func applyStorage(compose fs.FS, dir string, s s3, user string) error {
 		return err
 	}
 	env := map[string]string{
-		"COMPOSE_FILE":          strings.Join(names, ":"),
+		"COMPOSE_FILE":          strings.Join(names, separator),
 		"AWS_ACCESS_KEY_ID":     s.AccessKey,
 		"AWS_SECRET_ACCESS_KEY": s.SecretKey,
 		"AWS_REGION":            s.Region,
@@ -205,27 +208,28 @@ func applyStorage(compose fs.FS, dir string, s s3, user string) error {
 }
 
 // storageFiles is COMPOSE_FILE, which was listed, with or without that of RustFS. The
-// override stays last, so that it wins.
-func storageFiles(dir, listed string, rustfs bool) []string {
+// override stays last, so that it wins. What the owner wrote keeps its text.
+func storageFiles(dir, listed, separator string, rustfs bool) []string {
 	var names []string
 	if listed != "" {
-		names = strings.Split(listed, ":")
+		names = strings.Split(listed, separator)
 	} else {
-		// What compose reads without COMPOSE_FILE.
-		names = []string{composeFile}
-		if _, err := os.Stat(filepath.Join(dir, overrideFile)); err == nil {
-			names = append(names, overrideFile)
-		}
+		names = defaultNames(dir)
 	}
-	names = slices.DeleteFunc(names, func(n string) bool { return n == rustfsFile })
+	isRustFS := entryNames(dir, rustfsFile)
+	entry := rustfsFile
+	if at := slices.IndexFunc(names, isRustFS); at >= 0 {
+		entry = names[at]
+	}
+	names = slices.DeleteFunc(names, isRustFS)
 	if !rustfs {
 		return names
 	}
-	at := slices.Index(names, overrideFile)
+	at := slices.IndexFunc(names, entryNames(dir, overrideFiles...))
 	if at < 0 {
 		at = len(names)
 	}
-	return slices.Insert(names, at, rustfsFile)
+	return slices.Insert(names, at, entry)
 }
 
 // addHostAlias replaces a compose.yaml that lets the server reach no endpoint on this
@@ -502,6 +506,18 @@ func writeService(b *bytes.Buffer, name string, s service) error {
 	return err
 }
 
+// envKeyLine finds the key that a line of .env sets, in every form that compose takes:
+// with export or spaces before it, and = or : after it.
+var envKeyLine = regexp.MustCompile(`^[\s\v\x{85}\p{Z}]*(?:export\s+)?(\w+)[\s\v\x{85}\x{a0}]*[=:]`)
+
+// envKey is the key that the line sets, or "".
+func envKey(line string) string {
+	if m := envKeyLine.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // setEnv changes or adds keys in the .env of dir, and keeps the other lines.
 func setEnv(dir string, values map[string]string) error {
 	data, err := os.ReadFile(filepath.Join(dir, envFile)) // #nosec G304 -- the folder the user chose
@@ -512,9 +528,9 @@ func setEnv(dir string, values map[string]string) error {
 	var lines []string
 	for line := range strings.Lines(string(data)) {
 		line = strings.TrimSuffix(line, "\n")
-		key, _, isSet := strings.Cut(line, "=")
+		key := envKey(line)
 		value, change := values[key]
-		if !isSet || !change {
+		if !change {
 			lines = append(lines, line)
 			continue
 		}
@@ -530,8 +546,8 @@ func setEnv(dir string, values map[string]string) error {
 	return writeFile(dir, envFile, []byte(strings.Join(lines, "\n")+"\n"))
 }
 
-// readEnv returns the value of a key that the installer writes bare, such as
-// SETUP_TOKEN, or "" if .env does not have it.
+// readEnv returns the value of a bare KEY=value line, as the installer writes it, or "" if
+// .env has none. What somebody may have written otherwise is read with docker.envValues.
 func readEnv(dir, key string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, envFile)) // #nosec G304 -- the folder the user chose
 	if err != nil {

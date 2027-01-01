@@ -33,6 +33,14 @@ type fakeUpdateQuestions struct {
 	confirmed [][3]string // the folder and both versions of each confirmation
 	hasBackup error
 	asked     int // how often it was asked about a backup
+	// showConfig answers confirmShowConfig, and shown are the folders it was asked for.
+	showConfig func() (bool, error)
+	shown      []string
+}
+
+func (f *fakeUpdateQuestions) confirmShowConfig(_ context.Context, dir string) (bool, error) {
+	f.shown = append(f.shown, dir)
+	return f.showConfig()
 }
 
 func (f *fakeUpdateQuestions) updateFolder(_ context.Context, dir *string) error {
@@ -71,6 +79,7 @@ func newUpdateBench(t *testing.T, from, to string) *updateBench {
 	b.in.opts.Compose = releaseFiles("new", newImages)
 	b.questions = &fakeUpdateQuestions{
 		dir: b.dir, confirm: func() error { return ErrCancelled }, hasBackup: ErrCancelled,
+		showConfig: func() (bool, error) { return false, nil },
 	}
 	b.in.askUpdate = b.questions
 	return b
@@ -336,7 +345,7 @@ func TestUpdateSameVersion(t *testing.T) {
 }
 
 // addToEnv adds a line that somebody wrote by hand. The last line of a key wins.
-func (b *updateBench) addToEnv(t *testing.T, line string) {
+func (b *bench) addToEnv(t *testing.T, line string) {
 	t.Helper()
 	path := filepath.Join(b.dir, envFile)
 	data, err := os.ReadFile(path)
@@ -431,7 +440,7 @@ func TestUpdateRefusesWhatComposeCannotRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			refusalCase{
-				from: "1.2.3", to: "1.3.0", want: []string{"docker compose config", testManualSteps},
+				from: "1.2.3", to: "1.3.0", want: []string{"docker compose cannot read the files", testManualSteps},
 				prepare: func(_ *testing.T, b *updateBench) { prepare(b) },
 			}.run(t)
 		})
@@ -490,7 +499,7 @@ func TestUpdateRefusesOldComposeWithoutProject(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			refusalCase{
-				from: "1.2.3", to: "1.3.0", want: []string{"docker compose config", testManualSteps},
+				from: "1.2.3", to: "1.3.0", want: []string{"docker compose cannot read the files", testManualSteps},
 				prepare: func(_ *testing.T, b *updateBench) { prepare(b) },
 			}.run(t)
 		})

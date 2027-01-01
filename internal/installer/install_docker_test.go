@@ -88,6 +88,7 @@ func itSQLite(t *testing.T) {
 	t.Run("install", itSQLiteInstall)
 	t.Run("resume", itResume)
 	t.Run("same name", itSameName)
+	t.Run("quoted name", itQuotedName)
 }
 
 // ---- the cases ----
@@ -168,6 +169,64 @@ func itSameName(t *testing.T) {
 		t.Error("the running installation changed")
 	}
 	itCheckServer(t, running)
+}
+
+// itQuotedName continues an installation whose project somebody wrote with quotes, as the
+// token and the port: compose reads them so, and so must the installer. Another folder
+// that names the same project is refused.
+func itQuotedName(t *testing.T) {
+	dir := itFolder(t, "quoted")
+	a := itAnswers(t, dir, database{Driver: driverSQLite})
+	bad := a
+	bad.Account.Password = "weak" // the server refuses it, so the account is asked
+	_, err := itInstall(t, &itQuestions{
+		t: t, dir: dir, onSettings: itUse(bad),
+		onAccount: func(*answers, string) error { return ErrCancelled },
+	})
+	if !errors.Is(err, ErrCancelled) {
+		t.Fatalf("first run = %v, want ErrCancelled", err)
+	}
+	env := itRead(t, filepath.Join(dir, envFile))
+	token := itEnv(t, dir, "SETUP_TOKEN")
+	for line, byHand := range map[string]string{
+		"COMPOSE_PROJECT_NAME=" + projectName(dir): `COMPOSE_PROJECT_NAME="` + projectName(dir) + `"`,
+		"SETUP_TOKEN=" + token:                     "SETUP_TOKEN='" + token + "' # mine",
+		"MUSEION_PORT=" + a.Port:                   "export MUSEION_PORT=" + a.Port,
+	} {
+		if !strings.Contains(env, line+"\n") {
+			t.Fatalf(".env has no line %s", strings.SplitN(line, "=", 2)[0])
+		}
+		env = strings.Replace(env, line+"\n", byHand+"\n", 1)
+	}
+	if err := os.WriteFile(filepath.Join(dir, envFile), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	other := filepath.Join(itTempDir(t, "quoted"), "other")
+	stopped := itAnswers(t, other, database{Driver: driverSQLite})
+	if err := writeFiles(os.DirFS("../.."), stopped, generated{Version: itVersion, SetupToken: rand.Text()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := setEnv(other, map[string]string{"COMPOSE_PROJECT_NAME": projectName(dir)}); err != nil {
+		t.Fatal(err)
+	}
+	before := itServerID(t, dir)
+	out, err := itInstall(t, &itQuestions{t: t, dir: other})
+	if err == nil || !strings.Contains(err.Error(), dir) {
+		t.Errorf("run on the other folder = %v, want an error that names %s\n%s", err, dir, out)
+	}
+	if after := itServerID(t, dir); after != before {
+		t.Error("the running server was made again")
+	}
+
+	second := &itQuestions{
+		t: t, dir: dir,
+		onAccount: func(into *answers, _ string) error { into.Account = a.Account; return nil },
+		onStorage: func(*answers, string) error { return nil },
+	}
+	itMustInstall(t, second)
+	second.wantCalls("folder", "account", "storage")
+	itCheckServer(t, a)
 }
 
 // itCheckAfterDown: a continued run after `docker compose down` brings back the server
@@ -526,6 +585,12 @@ func (q *itQuestions) wantCalls(want ...string) {
 	if !slices.Equal(q.calls, want) {
 		q.t.Errorf("questions = %v, want %v", q.calls, want)
 	}
+}
+
+// The files of the tests are ones that compose reads, so this is not asked.
+func (q *itQuestions) confirmShowConfig(context.Context, string) (bool, error) {
+	q.t.Error("asked whether to show why compose cannot read the files")
+	return false, nil
 }
 
 // itUse answers all the settings with those of a.
