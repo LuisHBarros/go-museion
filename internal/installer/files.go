@@ -505,6 +505,18 @@ func writeService(b *bytes.Buffer, name string, s service) error {
 	return err
 }
 
+// envKeyLine finds the key that a line of .env sets, in every form that compose takes:
+// with export or spaces before it, and = or : after it.
+var envKeyLine = regexp.MustCompile(`^[\s\v\x{85}\p{Z}]*(?:export\s+)?(\w+)[\s\v\x{85}\x{a0}]*[=:]`)
+
+// envKey is the key that the line sets, or "".
+func envKey(line string) string {
+	if m := envKeyLine.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // setEnv changes or adds keys in the .env of dir, and keeps the other lines.
 func setEnv(dir string, values map[string]string) error {
 	data, err := os.ReadFile(filepath.Join(dir, envFile)) // #nosec G304 -- the folder the user chose
@@ -515,9 +527,9 @@ func setEnv(dir string, values map[string]string) error {
 	var lines []string
 	for line := range strings.Lines(string(data)) {
 		line = strings.TrimSuffix(line, "\n")
-		key, _, isSet := strings.Cut(line, "=")
+		key := envKey(line)
 		value, change := values[key]
-		if !isSet || !change {
+		if !change {
 			lines = append(lines, line)
 			continue
 		}
