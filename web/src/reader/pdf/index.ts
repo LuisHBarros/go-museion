@@ -3,7 +3,7 @@ import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { pdfAssets, renew } from "../../api/client";
 import { tr } from "../../i18n";
 import { copyButton, copyStyle } from "../copy";
-import { el, type Mark, type Notify, numbered, type Pages, webLink } from "../pages";
+import { type Contents, el, type Mark, type Notify, numbered, type Pages, webLink } from "../pages";
 import { findCode, type Run } from "./code";
 
 GlobalWorkerOptions.workerSrc = worker;
@@ -92,6 +92,16 @@ function clip(pictures: Area[], part: Area = { left: 0, top: 0, right: 1, bottom
   return `polygon(${points.join()})`;
 }
 
+// Bookmarks can jump backward. Compute exclusive ends in page order without
+// changing the outline, and leave chapters sharing a start page unmetered.
+function chapterRanges(entries: Contents, count: number) {
+  const chapters = entries.filter((entry) => !entry.depth).sort((a, b) => a.page - b.page);
+  for (const [i, chapter] of chapters.entries()) {
+    if (chapters[i - 1]?.page === chapter.page || chapters[i + 1]?.page === chapter.page) continue;
+    chapter.stop = chapters[i + 1]?.page ?? count;
+  }
+}
+
 export async function pdf(
   file: string,
   signal: AbortSignal,
@@ -124,16 +134,34 @@ export async function pdf(
   const ratios: number[] = [];
   const ratio = (n: number) => ratios[n] || ratios[0] || 0.72;
   const dimensions = numbered(doc.numPages, 1);
-  const load = (n: number) =>
-    doc.getPage(n + 1).catch(async (e) => {
-      if (e.status !== 401) throw e;
+  // Pages and the outline can find the session expired together: they share one new document.
+  let reopening: Promise<void> | undefined;
+  function reopen() {
+    reopening ??= (async () => {
       await renew();
       signal.throwIfAborted();
       await task.destroy();
       task = open();
       doc = await task.promise;
-      return doc.getPage(n + 1);
+    })().finally(() => {
+      reopening = undefined;
     });
+    return reopening;
+  }
+  // Whether a read failed because its document expired, or was closed to replace it.
+  const expired = (e: unknown, used: typeof doc) =>
+    (e as { status?: number }).status === 401 || used !== doc || reopening !== undefined;
+  async function recover<T>(read: () => Promise<T>) {
+    const used = doc;
+    try {
+      return await read();
+    } catch (e) {
+      if (signal.aborted || !expired(e, used)) throw e;
+      if (used === doc) await reopen();
+      return read();
+    }
+  }
+  const load = (n: number) => recover(() => doc.getPage(n + 1));
   async function render(n: number, width: number) {
     const page = await load(n);
     const natural = page.getViewport({ scale: 1 });
@@ -272,12 +300,43 @@ export async function pdf(
         if (state.again && box.isConnected) sharpen(box);
       });
   }
-  async function follow(destination: string | unknown[]) {
+  async function destinationPage(destination: string | unknown[]) {
     const dest = typeof destination === "string" ? await doc.getDestination(destination) : destination;
     if (!dest?.length) return;
     const n = typeof dest[0] === "number" ? dest[0] : await doc.getPageIndex(dest[0]);
-    if (!signal.aborted && Number.isInteger(n) && n >= 0 && n < doc.numPages) goPage(n);
+    if (Number.isInteger(n) && n >= 0 && n < doc.numPages) return n;
   }
+  async function follow(destination: string | unknown[]) {
+    const page = await recover(() => destinationPage(destination));
+    if (!signal.aborted && page !== undefined) goPage(page);
+  }
+  async function readContents() {
+    const used = doc;
+    const entries: Contents = [];
+    const outline = await doc.getOutline();
+    async function bookmarkPage(item: (typeof outline)[number]) {
+      if (!item.dest || item.url || item.unsafeUrl) return;
+      return destinationPage(item.dest).catch((e) => {
+        // A broken bookmark is left out; an expired document is read again.
+        if (expired(e, used)) throw e;
+        return undefined;
+      });
+    }
+    async function visit(items: typeof outline, depth: number) {
+      for (const item of items) {
+        signal.throwIfAborted();
+        const name = item.title?.trim();
+        const page = name ? await bookmarkPage(item) : undefined;
+        if (page !== undefined) entries.push({ name, page, depth });
+        // Children of an unusable heading keep their place in the outline.
+        if (item.items?.length) await visit(item.items, page === undefined ? depth : depth + 1);
+      }
+    }
+    if (outline) await visit(outline, 0);
+    chapterRanges(entries, doc.numPages);
+    return entries;
+  }
+  const loadContents = () => recover(readContents);
   const places = new WeakMap<HTMLElement, { n: number; area: Area }>();
   function pictureButtons({ natural, pictures }: Render, n: number) {
     return joined(pictures).flatMap((area) => {
@@ -412,6 +471,7 @@ export async function pdf(
   }
   return {
     ...dimensions,
+    loadContents,
     ratio,
     page(n, size, marks) {
       const box = el("div", "pg coming");

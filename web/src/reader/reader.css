@@ -590,7 +590,7 @@
 #read-toc {
   display: none;
 }
-.texts #read-toc {
+#read-toc:not([hidden]) {
   display: grid;
 }
 .empty #read-toc {
