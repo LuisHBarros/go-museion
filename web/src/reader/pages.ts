@@ -2,12 +2,14 @@ import type { Schema } from "../api/client";
 export type Notify = (text: string) => void;
 export type Size = { w: number; h: number };
 export type Mark = Pick<Schema["Bookmark"], "locator" | "percent" | "note"> & { id?: number; quote?: string };
+export type Contents = { name: string; page: number; depth: number; stop?: number }[];
 export interface Pages {
   count: number;
   // False while the number of a page can still change.
   counted?: boolean;
   text?: boolean;
-  contents?: { name: string; page: number; depth: number }[];
+  contents?: Contents;
+  loadContents?(): Promise<Contents>;
   layout(size: Size, font: string, anchor: string, publisher?: { family: boolean; paper: string }): void;
   ratio(n: number): number;
   page(n: number, size: Size, marks: Mark[]): HTMLElement;

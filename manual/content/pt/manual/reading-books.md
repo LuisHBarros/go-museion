@@ -20,7 +20,7 @@ Use as setas do teclado, as setas embaixo ou a roda do mouse. Clique perto da bo
 
 ## Use o sumário
 
-Em um EPUB, aperte *Sumário* no topo, ou <kbd>c</kbd>. O *Mapa do livro* se abre, com os capítulos e onde você está. Aperte um para ir até lá. Livros PDF não têm sumário aqui.
+Em um EPUB ou PDF com sumário integrado, aperte *Sumário* no topo, ou <kbd>c</kbd>. O *Mapa do livro* se abre, com os capítulos e onde você está. Aperte um para ir até lá.
 
 ![O mapa do livro, com um cartão para cada capítulo e o atual marcado](../../../shots/reader-epub-contents.light.jpg "O mapa do livro.")
 

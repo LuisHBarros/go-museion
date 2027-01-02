@@ -20,7 +20,7 @@ Usa las flechas del teclado, las flechas de abajo o la rueda del ratón. Haz cli
 
 ## Usa el índice
 
-En un EPUB, pulsa *Índice*, arriba, o <kbd>c</kbd>. Se abre el *Mapa del libro*, con los capítulos y el punto donde estás. Pulsa uno para ir a él. Los libros PDF no tienen lista de contenidos aquí.
+En un EPUB o PDF con índice integrado, pulsa *Índice*, arriba, o <kbd>c</kbd>. Se abre el *Mapa del libro*, con los capítulos y el punto donde estás. Pulsa uno para ir a él.
 
 ![El mapa del libro, con una tarjeta por capítulo y el actual señalado](../../../shots/reader-epub-contents.light.jpg "El mapa del libro.")
 

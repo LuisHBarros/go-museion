@@ -5,7 +5,7 @@ import { imageViewer } from "./imageViewer";
 import { notes, progress } from "./marks";
 import { openingScreen } from "./opening";
 import { type Option, optionsDrawer } from "./optionsDrawer";
-import { el, element, type Mark, type Pages, type Size } from "./pages";
+import { type Contents, el, element, type Mark, type Pages, type Size } from "./pages";
 import { settingsMenu } from "./settingsMenu";
 
 type Side = { n: number; half: string };
@@ -53,14 +53,22 @@ function pinchDirection(scale: number) {
   return scale < 0.83 ? -1 : 0;
 }
 
-function chapterEnd(entries: NonNullable<Pages["contents"]>, start: number) {
+function currentBookmark(entries: Contents, visible: number) {
+  let current = -1;
+  for (const [index, entry] of entries.entries()) {
+    if (entry.page <= visible && (current < 0 || entry.page >= entries[current].page)) current = index;
+  }
+  return current;
+}
+
+function chapterEnd(entries: Contents, start: number) {
   let end = start + 1;
   while (entries[end]?.depth) end++;
   return end;
 }
-function chapterState(index: number, current: number, end: number) {
+function chapterState(index: number, current: number, end: number, passed: boolean) {
   if (index <= current && current < end) return "Here";
-  return index < current ? "Passed" : "Ahead";
+  return passed ? "Passed" : "Ahead";
 }
 
 export function mount(root: HTMLElement, id: number, goal: string | null, navigate: (id?: number) => void) {
@@ -89,6 +97,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     anchor = "",
     key = "";
   let bookInfo: Schema["Book"];
+  let outline: Contents = [];
   let pages: Pages,
     paper: Size,
     spreads: Spread[] = [],
@@ -933,7 +942,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     strip.hidden = !long;
     root.classList.toggle("texts", text);
     root.classList.toggle("wordy", wordy);
-    $("read-toc").hidden = !text;
+    $("read-toc").hidden = !text && !outline.length;
     dress();
     paper = paperSize(long);
     const families = ["Literata,Georgia,serif", "system-ui", "Atkinson,Georgia,serif", "Georgia,serif"];
@@ -1083,7 +1092,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     button.append(meter, el("small", "", label));
   }
   function mapButton(
-    entry: NonNullable<Pages["contents"]>[number],
+    entry: Contents[number],
     chapter: boolean,
     state: "Here" | "Passed" | "Ahead",
     selected: boolean,
@@ -1103,23 +1112,35 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
     return button;
   }
   $("read-toc").onclick = () => {
-    const entries = pages.contents || [];
-    const current = entries.findLastIndex((entry) => entry.page <= last());
+    const entries = text ? pages.contents || [] : outline;
+    if (!entries.length) return;
+    const visible = last();
+    const current = text
+      ? entries.findLastIndex((entry) => entry.page <= visible)
+      : currentBookmark(entries, visible);
     const list = $("toc-list");
     list.replaceChildren();
     let group = el("li");
     for (const [index, entry] of entries.entries()) {
       const chapter = !entry.depth || index === 0;
       const end = chapter ? chapterEnd(entries, index) : index + 1;
-      const state = chapterState(index, current, end);
+      const state = chapterState(index, current, end, text ? index < current : entry.page <= visible);
       if (chapter) {
         group = el("li");
         list.append(group);
       }
       const button = mapButton(entry, chapter, state, index === current);
       if (chapter) {
-        const pageCount = (entries[end]?.page ?? count) - entry.page;
-        addChapterProgress(button, end - index - 1, pageCount, entry.page, state === "Here" ? "" : tr(state));
+        const stop = text ? (entries[end]?.page ?? count) : entry.stop;
+        if (stop !== undefined) {
+          addChapterProgress(
+            button,
+            end - index - 1,
+            stop - entry.page,
+            entry.page,
+            state === "Here" ? "" : tr(state),
+          );
+        }
       } else {
         button.style.setProperty("--depth", String(Math.min(entry.depth, 4)));
       }
@@ -1158,7 +1179,7 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
         b: () => $("read-mark").click(),
         f: () => $("read-full").click(),
         c: () => {
-          if (text) $("read-toc").click();
+          if (!$("read-toc").hidden) $("read-toc").click();
         },
         "+": () => adjust(1),
         "=": () => adjust(1),
@@ -1247,6 +1268,12 @@ export function mount(root: HTMLElement, id: number, goal: string | null, naviga
       }
       initializeView(book.format, !!pages.text);
       rebuild();
+      if (pages.loadContents) {
+        const entries = await pages.loadContents().catch(() => []);
+        if (signal.aborted) return;
+        outline = entries;
+        $("read-toc").hidden = !outline.length;
+      }
     } catch (error) {
       if (signal.aborted) return;
       opening.fail();

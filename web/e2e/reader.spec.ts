@@ -59,6 +59,10 @@ function epub() {
 
 // ASCII keeps byte offsets identical to string positions in the PDF cross-reference table.
 function pdf() {
+  return makePdf(false);
+}
+
+function makePdf(outlined: boolean) {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${chapters.length} /Kids [${chapters.map((n) => `${2 * n + 2} 0 R`).join(" ")}] >>`,
@@ -69,6 +73,21 @@ function pdf() {
     objects.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 350 500] /Annots [<< /Type /Annot /Subtype /Link /Rect [35 250 130 280] /Dest [6 0 R /Fit] >> << /Type /Annot /Subtype /Link /Rect [35 180 130 210] /A << /S /URI /URI (https://example.org/book) >> >>] /Resources << /Font << /F1 3 0 R >> >> /Contents ${2 * n + 3} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}endstream`,
+    );
+  }
+  if (outlined) {
+    const root = objects.length + 1;
+    objects[0] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${root} 0 R /Dests << /middle [8 0 R /Fit] >> >>`;
+    objects.push(
+      `<< /Type /Outlines /First ${root + 1} 0 R /Last ${root + 8} 0 R >>`,
+      `<< /Title (Opening) /Dest [4 0 R /Fit] /First ${root + 2} 0 R /Next ${root + 3} 0 R >>`,
+      "<< /Title (Introduction) /Dest [4 0 R /Fit] >>",
+      `<< /Title (Missing) /Dest /missing /First ${root + 4} 0 R /Next ${root + 5} 0 R >>`,
+      "<< /Title (Ending) /Dest [12 0 R /Fit] >>",
+      `<< /Title (Middle) /Dest /middle /Next ${root + 6} 0 R >>`,
+      `<< /Title (External) /A << /S /URI /URI (https://example.org/) >> /Next ${root + 7} 0 R >>`,
+      `<< /Title (Notes) /Dest [10 0 R /Fit] /Next ${root + 8} 0 R >>`,
+      "<< /Title (Sources) /Dest [10 0 R /Fit] >>",
     );
   }
   let file = `%PDF-1.4\n%${crypto.randomUUID()}\n`;
@@ -354,6 +373,29 @@ test("black paper darkens the whole reader, also in a light theme", async ({ pag
   }
 });
 
+test("PDF book map preserves nested destinations and skips broken headings", async ({ page }) => {
+  await signIn(page);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Outline.pdf", mimeType: "application/pdf", buffer: makePdf(true) } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  await page.goto(`/app/books/${id}/read`);
+  await page.locator("#read-toc").click();
+  const map = page.locator("#toc-list");
+  await expect(map.locator(".chapter span")).toHaveText(["Opening", "Ending", "Middle", "Notes", "Sources"]);
+  await expect(map.locator("progress")).toHaveCount(3);
+  await expect(map.locator(".section[aria-current]")).toContainText("Introduction");
+  await expect(map.locator("progress").first()).toHaveAttribute("max", "2");
+  await map.getByText("Middle").click();
+  await expect(page.locator('#read-stage img[alt="Page 3"]')).toBeVisible();
+  await page.keyboard.press("c");
+  await expect(map.locator("[aria-current]")).toContainText("Middle");
+  await map.getByText("Ending").click();
+  await page.keyboard.press("c");
+  await expect(map.locator("[aria-current]")).toContainText("Ending");
+});
+
 test("a PDF has a choice of paper, and remembers it", async ({ page }) => {
   await signIn(page);
   const upload = await page.request.post("/library/books/upload", {
@@ -372,6 +414,9 @@ test("a PDF has a choice of paper, and remembers it", async ({ page }) => {
   await expect(paper).toHaveText("publisher");
   await expect(root).not.toHaveAttribute("data-paper", /.*/);
   await expect(picture).toHaveCSS("filter", "none");
+  await expect(page.locator("#read-toc")).toBeHidden();
+  await page.keyboard.press("c");
+  await expect(page.locator("#toc")).toBeHidden();
   await paper.click();
   await expect(page.getByRole("menuitemradio")).toHaveText(["cream", "black", "publisher"]);
   await page.keyboard.press("Escape");

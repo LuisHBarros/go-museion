@@ -20,7 +20,7 @@ Use the arrow keys, the arrows at the bottom, or the mouse wheel. Click close to
 
 ## Use the contents
 
-In an EPUB, press *Contents* at the top, or <kbd>c</kbd>. The *Book map* opens, with the chapters and where you are. Press one to go there. PDF books have no contents list here.
+In an EPUB or a PDF with an embedded outline, press *Contents* at the top, or <kbd>c</kbd>. The *Book map* opens, with the chapters and where you are. Press one to go there.
 
 ![The book map, with a card for each chapter and the current one marked](../../../shots/reader-epub-contents.light.jpg "The book map.")
 
