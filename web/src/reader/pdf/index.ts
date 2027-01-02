@@ -134,16 +134,34 @@ export async function pdf(
   const ratios: number[] = [];
   const ratio = (n: number) => ratios[n] || ratios[0] || 0.72;
   const dimensions = numbered(doc.numPages, 1);
-  const load = (n: number) =>
-    doc.getPage(n + 1).catch(async (e) => {
-      if (e.status !== 401) throw e;
+  // Pages and the outline can find the session expired together: they share one new document.
+  let reopening: Promise<void> | undefined;
+  function reopen() {
+    reopening ??= (async () => {
       await renew();
       signal.throwIfAborted();
       await task.destroy();
       task = open();
       doc = await task.promise;
-      return doc.getPage(n + 1);
+    })().finally(() => {
+      reopening = undefined;
     });
+    return reopening;
+  }
+  // Whether a read failed because its document expired, or was closed to replace it.
+  const expired = (e: unknown, used: typeof doc) =>
+    (e as { status?: number }).status === 401 || used !== doc || reopening !== undefined;
+  async function recover<T>(read: () => Promise<T>) {
+    const used = doc;
+    try {
+      return await read();
+    } catch (e) {
+      if (signal.aborted || !expired(e, used)) throw e;
+      if (used === doc) await reopen();
+      return read();
+    }
+  }
+  const load = (n: number) => recover(() => doc.getPage(n + 1));
   async function render(n: number, width: number) {
     const page = await load(n);
     const natural = page.getViewport({ scale: 1 });
@@ -289,15 +307,20 @@ export async function pdf(
     if (Number.isInteger(n) && n >= 0 && n < doc.numPages) return n;
   }
   async function follow(destination: string | unknown[]) {
-    const page = await destinationPage(destination);
+    const page = await recover(() => destinationPage(destination));
     if (!signal.aborted && page !== undefined) goPage(page);
   }
-  async function loadContents() {
+  async function readContents() {
+    const used = doc;
     const entries: Contents = [];
     const outline = await doc.getOutline();
     async function bookmarkPage(item: (typeof outline)[number]) {
       if (!item.dest || item.url || item.unsafeUrl) return;
-      return destinationPage(item.dest).catch(() => undefined);
+      return destinationPage(item.dest).catch((e) => {
+        // A broken bookmark is left out; an expired document is read again.
+        if (expired(e, used)) throw e;
+        return undefined;
+      });
     }
     async function visit(items: typeof outline, depth: number) {
       for (const item of items) {
@@ -313,6 +336,7 @@ export async function pdf(
     chapterRanges(entries, doc.numPages);
     return entries;
   }
+  const loadContents = () => recover(readContents);
   const places = new WeakMap<HTMLElement, { n: number; area: Area }>();
   function pictureButtons({ natural, pictures }: Render, n: number) {
     return joined(pictures).flatMap((area) => {

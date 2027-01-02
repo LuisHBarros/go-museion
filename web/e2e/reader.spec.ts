@@ -62,7 +62,8 @@ function pdf() {
   return makePdf(false);
 }
 
-function makePdf(outlined: boolean) {
+// Padding keeps the outline out of the ranges that opening the PDF reads.
+function makePdf(outlined: boolean, padding = 0) {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Count ${chapters.length} /Kids [${chapters.map((n) => `${2 * n + 2} 0 R`).join(" ")}] >>`,
@@ -75,6 +76,8 @@ function makePdf(outlined: boolean) {
       `<< /Length ${content.length} >>\nstream\n${content}endstream`,
     );
   }
+  const filler = `<< /Length ${padding} >>\nstream\n${" ".repeat(padding)}\nendstream`;
+  if (padding) objects.push(filler);
   if (outlined) {
     const root = objects.length + 1;
     objects[0] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${root} 0 R /Dests << /middle [8 0 R /Fit] >> >>`;
@@ -90,6 +93,7 @@ function makePdf(outlined: boolean) {
       "<< /Title (Sources) /Dest [10 0 R /Fit] >>",
     );
   }
+  if (padding) objects.push(filler);
   let file = `%PDF-1.4\n%${crypto.randomUUID()}\n`;
   let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   for (const [index, object] of objects.entries()) {
@@ -1246,4 +1250,35 @@ test.describe("opening a book", () => {
         expect(fits, `${language} ${colorScheme}`).toBe(true);
       }
   });
+});
+
+test("PDF book map loads after signing in again", async ({ page }) => {
+  await signIn(page);
+  const buffer = makePdf(true, 300_000);
+  const upload = await page.request.post("/library/books/upload", {
+    headers: { "X-Museion-Client": "web" },
+    multipart: { file: { name: "Expired.pdf", mimeType: "application/pdf", buffer } },
+  });
+  const { book_id: id } = (await upload.json()).results[0];
+  const outline = buffer.indexOf("/Title (Opening)");
+  let expired = false;
+  await page.route("**/file", (route) => {
+    const range = /bytes=(\d+)-(\d+)/.exec(route.request().headers().range ?? "");
+    if (expired || !range || outline < Number(range[1]) || outline > Number(range[2]))
+      return route.continue();
+    expired = true;
+    return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+  });
+  await page.goto(`/app/books/${id}/read`);
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('input[type="password"]').fill(owner.password);
+  await dialog.locator('button[type="submit"]').click();
+  await page.locator("#read-toc").click();
+  await expect(page.locator("#toc-list .chapter span")).toHaveText([
+    "Opening",
+    "Ending",
+    "Middle",
+    "Notes",
+    "Sources",
+  ]);
 });
